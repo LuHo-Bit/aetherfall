@@ -1,0 +1,223 @@
+// Shared types, constants and lookup tables for Aetherfall.
+export const WORLD_W = 112;
+export const WORLD_H = 48;
+
+export const CAMP_SURFACE_ROW = 22;
+export const ARENA_SURFACE_ROW = 23;
+export const SANCTUARY_X = 14.5;
+export const SPAWN_X = 12.5;
+export const SPAWN_Y = WORLD_H - CAMP_SURFACE_ROW; // top surface of the camp ground
+
+export const ALTAR_X = 89.5;
+export const ARENA_GROUND_Y = WORLD_H - ARENA_SURFACE_ROW; // 25
+export const ARENA_LEFT = 69.5;
+export const ARENA_RIGHT = 109.5;
+
+export const BOSS_NAME = 'Overgrown Warden';
+export const BOSS_MAX_HP = 2500;
+
+export const SAVE_KEY = 'aetherfall-save-v2';
+export const SAVE_VERSION = 2;
+
+export const RECIPE = { gears: 10, wood: 50, fallenStars: 1 } as const;
+
+export enum Tile {
+  Air = 0,
+  Dirt = 1,
+  Grass = 2,
+  Stone = 3,
+  Deepstone = 4,
+  IronOre = 5,
+  AstralOre = 6,
+  GearOre = 7,
+  Log = 8,
+  Leaves = 9,
+  Plank = 10,
+  Campfire = 11,
+}
+
+export const TILE_COUNT = 12;
+
+export const TILE_NAMES: Record<Tile, string> = {
+  [Tile.Air]: 'Air',
+  [Tile.Dirt]: 'Dirt',
+  [Tile.Grass]: 'Grass',
+  [Tile.Stone]: 'Stone',
+  [Tile.Deepstone]: 'Deepstone',
+  [Tile.IronOre]: 'Iron Ore',
+  [Tile.AstralOre]: 'Astral Ore',
+  [Tile.GearOre]: 'Ancient Gear',
+  [Tile.Log]: 'Ancient Log',
+  [Tile.Leaves]: 'Astral Leaves',
+  [Tile.Plank]: 'Wooden Platform',
+  [Tile.Campfire]: 'Campfire',
+};
+
+// Minimum pickaxe power needed to break a tile. Pickaxe power = 2 + upgrade level.
+export const TILE_HARDNESS: Record<Tile, number> = {
+  [Tile.Air]: 99,
+  [Tile.Dirt]: 0,
+  [Tile.Grass]: 0,
+  [Tile.Stone]: 1,
+  [Tile.Deepstone]: 3,
+  [Tile.IronOre]: 1,
+  [Tile.AstralOre]: 2,
+  [Tile.GearOre]: 1,
+  [Tile.Log]: 0,
+  [Tile.Leaves]: 0,
+  [Tile.Plank]: 0,
+  [Tile.Campfire]: 0,
+};
+
+// Plank is a one-way platform; Campfire is a non-solid decoration.
+export const SOLID_TILES: boolean[] = [
+  false, true, true, true, true, true, true, true, true, true, false, false,
+];
+
+export const PLATFORM_TILES: boolean[] = [
+  false, false, false, false, false, false, false, false, false, false, true, false,
+];
+
+export type StatKey = 'damagePct' | 'speedPct' | 'critPct' | 'movePct' | 'lifeFlat' | 'miningPct';
+
+export interface Affix {
+  id: string;
+  name: string;
+  kind: 'prefix' | 'suffix';
+  stat: StatKey;
+  value: number;
+  god?: boolean;
+}
+
+export interface ItemInstance {
+  id: 'sword' | 'pickaxe';
+  name: string;
+  baseDamage: number;
+  baseSpeed: number;
+  basePower?: number;
+  baseTime?: number;
+  upgradeLevel: number;
+  affixes: {
+    prefix: Affix | null;
+    suffix: Affix | null;
+  };
+}
+
+export type OrbType = 'transmutation' | 'augmentation' | 'scouring' | 'exalted';
+
+export type OrbCounts = Record<OrbType, number>;
+
+export interface Resources {
+  gold: number;
+  stones: number;
+  wood: number;
+  gears: number;
+  fallenStars: number;
+  dirt: number;
+  planks: number;
+  campfires: number;
+  soup: number;
+  ironOre: number;
+  astralOre: number;
+  stoneBlocks: number;
+  cores: number;
+}
+
+export interface WorldFlags {
+  wardenDefeated: boolean;
+  bloom: boolean;
+}
+
+export interface MasteryState {
+  xp: number;
+  level: number;
+}
+
+export interface PlayerSave {
+  x: number;
+  y: number;
+  hp: number;
+}
+
+export interface TombstoneSave {
+  x: number;
+  y: number;
+  gold: number;
+  orbs: OrbCounts;
+}
+
+export interface SaveData {
+  version: number;
+  seed: number;
+  sword: ItemInstance;
+  pickaxe: ItemInstance;
+  orbs: OrbCounts;
+  resources: Resources;
+  flags: WorldFlags;
+  mastery: MasteryState;
+  player: PlayerSave;
+  hasAwakening: boolean;
+  hasThrusters: boolean;
+  collectedStars: number[];
+  tileDiff: [number, number][];
+  enemiesKilled: number;
+  playTime: number;
+  selectedSlot: number;
+  tombstone: TombstoneSave | null;
+}
+
+export type HotbarSlot = 'pickaxe' | 'sword' | 'dirt' | 'plank' | 'campfire' | 'awakening' | 'soup';
+
+export const HOTBAR: HotbarSlot[] = ['pickaxe', 'sword', 'dirt', 'plank', 'campfire', 'awakening', 'soup'];
+
+export interface SwordStats {
+  damage: number;
+  interval: number;
+  displaySpeed: number;
+  critChance: number;
+  speedBonus: number;
+  damageBonus: number;
+  upgradeMult: number;
+  masteryBonus: number;
+  moveBonus: number;
+  lifeBonus: number;
+  isAwakened: boolean;
+}
+
+export interface PickaxeStats {
+  power: number;
+  interval: number;
+  speedBonus: number;
+  isAwakened: boolean;
+}
+
+// Coordinate helpers. Rows count down from the top; world Y counts up from the bottom.
+export const rowTopY = (row: number): number => WORLD_H - row;
+export const rowCenterY = (row: number): number => WORLD_H - row - 0.5;
+export const yToRow = (y: number): number => WORLD_H - 1 - Math.floor(y);
+export const xToCol = (x: number): number => Math.floor(x);
+export const tileKey = (col: number, row: number): number => row * WORLD_W + col;
+
+export function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+export function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+export function damp(a: number, b: number, lambda: number, dt: number): number {
+  return lerp(a, b, 1 - Math.exp(-lambda * dt));
+}
+
+export function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+export function easeInOutQuad(t: number): number {
+  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+}
+
+export function formatNumber(n: number): string {
+  return Math.round(n).toLocaleString('en-US');
+}

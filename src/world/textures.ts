@@ -1,0 +1,1256 @@
+import * as THREE from 'three';
+import { Tile } from '../core/types';
+import { fbm2, mulberry32 } from './noise';
+
+export type Ctx = CanvasRenderingContext2D;
+
+export function makeCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: Ctx } {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('2D canvas is not available');
+  return { canvas, ctx };
+}
+
+export function texFromCanvas(
+  canvas: HTMLCanvasElement,
+  opts: { nearest?: boolean; repeat?: boolean; mipmaps?: boolean } = {},
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const nearest = opts.nearest ?? false;
+  if (opts.repeat) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+  } else {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  if (nearest) {
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = opts.mipmaps === false ? THREE.NearestFilter : THREE.NearestMipmapLinearFilter;
+  } else {
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+  }
+  if (opts.mipmaps === false) {
+    tex.generateMipmaps = false;
+  }
+  return tex;
+}
+
+function speckle(
+  ctx: Ctx, rng: () => number, colors: string[], count: number,
+  x0 = 0, y0 = 0, x1 = 64, y1 = 64, minS = 2, maxS = 4,
+): void {
+  for (let i = 0; i < count; i++) {
+    const s = minS + Math.floor(rng() * (maxS - minS + 1));
+    const x = Math.floor(x0 + rng() * Math.max(1, x1 - x0 - s));
+    const y = Math.floor(y0 + rng() * Math.max(1, y1 - y0 - s));
+    ctx.fillStyle = colors[Math.floor(rng() * colors.length)];
+    ctx.fillRect(x, y, s, s);
+  }
+}
+
+function tileBase(seed: number, colors: string[], speckCount: number): { canvas: HTMLCanvasElement; ctx: Ctx; rng: () => number } {
+  const { canvas, ctx } = makeCanvas(64, 64);
+  ctx.imageSmoothingEnabled = false;
+  const rng = mulberry32(seed);
+  ctx.fillStyle = colors[0];
+  ctx.fillRect(0, 0, 64, 64);
+  speckle(ctx, rng, colors.slice(1), speckCount);
+  return { canvas, ctx, rng };
+}
+
+function finishTile(ctx: Ctx, strength = 1): void {
+  // Subtle bevel and edge shade so tiles read as separate blocks.
+  ctx.fillStyle = `rgba(5, 10, 18, ${0.28 * strength})`;
+  ctx.fillRect(0, 62, 64, 2);
+  ctx.fillRect(0, 60, 3, 4);
+  ctx.fillRect(61, 0, 3, 64);
+  ctx.fillStyle = `rgba(255, 255, 255, ${0.08 * strength})`;
+  ctx.fillRect(0, 0, 64, 2);
+  ctx.fillRect(0, 2, 2, 60);
+  ctx.fillStyle = `rgba(4, 9, 16, ${0.22 * strength})`;
+  ctx.fillRect(0, 0, 3, 3);
+  ctx.fillRect(61, 0, 3, 3);
+}
+
+function drawDirtBase(ctx: Ctx, rng: () => number): void {
+  ctx.fillStyle = '#6b4838';
+  ctx.fillRect(0, 0, 64, 64);
+  speckle(ctx, rng, ['#7c5844', '#5b3b2f', '#835f49', '#4f3228', '#73503c'], 38, 0, 0, 64, 64, 2, 4);
+  // small embedded stones
+  for (let i = 0; i < 4; i++) {
+    const x = 4 + Math.floor(rng() * 48);
+    const y = 8 + Math.floor(rng() * 48);
+    ctx.fillStyle = '#4b3128';
+    ctx.fillRect(x, y + 4, 12, 3);
+    ctx.fillStyle = '#957764';
+    ctx.fillRect(x + 1, y + 1, 9, 4);
+    ctx.fillRect(x + 3, y, 5, 2);
+    ctx.fillStyle = '#b3937c';
+    ctx.fillRect(x + 2, y + 1, 4, 2);
+  }
+  speckle(ctx, rng, ['#49302a', '#8e6b53'], 10, 0, 8, 64, 62, 2, 3);
+  // faint roots
+  ctx.strokeStyle = 'rgba(48, 28, 24, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(10, 20);
+  ctx.lineTo(18, 28);
+  ctx.lineTo(16, 38);
+  ctx.stroke();
+}
+
+function makeGrassTile(bloom: boolean): HTMLCanvasElement {
+  const seed = bloom ? 303 : 101;
+  const { canvas, ctx, rng } = tileBase(seed, ['#6b4838', '#7c5844', '#5b3b2f', '#4f3228'], 24);
+  // rebuild dirt cleanly below the grass band
+  ctx.fillStyle = '#6b4838';
+  ctx.fillRect(0, 14, 64, 50);
+  speckle(ctx, rng, ['#7c5844', '#5b3b2f', '#835f49', '#4f3228'], 20, 0, 16, 64, 63, 2, 4);
+  drawDirtBase(ctx, rng);
+  // grass band gradient
+  const g = ctx.createLinearGradient(0, 0, 0, 16);
+  if (bloom) {
+    g.addColorStop(0, '#8df5c8');
+    g.addColorStop(0.45, '#2fc59c');
+    g.addColorStop(1, '#177865');
+  } else {
+    g.addColorStop(0, '#73e8bc');
+    g.addColorStop(0.45, '#2ab993');
+    g.addColorStop(1, '#167462');
+  }
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 12);
+  // jagged grass bottom edge
+  for (let x = 0; x < 64; x += 4) {
+    const h = 2 + Math.floor(rng() * 6);
+    ctx.fillStyle = rng() > 0.55 ? '#1d8a73' : '#249a7f';
+    ctx.fillRect(x, 12, 4, h);
+  }
+  // blades and highlights
+  for (let i = 0; i < 16; i++) {
+    const x = Math.floor(rng() * 58) + 2;
+    const y = 2 + Math.floor(rng() * 6);
+    ctx.fillStyle = rng() > 0.5 ? '#a8f9d6' : '#49d4a8';
+    ctx.fillRect(x, y, 2, 5);
+    ctx.fillRect(x + 2, y - 2, 2, 4);
+  }
+  ctx.fillStyle = '#c2ffe2';
+  ctx.fillRect(0, 0, 64, 2);
+  // flowers
+  const flowerColors = bloom ? ['#ff9bdd', '#ffe38c', '#7ff5ff', '#ffb4e8'] : ['#7ff5ff', '#8fe9ff'];
+  const count = bloom ? 8 : 4;
+  for (let i = 0; i < count; i++) {
+    const x = 4 + Math.floor(rng() * 56);
+    const y = 1 + Math.floor(rng() * 8);
+    ctx.fillStyle = flowerColors[Math.floor(rng() * flowerColors.length)];
+    ctx.fillRect(x, y, 2, 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillRect(x, y, 1, 1);
+  }
+  finishTile(ctx, 0.8);
+  return canvas;
+}
+
+function makeStoneTile(seed = 202): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(seed, ['#3e4c64', '#465671', '#333f56', '#4d5f7b'], 22);
+  // large facets
+  ctx.fillStyle = 'rgba(92, 113, 143, 0.35)';
+  ctx.fillRect(4, 6, 22, 14);
+  ctx.fillRect(34, 34, 22, 18);
+  ctx.fillStyle = 'rgba(27, 36, 54, 0.4)';
+  ctx.fillRect(34, 8, 20, 12);
+  ctx.fillRect(8, 38, 18, 16);
+  speckle(ctx, rng, ['#566a86', '#2e3a50', '#495a74', '#607692'], 26, 0, 0, 64, 64, 2, 4);
+  // cracks
+  ctx.strokeStyle = '#222c3e';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(22, 6);
+  ctx.lineTo(27, 18);
+  ctx.lineTo(23, 27);
+  ctx.lineTo(31, 36);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(45, 24);
+  ctx.lineTo(52, 30);
+  ctx.lineTo(50, 42);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(160, 192, 226, 0.35)';
+  ctx.fillRect(5, 5, 18, 2);
+  ctx.fillRect(35, 33, 18, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeDeepstoneTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(404, ['#1f243d', '#262c4a', '#181c31', '#2c3355'], 26);
+  ctx.fillStyle = 'rgba(56, 65, 104, 0.5)';
+  ctx.fillRect(6, 8, 20, 10);
+  ctx.fillRect(36, 38, 20, 12);
+  ctx.fillStyle = 'rgba(10, 13, 25, 0.5)';
+  ctx.fillRect(38, 10, 16, 12);
+  speckle(ctx, rng, ['#323a60', '#161a2d', '#3a4370', '#262e4c'], 24, 0, 0, 64, 64, 2, 4);
+  // violet veins
+  ctx.strokeStyle = 'rgba(124, 104, 214, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(10, 24);
+  ctx.lineTo(22, 30);
+  ctx.lineTo(28, 42);
+  ctx.lineTo(40, 46);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(42, 14);
+  ctx.lineTo(50, 22);
+  ctx.lineTo(56, 20);
+  ctx.stroke();
+  // glints
+  ctx.fillStyle = '#7be9f6';
+  ctx.fillRect(20, 28, 2, 2);
+  ctx.fillRect(47, 20, 2, 2);
+  ctx.fillStyle = 'rgba(150, 130, 240, 0.4)';
+  ctx.fillRect(4, 5, 16, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeIronOreTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(505, ['#3e4c64', '#465671', '#333f56'], 16);
+  ctx.fillStyle = 'rgba(27, 36, 54, 0.28)';
+  ctx.fillRect(0, 0, 64, 64);
+  const clusters = [
+    { x: 11, y: 13, n: 4 },
+    { x: 35, y: 25, n: 5 },
+    { x: 18, y: 40, n: 4 },
+    { x: 45, y: 46, n: 3 },
+  ];
+  for (const c of clusters) {
+    for (let i = 0; i < c.n; i++) {
+      const px = c.x + Math.floor(rng() * 11);
+      const py = c.y + Math.floor(rng() * 10);
+      const s = 3 + Math.floor(rng() * 4);
+      ctx.fillStyle = '#5d3d3c';
+      ctx.fillRect(px, py + s, s + 2, 2);
+      ctx.fillStyle = '#c9957a';
+      ctx.fillRect(px, py, s + 2, s);
+      ctx.fillStyle = '#f1c9a5';
+      ctx.fillRect(px + 1, py + 1, Math.max(2, s - 2), 2);
+      ctx.fillStyle = '#ffe7cf';
+      ctx.fillRect(px + 1, py + 1, 2, 2);
+    }
+  }
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeGearOreTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(606, ['#4a463f', '#575047', '#3b3834', '#61574b'], 22);
+  ctx.fillStyle = 'rgba(24, 22, 21, 0.35)';
+  ctx.fillRect(0, 0, 64, 64);
+  // gear polygon
+  const cx = 32, cy = 32;
+  const outer = 17.5, root = 12.5;
+  const teeth = 9;
+  const pts: [number, number][] = [];
+  for (let i = 0; i < teeth * 4; i++) {
+    const a = (i / (teeth * 4)) * Math.PI * 2;
+    const phase = i % 4;
+    const r = phase === 0 || phase === 1 ? outer : root;
+    pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  }
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.closePath();
+  const g = ctx.createLinearGradient(14, 14, 50, 50);
+  g.addColorStop(0, '#ffe6a1');
+  g.addColorStop(0.45, '#e2a84a');
+  g.addColorStop(1, '#a66a28');
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = '#5e3a18';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 7.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#3c3029';
+  ctx.fill();
+  ctx.strokeStyle = '#ffdf93';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx - 1, cy - 1, 11.5, Math.PI * 0.9, Math.PI * 1.55);
+  ctx.strokeStyle = 'rgba(255, 250, 220, 0.75)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // sparkles
+  ctx.fillStyle = '#fff6d6';
+  ctx.fillRect(48, 12, 2, 2);
+  ctx.fillRect(9, 20, 2, 2);
+  ctx.fillRect(50, 49, 2, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeAstralOreTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(707, ['#1c213a', '#232945', '#151a2e', '#29304f'], 20);
+  const crystals = [
+    { x: 31, y: 29, w: 12, h: 26, c: '#63f3ff' },
+    { x: 15, y: 35, w: 9, h: 18, c: '#46d5ff' },
+    { x: 43, y: 39, w: 10, h: 17, c: '#8cf8ff' },
+    { x: 44, y: 14, w: 7, h: 14, c: '#4edfff' },
+  ];
+  for (const k of crystals) {
+    const { x, y, w, h, c } = k;
+    ctx.beginPath();
+    ctx.moveTo(x + w / 2, y - h / 2);
+    ctx.lineTo(x + w, y - 2);
+    ctx.lineTo(x + w * 0.82, y + h / 2);
+    ctx.lineTo(x + w * 0.25, y + h / 2 + 3);
+    ctx.lineTo(x, y);
+    ctx.closePath();
+    ctx.fillStyle = c;
+    ctx.fill();
+    ctx.strokeStyle = '#195b9c';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // lit facet
+    ctx.beginPath();
+    ctx.moveTo(x + w / 2, y - h / 2 + 2);
+    ctx.lineTo(x + w - 3, y - 1);
+    ctx.lineTo(x + w / 2 + 1, y + 1);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(235, 255, 255, 0.85)';
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.fillRect(x + w * 0.45, y + 4, 2, 5);
+  }
+  ctx.fillStyle = 'rgba(104, 240, 255, 0.75)';
+  for (let i = 0; i < 7; i++) ctx.fillRect(4 + Math.floor(rng() * 56), 4 + Math.floor(rng() * 56), 2, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeLogTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(808, ['#6b4631', '#774e37', '#5b3a2a', '#80573d'], 10);
+  for (let x = 0; x < 64; x += 4) {
+    ctx.fillStyle = ['#744b34', '#5e3c2b', '#81563a', '#69432f'][Math.floor(rng() * 4)];
+    ctx.fillRect(x, 0, 3, 64);
+  }
+  ctx.fillStyle = 'rgba(41, 24, 17, 0.6)';
+  for (let i = 0; i < 6; i++) {
+    const x = 4 + Math.floor(rng() * 54);
+    ctx.fillRect(x, Math.floor(rng() * 50), 2, 8 + Math.floor(rng() * 12));
+  }
+  // knots
+  ctx.fillStyle = '#42281d';
+  ctx.fillRect(24, 30, 10, 12);
+  ctx.fillStyle = '#8b6044';
+  ctx.fillRect(26, 32, 6, 8);
+  ctx.fillStyle = '#42281d';
+  ctx.fillRect(28, 35, 2, 2);
+  // moss
+  ctx.fillStyle = 'rgba(43, 143, 119, 0.8)';
+  ctx.fillRect(2, 8, 10, 5);
+  ctx.fillRect(4, 13, 6, 3);
+  ctx.fillRect(50, 48, 10, 6);
+  ctx.fillStyle = 'rgba(112, 232, 184, 0.6)';
+  ctx.fillRect(4, 8, 5, 2);
+  // top/bottom rims
+  ctx.fillStyle = 'rgba(255, 205, 150, 0.16)';
+  ctx.fillRect(0, 0, 64, 3);
+  ctx.fillStyle = 'rgba(25, 14, 10, 0.35)';
+  ctx.fillRect(0, 60, 64, 4);
+  finishTile(ctx, 0.7);
+  return canvas;
+}
+
+function drawLeaf(ctx: Ctx, x: number, y: number, rx: number, ry: number, rot: number, color: string): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.restore();
+}
+
+function makeLeavesTile(bloom: boolean): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(64, 64);
+  ctx.imageSmoothingEnabled = false;
+  const rng = mulberry32(bloom ? 909 : 900);
+  const palette = bloom
+    ? ['#125a4e', '#1c7c64', '#28a477', '#48cf92', '#8bf0b4']
+    : ['#0f4d46', '#176a5a', '#229473', '#37bd8d', '#7ce9b8'];
+  // branch hints
+  ctx.strokeStyle = '#3b2a22';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(32, 64);
+  ctx.lineTo(30, 42);
+  ctx.lineTo(18, 26);
+  ctx.moveTo(30, 42);
+  ctx.lineTo(46, 24);
+  ctx.stroke();
+  // dark base blobs
+  const blobs = [
+    [16, 22, 14, 11], [34, 16, 17, 12], [50, 25, 12, 11], [22, 38, 15, 11],
+    [42, 40, 15, 11], [12, 48, 10, 9], [53, 47, 10, 9], [32, 31, 16, 12], [32, 50, 13, 9],
+  ];
+  for (const [x, y, rx, ry] of blobs) drawLeaf(ctx, x, y, rx, ry, rng() * 3, palette[0]);
+  // mid-tone leaves
+  for (let i = 0; i < 22; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = 6 + rng() * 21;
+    drawLeaf(ctx, 32 + Math.cos(a) * r * 1.05, 33 + Math.sin(a) * r * 0.9, 5 + rng() * 4, 3 + rng() * 2, rng() * 3.14, palette[1 + Math.floor(rng() * 2)]);
+  }
+  // highlights
+  for (let i = 0; i < 16; i++) {
+    const a = -Math.PI * 0.9 + rng() * Math.PI * 1.4;
+    const r = 7 + rng() * 18;
+    drawLeaf(ctx, 32 + Math.cos(a) * r, 31 + Math.sin(a) * r * 0.85, 3 + rng() * 3, 2 + rng() * 1.5, rng() * 3.14, palette[3 + Math.floor(rng() * 2)]);
+  }
+  // glowing astral veins
+  ctx.fillStyle = bloom ? '#ffe6a3' : '#7ff7ff';
+  const glow = bloom ? ['#ff8ed8', '#ffe38c', '#8cf7ff'] : ['#7ff7ff', '#5ad8ff', '#a9fbff'];
+  for (let i = 0; i < 8; i++) {
+    ctx.fillStyle = glow[Math.floor(rng() * glow.length)];
+    const x = 8 + Math.floor(rng() * 48);
+    const y = 8 + Math.floor(rng() * 46);
+    ctx.fillRect(x, y, 2, 2);
+    if (rng() > 0.45) ctx.fillRect(x + 2, y - 2, 1, 1);
+  }
+  if (bloom) {
+    // blossoms
+    for (let i = 0; i < 5; i++) {
+      const x = 8 + Math.floor(rng() * 46);
+      const y = 8 + Math.floor(rng() * 44);
+      ctx.fillStyle = '#ff8fd4';
+      ctx.fillRect(x, y, 4, 4);
+      ctx.fillRect(x - 2, y + 2, 8, 2);
+      ctx.fillRect(x + 1, y + 1, 2, 2);
+      ctx.fillStyle = '#fff2c4';
+      ctx.fillRect(x + 1, y + 1, 2, 2);
+    }
+  }
+  return canvas;
+}
+
+function makePlankTile(): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(64, 24);
+  const rng = mulberry32(1111);
+  const g = ctx.createLinearGradient(0, 0, 0, 24);
+  g.addColorStop(0, '#d9ad7c');
+  g.addColorStop(0.4, '#b88055');
+  g.addColorStop(1, '#86583a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 24);
+  // grain
+  for (let i = 0; i < 8; i++) {
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(84, 50, 31, 0.55)' : 'rgba(246, 208, 163, 0.4)';
+    const y = 4 + Math.floor(rng() * 15);
+    ctx.fillRect(6 + Math.floor(rng() * 38), y, 8 + Math.floor(rng() * 16), 1 + Math.floor(rng() * 2));
+  }
+  // plank seams
+  ctx.fillStyle = 'rgba(63, 37, 24, 0.7)';
+  ctx.fillRect(0, 11, 64, 2);
+  ctx.fillRect(0, 0, 64, 2);
+  ctx.fillRect(0, 22, 64, 2);
+  // astral binding straps
+  for (const bx of [7, 51]) {
+    ctx.fillStyle = '#1f6f78';
+    ctx.fillRect(bx, 0, 7, 24);
+    ctx.fillStyle = '#3aa6a5';
+    ctx.fillRect(bx + 1, 2, 2, 20);
+    ctx.fillStyle = '#ffd47e';
+    ctx.fillRect(bx + 2, 5, 3, 3);
+    ctx.fillRect(bx + 2, 16, 3, 3);
+  }
+  ctx.fillStyle = 'rgba(255, 244, 220, 0.55)';
+  ctx.fillRect(0, 2, 64, 1);
+  return canvas;
+}
+
+function makeCampfireSprite(): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(64, 64);
+  // stones
+  const stones = [[12, 52, 12, 8], [24, 55, 14, 7], [40, 54, 13, 8], [51, 51, 9, 7]];
+  for (const [x, y, w, h] of stones) {
+    ctx.fillStyle = '#3b4655';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#69788a';
+    ctx.fillRect(x + 1, y, w - 2, 3);
+  }
+  // logs
+  ctx.save();
+  ctx.translate(32, 48);
+  ctx.rotate(-0.25);
+  ctx.fillStyle = '#5a3826';
+  ctx.fillRect(-20, -4, 40, 8);
+  ctx.fillStyle = '#8a5a3a';
+  ctx.fillRect(-18, -4, 36, 3);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(32, 49);
+  ctx.rotate(0.32);
+  ctx.fillStyle = '#4a2d20';
+  ctx.fillRect(-18, -4, 36, 8);
+  ctx.fillStyle = '#7b4f33';
+  ctx.fillRect(-16, -4, 32, 2);
+  ctx.restore();
+  // flames
+  const layers: [string, [number, number, number, number][]][] = [
+    ['#ff7d26', [[28, 30, 8, 20], [25, 22, 6, 12], [33, 16, 6, 18], [30, 9, 5, 12], [20, 36, 8, 10], [37, 34, 7, 12]]],
+    ['#ffb43b', [[29, 34, 6, 13], [31, 24, 5, 12], [27, 19, 4, 8], [33, 12, 4, 9], [24, 38, 5, 6]]],
+    ['#ffe58a', [[30, 36, 4, 9], [32, 28, 3, 8], [30, 22, 3, 5]]],
+    ['#fff9dc', [[31, 37, 2, 6], [32, 30, 2, 4]]],
+  ];
+  for (const [color, rects] of layers) {
+    ctx.fillStyle = color;
+    for (const [x, y, w, h] of rects) ctx.fillRect(x, y, w, h);
+  }
+  // sparks
+  ctx.fillStyle = '#ffd06a';
+  ctx.fillRect(21, 13, 2, 2);
+  ctx.fillRect(40, 8, 2, 2);
+  ctx.fillRect(36, 20, 2, 2);
+  ctx.fillStyle = '#fff3c2';
+  ctx.fillRect(29, 4, 2, 2);
+  return canvas;
+}
+
+export interface TileTextureSet {
+  tiles: Partial<Record<Tile, THREE.CanvasTexture>>;
+  campfire: THREE.CanvasTexture;
+}
+
+const tileSets: Partial<Record<'normal' | 'bloom', TileTextureSet>> = {};
+
+function toTex(canvas: HTMLCanvasElement, nearest = true): THREE.CanvasTexture {
+  return texFromCanvas(canvas, { nearest, mipmaps: nearest });
+}
+
+export function getTileTextureSet(bloom: boolean): TileTextureSet {
+  const key = bloom ? 'bloom' : 'normal';
+  if (tileSets[key]) return tileSets[key]!;
+  const set: TileTextureSet = {
+    tiles: {
+      [Tile.Dirt]: toTex(makeDirtCanvas()),
+      [Tile.Grass]: toTex(makeGrassTile(bloom)),
+      [Tile.Stone]: toTex(makeStoneTile()),
+      [Tile.Deepstone]: toTex(makeDeepstoneTile()),
+      [Tile.IronOre]: toTex(makeIronOreTile()),
+      [Tile.AstralOre]: toTex(makeAstralOreTile()),
+      [Tile.GearOre]: toTex(makeGearOreTile()),
+      [Tile.Log]: toTex(makeLogTile()),
+      [Tile.Leaves]: toTex(makeLeavesTile(bloom)),
+      [Tile.Plank]: toTex(makePlankTile()),
+    },
+    campfire: toTex(makeCampfireSprite()),
+  };
+  tileSets[key] = set;
+  return set;
+}
+
+function makeDirtCanvas(): HTMLCanvasElement {
+  const base = tileBase(102, ['#6b4838'], 0);
+  drawDirtBase(base.ctx, base.rng);
+  finishTile(base.ctx);
+  return base.canvas;
+}
+
+// ---------- Effect textures ----------
+
+let glowTex: THREE.CanvasTexture | null = null;
+export function getGlowTexture(): THREE.CanvasTexture {
+  if (glowTex) return glowTex;
+  const { canvas, ctx } = makeCanvas(128, 128);
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.2, 'rgba(255,255,255,0.82)');
+  g.addColorStop(0.5, 'rgba(255,255,255,0.32)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  glowTex = texFromCanvas(canvas, { mipmaps: false });
+  return glowTex;
+}
+
+let starTex: THREE.CanvasTexture | null = null;
+export function getStarTexture(): THREE.CanvasTexture {
+  if (starTex) return starTex;
+  const { canvas, ctx } = makeCanvas(128, 128);
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 60);
+  g.addColorStop(0, 'rgba(255,255,255,0.9)');
+  g.addColorStop(0.3, 'rgba(255,255,255,0.25)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  // four-point star
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  const cx = 64, cy = 64;
+  const outer = 60, inner = 8;
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4 - Math.PI / 2;
+    const r = i % 2 === 0 ? outer : inner;
+    const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  starTex = texFromCanvas(canvas, { mipmaps: false });
+  return starTex;
+}
+
+let softTex: THREE.CanvasTexture | null = null;
+export function getSoftTexture(): THREE.CanvasTexture {
+  if (softTex) return softTex;
+  const { canvas, ctx } = makeCanvas(64, 64);
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.55, 'rgba(255,255,255,0.45)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  softTex = texFromCanvas(canvas, { mipmaps: false });
+  return softTex;
+}
+
+let ringTex: THREE.CanvasTexture | null = null;
+export function getRingTexture(): THREE.CanvasTexture {
+  if (ringTex) return ringTex;
+  const { canvas, ctx } = makeCanvas(256, 256);
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 14;
+  ctx.shadowColor = 'rgba(255,255,255,0.9)';
+  ctx.shadowBlur = 20;
+  ctx.beginPath();
+  ctx.arc(128, 128, 104, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(128, 128, 86, 0, Math.PI * 2);
+  ctx.stroke();
+  ringTex = texFromCanvas(canvas, { mipmaps: false });
+  return ringTex;
+}
+
+let crackTex: THREE.CanvasTexture | null = null;
+export function getCrackTexture(): THREE.CanvasTexture {
+  if (crackTex) return crackTex;
+  const { canvas, ctx } = makeCanvas(64, 64);
+  ctx.strokeStyle = 'rgba(7, 10, 18, 0.92)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'square';
+  const branches: [number, number][][] = [
+    [[32, 30], [24, 20], [18, 15], [12, 6]],
+    [[32, 30], [40, 22], [50, 18], [58, 8]],
+    [[32, 30], [38, 38], [46, 46], [54, 58]],
+    [[32, 30], [24, 42], [20, 52], [10, 59]],
+    [[32, 30], [30, 44], [32, 58]],
+    [[24, 20], [14, 26], [4, 24]],
+    [[40, 22], [52, 30], [61, 34]],
+    [[38, 38], [30, 48]],
+  ];
+  for (const line of branches) {
+    ctx.beginPath();
+    line.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.lineWidth = 1;
+  for (const line of branches.slice(0, 5)) {
+    ctx.beginPath();
+    line.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x - 1, y - 1) : ctx.lineTo(x - 1, y - 1)));
+    ctx.stroke();
+  }
+  crackTex = texFromCanvas(canvas, { mipmaps: false });
+  return crackTex;
+}
+
+let shadowTex: THREE.CanvasTexture | null = null;
+export function getShadowTexture(): THREE.CanvasTexture {
+  if (shadowTex) return shadowTex;
+  const { canvas, ctx } = makeCanvas(64, 24);
+  const g = ctx.createRadialGradient(32, 12, 2, 32, 12, 30);
+  g.addColorStop(0, 'rgba(0,0,0,0.75)');
+  g.addColorStop(0.6, 'rgba(0,0,0,0.35)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.save();
+  ctx.translate(32, 12);
+  ctx.scale(1, 0.375);
+  ctx.translate(-32, -32);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.restore();
+  // Redraw as ellipse-friendly radial gradient.
+  ctx.clearRect(0, 0, 64, 24);
+  ctx.save();
+  ctx.translate(32, 12);
+  ctx.scale(1, 0.375);
+  const g2 = ctx.createRadialGradient(0, 0, 2, 0, 0, 31);
+  g2.addColorStop(0, 'rgba(0,0,0,0.8)');
+  g2.addColorStop(0.55, 'rgba(0,0,0,0.42)');
+  g2.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g2;
+  ctx.beginPath();
+  ctx.arc(0, 0, 31, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  shadowTex = texFromCanvas(canvas, { mipmaps: false });
+  return shadowTex;
+}
+
+let capeTex: THREE.CanvasTexture | null = null;
+export function getCapeTexture(): THREE.CanvasTexture {
+  if (capeTex) return capeTex;
+  const { canvas, ctx } = makeCanvas(36, 52);
+  ctx.imageSmoothingEnabled = false;
+  ctx.beginPath();
+  ctx.moveTo(6, 2); ctx.lineTo(30, 2); ctx.lineTo(32, 40); ctx.lineTo(28, 48);
+  ctx.lineTo(23, 42); ctx.lineTo(18, 49); ctx.lineTo(13, 42); ctx.lineTo(8, 48);
+  ctx.lineTo(4, 40); ctx.closePath();
+  const g = ctx.createLinearGradient(0, 0, 0, 52);
+  g.addColorStop(0, '#1e7a84'); g.addColorStop(0.55, '#135763'); g.addColorStop(1, '#0b3244');
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = '#e8b45c';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // rune diamond
+  ctx.fillStyle = '#7ff7ef';
+  ctx.beginPath();
+  ctx.moveTo(18, 16); ctx.lineTo(23, 23); ctx.lineTo(18, 30); ctx.lineTo(13, 23);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#0f4c58';
+  ctx.fillRect(17, 20, 2, 2);
+  ctx.fillRect(17, 24, 2, 2);
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.fillRect(8, 4, 3, 34);
+  capeTex = texFromCanvas(canvas, { nearest: true, mipmaps: false });
+  return capeTex;
+}
+
+// ---------- Background art ----------
+
+export interface BackgroundTextures {
+  sky: THREE.CanvasTexture;
+  planet: THREE.CanvasTexture;
+  mountains: THREE.CanvasTexture;
+  forest: THREE.CanvasTexture;
+  mist: THREE.CanvasTexture;
+}
+
+let backgroundTextures: BackgroundTextures | null = null;
+
+export function getBackgroundTextures(): BackgroundTextures {
+  if (backgroundTextures) return backgroundTextures;
+  backgroundTextures = {
+    sky: texFromCanvas(makeSky(), { mipmaps: false }),
+    planet: texFromCanvas(makePlanet(), { mipmaps: false }),
+    mountains: texFromCanvas(makeMountains(), { mipmaps: false }),
+    forest: texFromCanvas(makeForest(), { mipmaps: false }),
+    mist: texFromCanvas(makeMist(), { mipmaps: false }),
+  };
+  return backgroundTextures;
+}
+
+function makeSky(): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(1024, 512);
+  const g = ctx.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0.0, '#02040b');
+  g.addColorStop(0.24, '#050d1c');
+  g.addColorStop(0.4, '#081c32');
+  g.addColorStop(0.5, '#0d3048');
+  g.addColorStop(0.57, '#17495a');
+  g.addColorStop(0.63, '#173c50');
+  g.addColorStop(0.75, '#0b1d30');
+  g.addColorStop(1.0, '#050b14');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 1024, 512);
+
+  // soft horizon glow
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  const horizon = ctx.createRadialGradient(620, 310, 10, 620, 310, 430);
+  horizon.addColorStop(0, 'rgba(63, 205, 196, 0.34)');
+  horizon.addColorStop(0.35, 'rgba(46, 118, 196, 0.2)');
+  horizon.addColorStop(0.7, 'rgba(91, 53, 160, 0.08)');
+  horizon.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = horizon;
+  ctx.fillRect(0, 60, 1024, 452);
+
+  const nebulaColors = [
+    'rgba(38, 128, 170, 0.22)', 'rgba(70, 72, 190, 0.2)', 'rgba(144, 65, 190, 0.14)',
+    'rgba(36, 184, 168, 0.18)', 'rgba(196, 72, 166, 0.12)',
+  ];
+  const rng = mulberry32(4242);
+  // diagonal nebula band
+  for (let i = 0; i < 46; i++) {
+    const t = i / 46;
+    const x = 80 + t * 900 + (rng() - 0.5) * 220;
+    const y = 350 - t * 210 + (rng() - 0.5) * 110;
+    const r = 70 + rng() * 130;
+    const col = nebulaColors[Math.floor(rng() * nebulaColors.length)];
+    const blob = ctx.createRadialGradient(x, y, 0, x, y, r);
+    blob.addColorStop(0, col);
+    blob.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = blob;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // horizon cloud streaks
+  for (let i = 0; i < 18; i++) {
+    const x = rng() * 1024;
+    const y = 270 + rng() * 80;
+    const rx = 120 + rng() * 180;
+    const ry = 10 + rng() * 18;
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(86, 184, 205, 0.08)' : 'rgba(126, 102, 206, 0.08)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, (rng() - 0.5) * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // stars
+  const starRng = mulberry32(1717);
+  for (let i = 0; i < 520; i++) {
+    const x = Math.floor(starRng() * 1024);
+    const y = Math.floor(starRng() * 390);
+    const size = starRng() > 0.93 ? 3 : starRng() > 0.72 ? 2 : 1;
+    const tintRoll = starRng();
+    const col = tintRoll > 0.85 ? '#ffe6b8' : tintRoll > 0.6 ? '#b6f4ff' : '#ffffff';
+    ctx.globalAlpha = 0.25 + starRng() * 0.75;
+    ctx.fillStyle = col;
+    ctx.fillRect(x, y, size, size);
+    if (size === 3) {
+      ctx.globalAlpha *= 0.35;
+      ctx.fillRect(x - 3, y + 1, 9, 1);
+      ctx.fillRect(x + 1, y - 3, 1, 9);
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // vignette at top corners
+  const topShade = ctx.createLinearGradient(0, 0, 0, 140);
+  topShade.addColorStop(0, 'rgba(1,3,8,0.5)');
+  topShade.addColorStop(1, 'rgba(1,3,8,0)');
+  ctx.fillStyle = topShade;
+  ctx.fillRect(0, 0, 1024, 140);
+  return canvas;
+}
+
+function makePlanet(): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(512, 512);
+  const cx = 256, cy = 250, R = 148;
+  // outer glow
+  const glow = ctx.createRadialGradient(cx, cy, R * 0.6, cx, cy, 252);
+  glow.addColorStop(0, 'rgba(112, 236, 240, 0.3)');
+  glow.addColorStop(0.5, 'rgba(80, 180, 230, 0.13)');
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // ring behind
+  const drawRing = () => {
+    const radii = [186, 198, 209, 221, 233, 243];
+    const cols = ['rgba(255,224,170,0.55)', 'rgba(124,240,230,0.45)', 'rgba(255,224,170,0.5)', 'rgba(160,170,255,0.3)', 'rgba(255,224,170,0.32)', 'rgba(124,240,230,0.2)'];
+    const widths = [7, 4, 9, 3, 5, 2];
+    radii.forEach((r, i) => {
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.strokeStyle = cols[i];
+      ctx.lineWidth = widths[i];
+      ctx.stroke();
+    });
+  };
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.3);
+  ctx.scale(1, 0.3);
+  drawRing();
+  ctx.restore();
+
+  // planet body
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.clip();
+  const body = ctx.createRadialGradient(cx - 58, cy - 66, 8, cx, cy, R + 20);
+  body.addColorStop(0, '#d4fff5');
+  body.addColorStop(0.22, '#83e7e0');
+  body.addColorStop(0.5, '#2e98b8');
+  body.addColorStop(0.78, '#164f78');
+  body.addColorStop(1, '#0a2544');
+  ctx.fillStyle = body;
+  ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+  // cloud bands
+  for (let i = 0; i < 9; i++) {
+    const y = cy - R + 22 + i * 34;
+    ctx.beginPath();
+    ctx.ellipse(cx - 16 + (i % 3) * 16, y, R * 1.15, 11 + (i % 2) * 5, -0.22, 0, Math.PI * 2);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 255, 255, 0.085)' : 'rgba(6, 28, 62, 0.18)';
+    ctx.fill();
+  }
+  // ring shadow across planet
+  ctx.save();
+  ctx.translate(cx, cy + 2);
+  ctx.rotate(-0.3);
+  ctx.scale(1, 0.3);
+  ctx.beginPath();
+  ctx.arc(0, 0, 214, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(6, 24, 48, 0.32)';
+  ctx.lineWidth = 26;
+  ctx.stroke();
+  ctx.restore();
+  // craters
+  const craters: [number, number, number][] = [[-56, 36, 15], [-22, 76, 9], [34, 20, 11], [62, 70, 7], [-76, -10, 8], [20, -46, 6]];
+  for (const [dx, dy, r] of craters) {
+    ctx.beginPath();
+    ctx.arc(cx + dx, cy + dy, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(10, 54, 86, 0.25)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx + dx - 2, cy + dy - 2, r * 0.82, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(210, 255, 248, 0.22)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  // terminator
+  const shade = ctx.createRadialGradient(cx - 46, cy - 60, R * 0.4, cx + 30, cy + 30, R * 1.12);
+  shade.addColorStop(0, 'rgba(2, 8, 22, 0)');
+  shade.addColorStop(0.72, 'rgba(2, 8, 22, 0.25)');
+  shade.addColorStop(1, 'rgba(2, 8, 22, 0.78)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+  ctx.restore();
+  // rim light
+  ctx.beginPath();
+  ctx.arc(cx, cy, R - 1.5, Math.PI * 0.92, Math.PI * 1.68);
+  ctx.strokeStyle = 'rgba(220, 255, 248, 0.65)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // ring in front (lower half in rotated space)
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.3);
+  ctx.scale(1, 0.3);
+  ctx.beginPath();
+  ctx.rect(-280, 22, 560, 300);
+  ctx.clip();
+  drawRing();
+  ctx.restore();
+
+  // tiny shards orbiting
+  const rng = mulberry32(88);
+  for (let i = 0; i < 16; i++) {
+    const a = rng() * Math.PI * 2;
+    const d = 200 + rng() * 48;
+    const x = cx + Math.cos(a) * d;
+    const y = cy + Math.sin(a) * d * 0.3 - 14;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 228, 170, 0.8)' : 'rgba(148, 246, 240, 0.7)';
+    ctx.fillRect(x, y, 2 + (i % 2), 2 + (i % 2));
+  }
+  return canvas;
+}
+
+function ridgePath(
+  ctx: Ctx, w: number, h: number, baseY: number, amp: number, freq: number, seed: number, offset = 0,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  for (let x = 0; x <= w; x += 6) {
+    const n = fbm2((x + offset) * freq, seed * 0.37, seed, 4);
+    const spike = Math.pow(Math.abs(Math.sin((x + offset) * freq * 3.7 + seed)), 1.8);
+    const y = baseY - (n * 0.75 + spike * 0.25) * amp;
+    ctx.lineTo(x, y);
+  }
+  ctx.lineTo(w, h);
+  ctx.closePath();
+}
+
+function makeMountains(): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(2048, 512);
+  const ridges: { baseY: number; amp: number; freq: number; seed: number; top: string; bottom: string; rim: string }[] = [
+    { baseY: 205, amp: 165, freq: 1.2, seed: 12, top: '#1b3b55', bottom: '#0f2238', rim: 'rgba(96, 190, 198, 0.35)' },
+    { baseY: 265, amp: 170, freq: 1.8, seed: 29, top: '#132d44', bottom: '#0b1a2c', rim: 'rgba(70, 160, 180, 0.28)' },
+    { baseY: 335, amp: 170, freq: 2.6, seed: 47, top: '#0c2032', bottom: '#07131f', rim: 'rgba(50, 130, 150, 0.25)' },
+  ];
+  const rng = mulberry32(2323);
+  for (const r of ridges) {
+    // main ridge plus a second offset ridge for depth
+    ridgePath(ctx, 2048, 512, r.baseY + 10, r.amp * 0.82, r.freq, r.seed + 7, 380);
+    const gBack = ctx.createLinearGradient(0, r.baseY - r.amp, 0, 512);
+    gBack.addColorStop(0, r.top);
+    gBack.addColorStop(1, r.bottom);
+    ctx.fillStyle = gBack;
+    ctx.globalAlpha = 0.55;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ridgePath(ctx, 2048, 512, r.baseY, r.amp, r.freq, r.seed, 0);
+    const g = ctx.createLinearGradient(0, r.baseY - r.amp, 0, 512);
+    g.addColorStop(0, r.top);
+    g.addColorStop(1, r.bottom);
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = r.rim;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
+  // floating broken arches / islands silhouettes
+  ctx.fillStyle = '#0b1c2c';
+  const islands: [number, number, number][] = [[360, 74, 70], [990, 110, 46], [1580, 64, 84]];
+  for (const [x, y, w] of islands) {
+    ctx.beginPath();
+    ctx.moveTo(x - w, y);
+    ctx.quadraticCurveTo(x, y - 22, x + w, y);
+    ctx.lineTo(x + w * 0.5, y + 22);
+    ctx.lineTo(x + w * 0.1, y + 46);
+    ctx.lineTo(x - w * 0.3, y + 18);
+    ctx.closePath();
+    ctx.fill();
+    // ancient pillars on top
+    ctx.fillRect(x - w * 0.4, y - 34, 8, 36);
+    ctx.fillRect(x - w * 0.1, y - 46, 10, 48);
+    ctx.fillRect(x + w * 0.25, y - 26, 7, 28);
+  }
+  // mist and tiny lights
+  const mist = ctx.createLinearGradient(0, 260, 0, 512);
+  mist.addColorStop(0, 'rgba(12, 34, 52, 0)');
+  mist.addColorStop(0.6, 'rgba(14, 42, 60, 0.55)');
+  mist.addColorStop(1, 'rgba(7, 19, 31, 1)');
+  ctx.fillStyle = mist;
+  ctx.fillRect(0, 260, 2048, 252);
+  for (let i = 0; i < 34; i++) {
+    const x = Math.floor(rng() * 2048);
+    const y = 180 + Math.floor(rng() * 150);
+    ctx.fillStyle = rng() > 0.7 ? 'rgba(255, 213, 140, 0.8)' : 'rgba(111, 235, 240, 0.65)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+  return canvas;
+}
+
+function makeForest(): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(2048, 512);
+  const rng = mulberry32(5151);
+  // ground haze at the bottom
+  const g = ctx.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0, 'rgba(8, 22, 34, 0)');
+  g.addColorStop(0.55, 'rgba(8, 22, 34, 0.9)');
+  g.addColorStop(1, '#07141f');
+  // distant tree wall
+  ctx.fillStyle = '#0b1e2d';
+  for (let x = 0; x < 2048; x += 26) {
+    const h = 90 + rng() * 95;
+    ctx.beginPath();
+    ctx.ellipse(x + 12, 256 - h, 34 + rng() * 22, 48 + rng() * 26, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // big ancient trees
+  const trees: { x: number; trunkW: number; topY: number; canopyR: number }[] = [];
+  for (let i = 0; i < 11; i++) {
+    trees.push({
+      x: 60 + i * 190 + (rng() - 0.5) * 70,
+      trunkW: 26 + rng() * 24,
+      topY: 28 + rng() * 44,
+      canopyR: 90 + rng() * 46,
+    });
+  }
+  for (const t of trees) {
+    ctx.fillStyle = '#081824';
+    // trunk with roots
+    ctx.beginPath();
+    ctx.moveTo(t.x - t.trunkW * 0.45, 440);
+    ctx.quadraticCurveTo(t.x - t.trunkW * 0.3, 250, t.x - t.trunkW * 0.34, t.topY + 100);
+    ctx.lineTo(t.x + t.trunkW * 0.34, t.topY + 100);
+    ctx.quadraticCurveTo(t.x + t.trunkW * 0.3, 250, t.x + t.trunkW * 0.55, 440);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(t.x - t.trunkW * 0.35, 380);
+    ctx.lineTo(t.x - t.trunkW * 1.7, 440);
+    ctx.lineTo(t.x - t.trunkW * 0.2, 440);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(t.x + t.trunkW * 0.35, 380);
+    ctx.lineTo(t.x + t.trunkW * 1.6, 440);
+    ctx.lineTo(t.x + t.trunkW * 0.2, 440);
+    ctx.closePath();
+    ctx.fill();
+    // branches
+    ctx.strokeStyle = '#081824';
+    ctx.lineWidth = t.trunkW * 0.35;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(t.x, t.topY + 190);
+    ctx.quadraticCurveTo(t.x - 60, t.topY + 130, t.x - t.canopyR * 0.8, t.topY + 100);
+    ctx.moveTo(t.x, t.topY + 150);
+    ctx.quadraticCurveTo(t.x + 50, t.topY + 100, t.x + t.canopyR * 0.75, t.topY + 80);
+    ctx.stroke();
+    // canopy
+    const blobs: [number, number, number, number][] = [];
+    for (let b = 0; b < 12; b++) {
+      const a = rng() * Math.PI * 2;
+      const d = rng() * t.canopyR * 1.1;
+      blobs.push([t.x + Math.cos(a) * d, t.topY + 70 + Math.sin(a) * d * 0.55, 50 + rng() * 45, 34 + rng() * 28]);
+    }
+    blobs.push([t.x, t.topY + 70, t.canopyR * 1.15, 68]);
+    for (const [bx, by, brx, bry] of blobs) {
+      ctx.beginPath();
+      ctx.ellipse(bx, by, brx, bry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#07161f';
+      ctx.fill();
+    }
+    // rim highlights on canopy
+    for (let b = 0; b < 5; b++) {
+      const bx = t.x - t.canopyR * 0.5 + rng() * t.canopyR;
+      const by = t.topY + 20 + rng() * 45;
+      ctx.beginPath();
+      ctx.ellipse(bx, by, 30 + rng() * 24, 10 + rng() * 8, -0.2, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(39, 116, 124, 0.3)';
+      ctx.fill();
+    }
+    // glowing astral veins on trunk
+    ctx.strokeStyle = 'rgba(94, 236, 232, 0.4)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(t.x - 3, 420);
+    ctx.lineTo(t.x + 5, 380);
+    ctx.lineTo(t.x - 4, 340);
+    ctx.lineTo(t.x + 3, 300);
+    ctx.stroke();
+    for (let b = 0; b < 5; b++) {
+      const bx = t.x + (rng() - 0.5) * t.canopyR * 1.6;
+      const by = t.topY + 30 + rng() * 90;
+      ctx.fillStyle = rng() > 0.55 ? 'rgba(255, 220, 140, 0.7)' : 'rgba(120, 244, 246, 0.7)';
+      ctx.fillRect(bx, by, 2, 2);
+    }
+  }
+  // floating fireflies / spores
+  for (let i = 0; i < 60; i++) {
+    const x = rng() * 2048, y = 100 + rng() * 250;
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(111, 240, 238, 0.75)' : 'rgba(255, 214, 138, 0.7)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 250, 2048, 262);
+  return canvas;
+}
+
+function makeMist(): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(1024, 256);
+  const rng = mulberry32(6767);
+  for (let i = 0; i < 26; i++) {
+    const x = rng() * 1024;
+    const y = 90 + rng() * 110;
+    const rx = 120 + rng() * 190;
+    const ry = 16 + rng() * 30;
+    const col = rng() > 0.6 ? 'rgba(94, 224, 224, 0.11)' : rng() > 0.4 ? 'rgba(141, 122, 236, 0.09)' : 'rgba(220, 244, 255, 0.07)';
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, rx);
+    grad.addColorStop(0, col);
+    grad.addColorStop(0.6, col.replace(/0\.\d+\)/, '0.04)'));
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, ry / rx);
+    ctx.translate(-x, -y);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  return canvas;
+}
+
+// ---------- Text sprites ----------
+
+const labelCache = new Map<string, THREE.CanvasTexture>();
+
+export function createLabelTexture(text: string, sub = '', accent = '#6ff4e4'): THREE.CanvasTexture {
+  const key = `${text}|${sub}|${accent}`;
+  const cached = labelCache.get(key);
+  if (cached) return cached;
+  const { canvas, ctx } = makeCanvas(8, 8);
+  const mainFont = '700 30px Outfit, Segoe UI, sans-serif';
+  const subFont = '600 19px Outfit, Segoe UI, sans-serif';
+  ctx.font = mainFont;
+  const wMain = ctx.measureText(text).width;
+  ctx.font = subFont;
+  const wSub = sub ? ctx.measureText(sub).width : 0;
+  const padX = 24;
+  const width = Math.ceil(Math.max(wMain, wSub) + padX * 2);
+  const height = sub ? 78 : 50;
+  canvas.width = width;
+  canvas.height = height;
+  const c = canvas.getContext('2d')!;
+  c.clearRect(0, 0, width, height);
+  const r = 14;
+  c.beginPath();
+  c.moveTo(r + 2, 2);
+  c.lineTo(width - r - 2, 2);
+  c.quadraticCurveTo(width - 2, 2, width - 2, r + 2);
+  c.lineTo(width - 2, height - r - 2);
+  c.quadraticCurveTo(width - 2, height - 2, width - r - 2, height - 2);
+  c.lineTo(r + 2, height - 2);
+  c.quadraticCurveTo(2, height - 2, 2, height - r - 2);
+  c.lineTo(2, r + 2);
+  c.quadraticCurveTo(2, 2, r + 2, 2);
+  c.closePath();
+  c.fillStyle = 'rgba(5, 11, 20, 0.82)';
+  c.fill();
+  c.strokeStyle = accent + '66';
+  c.lineWidth = 2;
+  c.stroke();
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.font = mainFont;
+  c.fillStyle = '#eef9f8';
+  c.fillText(text, width / 2, sub ? 28 : 26);
+  if (sub) {
+    c.font = subFont;
+    c.fillStyle = accent;
+    c.fillText(sub, width / 2, 56);
+  }
+  const tex = texFromCanvas(canvas, { mipmaps: false });
+  labelCache.set(key, tex);
+  return tex;
+}
+
+export function makeTextSprite(text: string, sub = '', accent = '#6ff4e4', heightWorld = 0.5): THREE.Sprite {
+  const tex = createLabelTexture(text, sub, accent);
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: true, toneMapped: false });
+  const sprite = new THREE.Sprite(mat);
+  const aspect = tex.image.width / tex.image.height;
+  sprite.scale.set(heightWorld * aspect, heightWorld, 1);
+  return sprite;
+}
+
+export function makeGlowSprite(color: string, size: number, opacity = 1): THREE.Sprite {
+  const mat = new THREE.SpriteMaterial({
+    map: getGlowTexture(), color, transparent: true, opacity,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(size, size, 1);
+  return sprite;
+}
+
+// Soft radial glow texture used by shaders (white RGB, alpha falloff).
+export function getParticleTexture(): THREE.CanvasTexture {
+  return getSoftTexture();
+}

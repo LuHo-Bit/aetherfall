@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#050b14" />
+    <meta name="description" content="Aetherfall: a Three.js action-adventure prototype. Mine, build, refine, and face the Overgrown Warden." />
+    <title>Aetherfall — Warden of the Verdant Expanse</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game" aria-label="Aetherfall game world"></canvas>
+      <div id="fx-vignette" class="screen-fx"></div>
+      <div id="fx-chroma" class="screen-fx"></div>
+      <div id="fx-hurt" class="screen-fx"></div>
+      <div id="fx-phase" class="screen-fx"></div>
+
+      <div id="hud" class="hidden">
+        <div class="hud-left">
+          <section class="vitals panel-glass">
+            <div class="sigil" id="sigil" aria-hidden="true"></div>
+            <div class="vital-main">
+              <div class="vital-top">
+                <span class="vital-name">THE WAYFARER</span>
+                <span class="region-chip" id="region-chip">Verdant Expanse</span>
+              </div>
+              <div class="bar hp">
+                <div class="bar-fill" id="hp-fill"></div>
+                <div class="bar-text" id="hp-text">100 / 100</div>
+              </div>
+              <div class="dash-row">
+                <span class="dash-label" id="dash-label">AETHER DASH</span>
+                <div class="bar dash"><div class="bar-fill" id="dash-fill"></div></div>
+              </div>
+              <div class="buff-tray" id="buff-tray"></div>
+            </div>
+          </section>
+
+          <section class="quest-card panel-glass" id="quest-card">
+            <div class="quest-kicker">
+              <span>World Thread</span>
+              <span id="quest-step">I / III</span>
+            </div>
+            <div class="quest-title" id="quest-title">Awaken the Warden</div>
+            <ul class="quest-list" id="quest-list"></ul>
+            <div class="quest-footer">
+              <span id="quest-footer"></span>
+              <button class="quest-btn" id="quest-btn" type="button">Open Forge <span>B</span></button>
+            </div>
+          </section>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="resource-row" id="resource-row"></div>
+          <div class="icon-buttons">
+            <button class="icon-btn" id="btn-help" type="button" title="Help &amp; controls" aria-label="Help and controls"></button>
+            <button class="icon-btn" id="btn-sound" type="button" title="Toggle sound" aria-label="Toggle sound"></button>
+            <button class="icon-btn" id="btn-menu" type="button" title="Menu (Esc)" aria-label="Open menu"></button>
+          </div>
+        </div>
+
+        <div id="boss-bar" class="boss-bar hidden">
+          <div class="boss-topline">
+            <span class="boss-name" id="boss-name">OVERGROWN WARDEN</span>
+            <span class="boss-phase" id="boss-phase">PHASE I — THE AWAKENING</span>
+          </div>
+          <div class="boss-track">
+            <div class="boss-fill" id="boss-fill"></div>
+            <div class="boss-marker m65"></div>
+            <div class="boss-marker m30"></div>
+          </div>
+          <div class="boss-meta">
+            <span>Ancient Zenith core · Warden of the slumber</span>
+            <span class="boss-hp-num" id="boss-hp-text">2500 / 2500</span>
+          </div>
+        </div>
+
+        <div id="toasts" class="toasts" aria-live="polite"></div>
+        <div id="world-prompt" class="world-prompt hidden"></div>
+        <div id="area-banner" class="area-banner hidden">
+          <div class="area-kicker" id="area-kicker">VERDANT EXPANSE</div>
+          <div class="area-title" id="area-title">TWILIGHT OF THE SLUMBER</div>
+          <div class="area-sub" id="area-sub">Where ancient machinery sleeps beneath the roots</div>
+        </div>
+
+        <section class="minimap-wrap panel-glass">
+          <div class="minimap-head">
+            <span>Survey Map</span>
+            <span id="minimap-label">Verdant Expanse</span>
+          </div>
+          <canvas id="minimap" width="448" height="192"></canvas>
+          <div class="minimap-legend">
+            <span><i class="legend-dot" style="background:#f6cf7a"></i>Gear</span>
+            <span><i class="legend-dot" style="background:#7ff7ff"></i>You</span>
+            <span><i class="legend-dot" style="background:#ff6ee7"></i>Warden</span>
+            <span><i class="legend-dot" style="background:#ffe08a"></i>Star</span>
+          </div>
+        </section>
+
+        <div class="hotbar-wrap">
+          <div id="item-tooltip"></div>
+          <div id="hotbar"></div>
+        </div>
+
+        <div class="quick-hints">
+          <div class="hint-row">
+            <span class="key">A</span><span class="key">D</span><span class="label">Move</span>
+            <span class="key">Space</span><span class="label">Jump</span>
+            <span class="key">Shift</span><span class="label">Dash</span>
+            <span class="key">Q</span><span class="label">Swap</span>
+          </div>
+          <div class="hint-row">
+            <span class="key">LMB</span><span class="label">Mine / Strike</span>
+            <span class="key">RMB</span><span class="label">Build</span>
+            <span class="key">E</span><span class="label">Interact</span>
+            <span class="key">B</span><span class="label">Forge</span>
+          </div>
+        </div>
+
+        <div id="tile-tip" class="tile-tip hidden"></div>
+        <div id="autosave" class="autosave">Progress saved</div>
+      </div>
+
+      <div id="title-screen">
+        <div class="title-inner">
+          <div class="title-eyebrow"><span class="eyebrow-line"></span> A THREE.JS ACTION-ADVENTURE PROTOTYPE</div>
+          <h1 class="title-logo">AETHER<span class="logo-accent">FALL</span></h1>
+          <div class="title-sub">WARDEN OF THE VERDANT EXPANSE</div>
+          <p class="title-copy">
+            Mine the wilds. Forge your blade. Refine it to <b>+9</b>. Face the Overgrown Warden in a three-phase
+            bullet-hell fight &mdash; then watch the world bloom.
+          </p>
+          <div class="title-actions">
+            <button id="btn-new" class="btn btn-primary btn-lg" type="button">
+              <span id="btn-new-label">Begin Journey</span>
+              <span class="btn-ico" id="btn-new-ico"></span>
+            </button>
+            <button id="btn-continue" class="btn btn-ghost btn-lg hidden" type="button">Continue Journey</button>
+          </div>
+          <div class="title-meta" id="title-save-meta"></div>
+          <div class="title-features">
+            <div class="feature">
+              <div class="feature-k">SANDBOX</div>
+              <div class="feature-d">Mine, build and reshape the Verdant Expanse.</div>
+            </div>
+            <div class="feature">
+              <div class="feature-k">FORGE</div>
+              <div class="feature-d">Refine +0 &rarr; +9 and attune affixes with orbs.</div>
+            </div>
+            <div class="feature">
+              <div class="feature-k">WARDEN</div>
+              <div class="feature-d">Three phases, all telegraphed. Read, dash, strike.</div>
+            </div>
+            <div class="feature">
+              <div class="feature-k">THE BLOOM</div>
+              <div class="feature-d">Defeat the Warden and the world changes with you.</div>
+            </div>
+          </div>
+          <div class="title-footer" id="title-footer">
+            <span class="key">A</span><span class="key">D</span><span>Move</span>
+            <span class="key">Space</span><span>Jump</span>
+            <span class="key">Shift</span><span>Dash</span>
+            <span class="key">LMB</span><span>Use</span>
+            <span class="key">RMB</span><span>Build</span>
+            <span class="key">Q</span><span>Swap</span>
+            <span class="key">B</span><span>Forge</span>
+            <span class="ver">Prototype 0.1 &middot; one sitting</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="workshop" class="overlay hidden"></div>
+      <div id="pause" class="overlay hidden"></div>
+      <div id="help" class="overlay hidden"></div>
+      <div id="victory" class="overlay hidden"></div>
+
+      <div id="death-screen">
+        <div class="death-title">THE AETHER PULLS YOU BACK</div>
+        <div class="death-sub" id="death-sub">Your gear is safe. A tombstone holds your dropped gold and orbs where you fell.</div>
+      </div>
+
+      <div id="fade"></div>
+      <div id="boot-error" class="hidden"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

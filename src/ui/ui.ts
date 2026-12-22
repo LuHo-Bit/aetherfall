@@ -1,0 +1,967 @@
+import type { Game } from '../game';
+import {
+  HOTBAR, WORLD_W, WORLD_H, Tile, ALTAR_X, SANCTUARY_X, ARENA_GROUND_Y, SPAWN_Y,
+  formatNumber, clamp,
+} from '../core/types';
+import {
+  computeSwordStats, computePickaxeStats, sumAffix,
+} from '../systems/items';
+import { ICONS } from './icons';
+import {
+  renderWorkshopHTML, type WorkshopTab, type WorkshopResult, type WorkshopViewState,
+} from './workshop';
+
+export interface VictoryData {
+  timeText: string;
+  kills: number;
+  masteryLevel: number;
+  swordLevel: number;
+  deaths: number;
+  bloomPending: boolean;
+}
+
+interface BuffChip { id: string; label: string; timeText: string; kind: 'warm' | 'food'; }
+interface PromptInfo { key?: string; text: string; locked?: boolean; }
+interface TileTipInfo { x: number; y: number; text: string; hard?: string; blocked?: boolean; }
+
+const TILE_COLORS_NORMAL = ['', '#684a3b', '#2fbf9b', '#414c67', '#262d4a', '#c79681', '#62ecf7', '#eab24e', '#8a5c3d', '#228f73', '#d6a25c', '#ffb055'];
+const TILE_COLORS_BLOOM = ['', '#6d4a44', '#3fc191', '#454e6b', '#2a2c50', '#cf9b8e', '#7df0ff', '#f5bd58', '#8f5d45', '#c25a9e', '#e0ab68', '#ffb867'];
+
+const HELP_HTML = `
+  <div class="overlay-panel help-panel">
+    <div class="modal-head">
+      <div>
+        <div class="modal-kicker">Field Manual</div>
+        <h2 class="modal-title">How to Survive Aetherfall</h2>
+        <div class="modal-sub">A one-sitting vertical slice: gather, forge, wake the Warden, and watch the forest change.</div>
+      </div>
+      <button class="modal-close" type="button" data-action="close-help" aria-label="Close help">${ICONS.close}</button>
+    </div>
+    <div class="help-body">
+      <div class="help-section">
+        <h4>Controls</h4>
+        <div class="help-row"><span>Move</span><span class="keys"><span class="key">A</span><span class="key">D</span><span>or</span><span class="key">←</span><span class="key">→</span></span></div>
+        <div class="help-row"><span>Jump / Double Jump</span><span class="keys"><span class="key">Space</span><span class="key">W</span><span class="key">↑</span></span></div>
+        <div class="help-row"><span>Drop through platforms</span><span class="keys"><span class="key">S</span><span>+</span><span class="key">Space</span></span></div>
+        <div class="help-row"><span>Aether Dash (i-frames)</span><span class="keys"><span class="key">Shift</span></span></div>
+        <div class="help-row"><span>Use held item / attack</span><span class="keys"><span class="key">LMB</span></span></div>
+        <div class="help-row"><span>Place block / platform</span><span class="keys"><span class="key">RMB</span></span></div>
+        <div class="help-row"><span>Swap pickaxe / sword</span><span class="keys"><span class="key">Q</span></span></div>
+        <div class="help-row"><span>Pick a hotbar slot</span><span class="keys"><span class="key">1</span>–<span class="key">7</span><span>or wheel</span></span></div>
+        <div class="help-row"><span>Interact / rest / offer</span><span class="keys"><span class="key">E</span></span></div>
+        <div class="help-row"><span>Sanctuary Forge</span><span class="keys"><span class="key">B</span></span></div>
+        <div class="help-row"><span>Pause / mute</span><span class="keys"><span class="key">Esc</span><span class="key">M</span></span></div>
+      </div>
+      <div class="help-section">
+        <h4>The Loop</h4>
+        <p><b>1. Gear up.</b> Mine ore, fell whole trees by breaking any log or leaf block, and collect the five golden <b>Gear Nodes</b> in the wilds. Each gives two Ancient Gears.</p>
+        <p><b>2. Forge.</b> Press <b>B</b> anywhere to open the Sanctuary Forge. Refine gear from +0 to +9: +1→+5 are safe, +6→+9 can downgrade to +5, and +9 awakens the item. Elara can rewrite weapon affixes with orbs.</p>
+        <p><b>3. Awaken the Warden.</b> Forge <b>Warden's Awakening</b> (10 gears, 50 wood, 1 Fallen Star) and offer it at the eastern altar.</p>
+        <p><b>4. Read the fight.</b> Every attack is telegraphed: red pillar = Root Slam, red lane = dash, red sightline = laser lock. <b>Shift-dash through bullets and beams</b> — you are invulnerable for 0.24s. Hit the glowing eye for double damage.</p>
+        <p><b>5. The Bloom.</b> Victory reshapes the Verdant Expanse and grants the Overgrown Thrusters (double jump). Bloomlings now drop Refinement Stones for the optional +9 chase.</p>
+      </div>
+      <div class="help-section">
+        <h4>Survival Notes</h4>
+        <ul>
+          <li>Stand near a campfire for <b>Warmth</b> (regeneration). Press <b>E</b> at one to heal fully, gain <b>Well Fed</b>, and save.</li>
+          <li>Use <b>Swiftness Soup</b> from the hotbar for +15% move speed for 60 seconds.</li>
+          <li>Right-click places the chosen block. Wooden platforms are one-way: jump up through them, hold <b>S + Space</b> to drop.</li>
+          <li>Death is forgiving: respawn at camp and recover your dropped gold and orbs from a tombstone where you fell. If you die again first, that pile is lost.</li>
+          <li>Progress auto-saves after key moments. <b>Esc</b> opens the menu to save or return to title.</li>
+        </ul>
+      </div>
+      <div class="help-section">
+        <h4>Warden Cheat Sheet</h4>
+        <ul>
+          <li><b>Phase I</b> — Spore volleys and Root Slam. Jump, strafe, and punish the recovery.</li>
+          <li><b>Phase II</b> — Radial bursts, summoned Drones, and lane dashes. Clear drones or dash through their shots.</li>
+          <li><b>Phase III</b> — Locking laser sweep and bouncing Despair orbs. Dash through the beam or stand between sweeps.</li>
+        </ul>
+        <div style="margin-top:10px"><button class="btn btn-primary" type="button" data-action="close-help" style="width:100%">Back to the Journey</button></div>
+      </div>
+    </div>
+  </div>`;
+
+function setText(el: HTMLElement | null, text: string): void {
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
+export class UI {
+  private game: Game;
+  private els: Record<string, HTMLElement> = {};
+  private titleEl!: HTMLElement;
+  private hudEl!: HTMLElement;
+  private workshopEl!: HTMLElement;
+  private pauseEl!: HTMLElement;
+  private helpEl!: HTMLElement;
+  private victoryEl!: HTMLElement;
+  private deathEl!: HTMLElement;
+  private fadeEl!: HTMLElement;
+  private hotbarEl!: HTMLElement;
+  private tooltipEl!: HTMLElement;
+  private minimapCanvas!: HTMLCanvasElement;
+  private minimapCtx!: CanvasRenderingContext2D;
+
+  private cache = new Map<string, string>();
+  private hoverSlot: number | null = null;
+  private view: WorkshopViewState = { tab: 'refine', item: 'sword', result: null };
+  private workshopScrollKey = '';
+  private mapLastDraw = 0;
+  private toastTimers: number[] = [];
+  private bannerTimer = 0;
+  private hurtTimer = 0;
+  private savedTimer = 0;
+  private titleHideTimer = 0;
+  private fadeTimer = 0;
+  private fading = false;
+
+  constructor(game: Game) {
+    this.game = game;
+    for (const id of [
+      'title-screen', 'hud', 'workshop', 'pause', 'help', 'victory', 'death-screen', 'fade',
+      'hotbar', 'item-tooltip', 'minimap', 'sigil', 'btn-help', 'btn-sound', 'btn-menu',
+      'btn-new', 'btn-new-label', 'btn-new-ico', 'btn-continue', 'title-save-meta',
+      'hp-fill', 'hp-text', 'dash-fill', 'dash-label', 'buff-tray', 'region-chip',
+      'resource-row', 'quest-step', 'quest-title', 'quest-list', 'quest-footer', 'quest-btn',
+      'boss-bar', 'boss-fill', 'boss-phase', 'boss-hp-text', 'boss-name', 'toasts',
+      'world-prompt', 'area-banner', 'area-kicker', 'area-title', 'area-sub',
+      'minimap-label', 'tile-tip', 'autosave', 'fx-hurt', 'fx-phase', 'fx-chroma',
+    ]) {
+      const el = document.getElementById(id);
+      if (el) this.els[id] = el;
+    }
+    this.titleEl = this.els['title-screen'];
+    this.hudEl = this.els['hud'];
+    this.workshopEl = this.els['workshop'];
+    this.pauseEl = this.els['pause'];
+    this.helpEl = this.els['help'];
+    this.victoryEl = this.els['victory'];
+    this.deathEl = this.els['death-screen'];
+    this.fadeEl = this.els['fade'];
+    this.hotbarEl = this.els['hotbar'];
+    this.tooltipEl = this.els['item-tooltip'];
+    this.minimapCanvas = this.els['minimap'] as HTMLCanvasElement;
+    this.minimapCtx = this.minimapCanvas.getContext('2d')!;
+
+    this.els['sigil'].innerHTML = ICONS.crest;
+    this.els['btn-help'].innerHTML = ICONS.help;
+    this.els['btn-sound'].innerHTML = ICONS.soundOn;
+    this.els['btn-menu'].innerHTML = ICONS.menu;
+    this.els['btn-new-ico'].innerHTML = ICONS.arrow;
+
+    this.bindEvents();
+  }
+
+  // ---------- Event binding ----------
+
+  private bindEvents(): void {
+    const g = this.game;
+    this.els['btn-new'].addEventListener('click', () => { g.newGame(); });
+    this.els['btn-continue'].addEventListener('click', () => { g.continueGame(); });
+    this.els['btn-help'].addEventListener('click', () => { g.openHelp(); });
+    this.els['btn-sound'].addEventListener('click', () => { g.toggleSound(); });
+    this.els['btn-menu'].addEventListener('click', () => { g.openPause(); });
+    this.els['quest-btn'].addEventListener('click', () => { g.questAction(); });
+
+    this.hotbarEl.addEventListener('click', (e) => {
+      const slot = (e.target as Element).closest('.slot') as HTMLElement | null;
+      if (slot) {
+        const idx = Number(slot.dataset.index);
+        if (!Number.isNaN(idx)) g.selectSlot(idx);
+      }
+    });
+    this.hotbarEl.addEventListener('mouseover', (e) => {
+      const slot = (e.target as Element).closest('.slot') as HTMLElement | null;
+      if (slot) {
+        const idx = Number(slot.dataset.index);
+        if (this.hoverSlot !== idx) {
+          this.hoverSlot = idx;
+          this.refreshTooltip(idx);
+        }
+      }
+    });
+    this.hotbarEl.addEventListener('mouseleave', () => {
+      this.hoverSlot = null;
+      this.refreshTooltip();
+    });
+
+    this.workshopEl.addEventListener('click', (e) => {
+      const btn = (e.target as Element).closest('[data-action]') as HTMLElement | null;
+      if (!btn || (btn as HTMLButtonElement).disabled) return;
+      this.onWorkshopAction(btn.dataset.action ?? '', btn.dataset);
+    });
+    const overlayDelegate = (root: HTMLElement) => {
+      root.addEventListener('click', (e) => {
+        const btn = (e.target as Element).closest('[data-action]') as HTMLElement | null;
+        if (!btn) return;
+        g.handleUIAction(btn.dataset.action ?? '');
+      });
+    };
+    overlayDelegate(this.pauseEl);
+    overlayDelegate(this.helpEl);
+    overlayDelegate(this.victoryEl);
+    window.addEventListener('wheel', (e) => {
+      if (g.mode !== 'playing' || document.activeElement?.closest('.overlay')) return;
+      if (Math.abs(e.deltaY) < 8) return;
+      const cur = g.state.selectedSlot;
+      g.selectSlot((cur + (e.deltaY > 0 ? 1 : -1) + HOTBAR.length) % HOTBAR.length);
+    }, { passive: true });
+  }
+
+  // ---------- Title ----------
+
+  showTitle(hasSave: boolean, metaHtml: string, newLabel: string): void {
+    window.clearTimeout(this.titleHideTimer);
+    this.titleEl.classList.remove('hidden', 'closing');
+    this.els['btn-new-label'].textContent = newLabel;
+    this.els['btn-continue'].classList.toggle('hidden', !hasSave);
+    this.els['title-save-meta'].innerHTML = metaHtml;
+    this.hudEl.classList.add('hidden');
+    this.workshopEl.classList.add('hidden');
+    this.pauseEl.classList.add('hidden');
+    this.helpEl.classList.add('hidden');
+    this.victoryEl.classList.add('hidden');
+    this.deathEl.classList.remove('show');
+    this.hotbarEl.innerHTML = '';
+    this.tooltipEl.classList.remove('show');
+    this.hoverSlot = null;
+    this.cache.clear();
+    this.setChroma(false);
+    this.setSoundState(this.game.audio.muted);
+  }
+
+  hideTitle(): void {
+    this.titleEl.classList.add('closing');
+    window.clearTimeout(this.titleHideTimer);
+    this.titleHideTimer = window.setTimeout(() => {
+      if (this.titleEl.classList.contains('closing')) this.titleEl.classList.add('hidden');
+    }, 560);
+  }
+
+  private showTitleImmediate(): void {
+    window.clearTimeout(this.titleHideTimer);
+    this.titleEl.classList.remove('hidden', 'closing');
+  }
+
+  enterGameplay(): void {
+    this.hideTitle();
+    this.els['hud'].classList.remove('hidden');
+    this.hoverSlot = null;
+    this.cache.delete('hotbar');
+    this.cache.delete('resources');
+    this.cache.delete('quest');
+    this.cache.delete('tooltip');
+    this.refreshTooltip();
+  }
+
+  leaveGameplay(): void {
+    this.showTitleImmediate();
+    this.hudEl.classList.add('hidden');
+    this.workshopEl.classList.add('hidden');
+    this.pauseEl.classList.add('hidden');
+    this.helpEl.classList.add('hidden');
+    this.victoryEl.classList.add('hidden');
+    this.deathEl.classList.remove('show');
+    this.tooltipEl.classList.remove('show');
+    this.setChroma(false);
+  }
+
+  // ---------- HUD ----------
+
+  updateHUD(): void {
+    const g = this.game;
+    const state = g.state;
+    const p = g.player;
+
+    // Vitals
+    const hpPct = clamp(p.hp / p.maxHp, 0, 1) * 100;
+    const hpFill = this.els['hp-fill'];
+    hpFill.style.width = `${hpPct.toFixed(1)}%`;
+    hpFill.parentElement?.classList.toggle('low', p.hp / p.maxHp < 0.3 && !p.dead);
+    setText(this.els['hp-text'], `${Math.ceil(p.hp)} / ${p.maxHp}`);
+
+    const dashRatio = p.getDashCooldownRatio();
+    this.els['dash-fill'].style.width = `${(dashRatio * 100).toFixed(1)}%`;
+    const dashLabel = this.els['dash-label'];
+    const dashReady = dashRatio >= 0.999;
+    if (dashLabel.classList.contains('ready') !== dashReady) dashLabel.classList.toggle('ready', dashReady);
+    setText(dashLabel, dashReady ? 'AETHER DASH' : 'RECHARGING');
+
+    setText(this.els['region-chip'], g.getRegionLabel());
+    setText(this.els['minimap-label'], state.flags.bloom ? 'The Bloom' : 'Verdant Expanse');
+
+    // Buffs
+    const buffs = g.getActiveBuffs();
+    const buffSig = buffs.map((b) => `${b.id}:${b.label}:${b.timeText}`).join('|');
+    if (this.cache.get('buffs') !== buffSig) {
+      this.cache.set('buffs', buffSig);
+      this.els['buff-tray'].innerHTML = buffs.map((b) =>
+        `<span class="buff-chip ${b.kind}"><span class="dot"></span>${b.label}<span class="time">${b.timeText}</span></span>`).join('');
+    }
+
+    // Resources
+    const r = state.resources;
+    const resSig = `${r.gold}|${r.stones}|${r.wood}|${r.gears}|${r.fallenStars}|${r.dirt}|${r.planks}|${r.campfires}|${r.soup}|${r.cores}`;
+    if (this.cache.get('resources') !== resSig) {
+      this.cache.set('resources', resSig);
+      const chips: [string, string, string, number][] = [
+        ['gold', ICONS.gold, 'Gold', r.gold],
+        ['stone', ICONS.stone, 'Stones', r.stones],
+        ['wood', ICONS.wood, 'Wood', r.wood],
+        ['gear', ICONS.gear, 'Gears', r.gears],
+        ['star', ICONS.star, 'Stars', r.fallenStars],
+        ['dirt', ICONS.dirt, 'Dirt', r.dirt],
+        ['plank', ICONS.plank, 'Planks', r.planks],
+        ['campfire', ICONS.campfire, 'Campfires', r.campfires],
+      ];
+      if (r.cores > 0) chips.push(['core', ICONS.core, 'Cores', r.cores]);
+      if (r.soup > 0) chips.push(['soup', ICONS.soup, 'Soup', r.soup]);
+      this.els['resource-row'].innerHTML = chips.map(([key, icon, label, value]) =>
+        `<span class="res-chip" data-res="${key}" title="${label}">${icon}<span class="res-val">${formatNumber(value)}</span><span class="res-label">${label}</span></span>`).join('');
+    }
+
+    // Hotbar + tooltip
+    const sword = state.sword;
+    const pick = state.pickaxe;
+    const affixSig = `${sword.affixes.prefix?.id ?? ''}${sword.affixes.prefix?.value ?? ''}${sword.affixes.suffix?.id ?? ''}${sword.affixes.suffix?.value ?? ''}`;
+    const hotSig = [
+      state.selectedSlot, sword.upgradeLevel, pick.upgradeLevel, state.mastery.level, affixSig,
+      r.dirt, r.planks, r.campfires, r.soup, state.hasAwakening ? 1 : 0,
+      g.boss.isFightActive() ? 1 : 0,
+    ].join('|');
+    if (this.cache.get('hotbar') !== hotSig) {
+      this.cache.set('hotbar', hotSig);
+      this.renderHotbar();
+      this.refreshTooltip();
+    }
+
+    // Quest card
+    this.updateQuest();
+
+    // Boss bar
+    const bossBar = this.els['boss-bar'];
+    const fightOn = g.boss.isFightActive();
+    const hudEl = this.els['hud'];
+    if (hudEl.classList.contains('boss-active') !== fightOn) hudEl.classList.toggle('boss-active', fightOn);
+    const bossShown = !bossBar.classList.contains('hidden');
+    if (fightOn !== bossShown) bossBar.classList.toggle('hidden', !fightOn);
+    if (fightOn) {
+      const ratio = clamp(g.boss.hpRatio(), 0, 1);
+      const fill = this.els['boss-fill'];
+      fill.style.width = `${(ratio * 100).toFixed(1)}%`;
+      fill.classList.toggle('phase-2', g.boss.phase === 2);
+      fill.classList.toggle('phase-3', g.boss.phase === 3);
+      const phaseText = g.boss.phase === 1 ? 'PHASE I — THE AWAKENING' : g.boss.phase === 2 ? 'PHASE II — THE OVERGROWTH' : 'PHASE III — THE RESONANCE LEAK';
+      const phaseSig = `${g.boss.phase}|${Math.ceil(g.boss.hp)}`;
+      if (this.cache.get('boss') !== phaseSig) {
+        this.cache.set('boss', phaseSig);
+        setText(this.els['boss-phase'], phaseText);
+        setText(this.els['boss-hp-text'], `${Math.ceil(g.boss.hp)} / ${g.boss.maxHp}`);
+      }
+    }
+
+    // World prompt
+    const prompt = g.getPrompt();
+    const promptEl = this.els['world-prompt'];
+    if (prompt && !g.overlayOpen) {
+      const psig = `${prompt.key ?? ''}|${prompt.text}|${prompt.locked ? 1 : 0}`;
+      if (this.cache.get('prompt') !== psig) {
+        this.cache.set('prompt', psig);
+        promptEl.innerHTML = `${prompt.key ? `<span class="prompt-key">${prompt.key}</span>` : ''}<span>${prompt.text}</span>`;
+      }
+      if (promptEl.classList.contains('hidden')) promptEl.classList.remove('hidden');
+      promptEl.classList.toggle('locked', !!prompt.locked);
+    } else if (!promptEl.classList.contains('hidden')) {
+      promptEl.classList.add('hidden');
+    }
+
+    // Tile hover tip
+    const tip = g.getTileTip();
+    const tipEl = this.els['tile-tip'];
+    if (tip && !g.overlayOpen) {
+      const tsig = `${tip.text}|${tip.hard ?? ''}|${tip.blocked ? 1 : 0}|${tip.x}|${tip.y}`;
+      if (this.cache.get('tiletip') !== tsig) {
+        this.cache.set('tiletip', tsig);
+        tipEl.innerHTML = `${tip.text}${tip.hard ? `<span class="hard">${tip.hard}</span>` : ''}`;
+        tipEl.classList.toggle('blocked', !!tip.blocked);
+        const px = clamp(tip.x + 18, 8, window.innerWidth - 190);
+        const py = clamp(tip.y + 20, 8, window.innerHeight - 32);
+        tipEl.style.left = `${px}px`;
+        tipEl.style.top = `${py}px`;
+      }
+      if (tipEl.classList.contains('hidden')) tipEl.classList.remove('hidden');
+    } else if (!tipEl.classList.contains('hidden')) {
+      tipEl.classList.add('hidden');
+    }
+
+    // Minimap
+    const now = performance.now();
+    if (now - this.mapLastDraw > 170) {
+      this.mapLastDraw = now;
+      this.drawMinimap();
+    }
+  }
+
+  private renderHotbar(): void {
+    const g = this.game;
+    const state = g.state;
+    const r = state.resources;
+    const swordStats = computeSwordStats(state.sword, state.mastery);
+    const pickStats = computePickaxeStats(state.pickaxe);
+    const html = HOTBAR.map((slot, i) => {
+      let icon = ICONS[slot] ?? ICONS.orb;
+      let count = '';
+      let badge = '';
+      let dim = false;
+      let title = '';
+      switch (slot) {
+        case 'pickaxe':
+          badge = `+${state.pickaxe.upgradeLevel}`;
+          title = `Astral Pickaxe +${state.pickaxe.upgradeLevel}${pickStats.isAwakened ? ' · Awakened' : ''}`;
+          break;
+        case 'sword':
+          badge = `+${state.sword.upgradeLevel}`;
+          title = `Astral Greatsword +${state.sword.upgradeLevel}${swordStats.isAwakened ? ' · Awakened' : ''}`;
+          break;
+        case 'dirt':
+          count = `${r.dirt}`;
+          dim = r.dirt <= 0;
+          title = 'Dirt Block';
+          break;
+        case 'plank':
+          count = `${r.planks}`;
+          dim = r.planks <= 0;
+          title = 'Wooden Platform';
+          break;
+        case 'campfire':
+          count = `${r.campfires}`;
+          dim = r.campfires <= 0;
+          title = 'Campfire';
+          break;
+        case 'awakening':
+          count = state.hasAwakening ? '1' : '';
+          dim = !state.hasAwakening;
+          title = "Warden's Awakening";
+          break;
+        case 'soup':
+          count = `${r.soup}`;
+          dim = r.soup <= 0;
+          title = 'Swiftness Soup';
+          break;
+      }
+      const awake = (slot === 'sword' && swordStats.isAwakened) || (slot === 'pickaxe' && pickStats.isAwakened);
+      const badgeHtml = badge
+        ? `<span class="slot-badge ${awake ? 'awake' : ''}">${awake ? '✦' : ''}${badge}</span>`
+        : '';
+      void icon;
+      return `<button class="slot ${i === state.selectedSlot ? 'selected' : ''} ${dim ? 'dim' : ''}" type="button" data-index="${i}" title="${title}" aria-label="${title}">
+        <span class="slot-key">${i + 1}</span>${ICONS[slot] ?? ICONS.orb}${badgeHtml}${count ? `<span class="slot-count">${count}</span>` : ''}
+      </button>`;
+    }).join('');
+    this.hotbarEl.innerHTML = html;
+  }
+
+  private refreshTooltip(slotOverride?: number): void {
+    const g = this.game;
+    const state = g.state;
+    const r = state.resources;
+    const idx = clamp(slotOverride ?? state.selectedSlot, 0, HOTBAR.length - 1);
+    const slot = HOTBAR[idx];
+    let html = '';
+    if (slot === 'pickaxe') {
+      const pick = state.pickaxe;
+      const s = computePickaxeStats(pick);
+      const mineInterval = s.interval / (1 + sumAffix(state.sword, 'miningPct') / 100);
+      html = `<span class="tip-name">${pick.name}</span><span class="tip-level ${s.isAwakened ? 'awake' : ''}">+${pick.upgradeLevel}${s.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">Power ${s.power} · ${mineInterval.toFixed(2)}s${s.isAwakened ? ' · 2×2 digs, ×2 ore' : ''}</span>`;
+    } else if (slot === 'sword') {
+      const st = computeSwordStats(state.sword, state.mastery);
+      html = `<span class="tip-name">${state.sword.name}</span><span class="tip-level ${st.isAwakened ? 'awake' : ''}">+${state.sword.upgradeLevel}${st.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">DMG ${Math.round(st.damage)} · ${st.displaySpeed.toFixed(2)}s · Crit ${Math.round(st.critChance * 100)}%</span>`;
+    } else if (slot === 'dirt') {
+      html = `<span class="tip-name">Dirt Block</span><span class="tip-sep"></span><span class="tip-stat">×${r.dirt} · Right-click to place</span>`;
+    } else if (slot === 'plank') {
+      html = `<span class="tip-name">Wooden Platform</span><span class="tip-sep"></span><span class="tip-stat">×${r.planks} · one-way, right-click to place</span>`;
+    } else if (slot === 'campfire') {
+      html = `<span class="tip-name">Campfire</span><span class="tip-sep"></span><span class="tip-stat">×${r.campfires} · warmth aura, rest with E</span>`;
+    } else if (slot === 'awakening') {
+      html = state.hasAwakening
+        ? `<span class="tip-name">Warden's Awakening</span><span class="tip-sep"></span><span class="tip-stat">Offer at the eastern altar with E</span>`
+        : `<span class="tip-name">Warden's Awakening</span><span class="tip-sep"></span><span class="tip-stat">Not forged yet — press B to craft it</span>`;
+    } else if (slot === 'soup') {
+      html = `<span class="tip-name">Swiftness Soup</span><span class="tip-sep"></span><span class="tip-stat">×${r.soup} · +15% speed for 60s</span>`;
+    }
+    if (this.cache.get('tooltip') !== html) {
+      this.cache.set('tooltip', html);
+      this.tooltipEl.innerHTML = html;
+    }
+    this.tooltipEl.classList.add('show');
+  }
+
+  private updateQuest(): void {
+    const g = this.game;
+    const state = g.state;
+    const r = state.resources;
+    const flags = state.flags;
+    let step = 'I / III';
+    let title = 'Awaken the Warden';
+    let items: { text: string; done: boolean; ready?: boolean }[] = [];
+    let footer = '';
+    let btn = 'Open Forge';
+
+    if (!state.hasAwakening && !flags.wardenDefeated) {
+      const gOk = r.gears >= 10;
+      const wOk = r.wood >= 50;
+      const sOk = r.fallenStars >= 1;
+      const all = gOk && wOk && sOk;
+      step = 'I / III';
+      title = 'Awaken the Warden';
+      items = [
+        { text: `<span class="q-count">${r.gears}/10</span> Ancient Gears — strike the gold-veined nodes`, done: gOk },
+        { text: `<span class="q-count">${r.wood}/50</span> Wood — fell trees in the wilds`, done: wOk },
+        { text: `<span class="q-count">${r.fallenStars}/1</span> Fallen Star — collect a golden star on the surface`, done: sOk },
+      ];
+      footer = all
+        ? 'Everything is ready. Open the Forge to craft the Warden\'s Awakening.'
+        : 'Press B anywhere to open the Forge — refine gear while you gather.';
+      btn = all ? 'Craft Awakening' : 'Open Forge';
+    } else if (state.hasAwakening && !flags.wardenDefeated) {
+      step = 'II / III';
+      title = 'The Overgrown Warden';
+      items = [
+        { text: 'Travel east to the arena and offer the Awakening at the altar', done: false, ready: g.boss.isFightActive() },
+        { text: 'Optional: refine gear toward +9 and attune affixes', done: state.sword.upgradeLevel >= 9, ready: false },
+        { text: 'Set platforms and campfires before the ritual', done: false, ready: false },
+      ];
+      footer = 'The altar lies at the far eastern end of the arena. There are three rows of platforms — use them.';
+      btn = 'Refine Gear';
+    } else {
+      step = 'III / III';
+      title = 'The Bloom Has Begun';
+      items = [
+        { text: 'The Verdant Expanse has mutated — Bloomlings roam the wilds and drop Refinement Stones', done: true },
+        { text: `Optional: reforge your blade to +9 Awakened <span class="q-count">+${state.sword.upgradeLevel}/+9</span>`, done: state.sword.upgradeLevel >= 9, ready: state.sword.upgradeLevel < 9 },
+        { text: 'Overgrown Thrusters unlocked — press Space in mid-air to double jump', done: state.hasThrusters },
+      ];
+      footer = 'The world remembers your victory. Bloomlings respawn over time and drop stones for the optional +9 chase.';
+      btn = 'Open Forge';
+    }
+
+    const sig = `${step}|${title}|${items.map((i) => `${i.text}|${i.done}|${i.ready}`).join(';')}|${footer}|${btn}`;
+    if (this.cache.get('quest') === sig) return;
+    this.cache.set('quest', sig);
+    setText(this.els['quest-step'], step);
+    setText(this.els['quest-title'], title);
+    setText(this.els['quest-footer'], footer);
+    const btnEl = this.els['quest-btn'] as HTMLButtonElement;
+    btnEl.innerHTML = `${btn} <span>B</span>`;
+    this.els['quest-list'].innerHTML = items.map((it) =>
+      `<li class="${it.done ? 'done' : ''} ${it.ready && !it.done ? 'ready' : ''}"><span class="tick">${ICONS.check}</span><span>${it.text}</span></li>`).join('');
+  }
+
+  // ---------- Minimap ----------
+
+  private mapX(wx: number, cw: number): number {
+    return clamp((wx / WORLD_W) * cw, 3, cw - 3);
+  }
+  private mapY(wy: number, ch: number): number {
+    return clamp(((WORLD_H - wy) / WORLD_H) * ch, 3, ch - 3);
+  }
+
+  private drawMinimap(): void {
+    const g = this.game;
+    const ctx = this.minimapCtx;
+    const cw = this.minimapCanvas.width;
+    const ch = this.minimapCanvas.height;
+    const cols = TILE_COLORS_NORMAL.length;
+    const world = g.world;
+    const bloom = g.state.flags.bloom;
+    const palette = bloom ? TILE_COLORS_BLOOM : TILE_COLORS_NORMAL;
+    const sx = cw / WORLD_W;
+    const sy = ch / WORLD_H;
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.fillStyle = 'rgba(4, 10, 20, 0.8)';
+    ctx.fillRect(0, 0, cw, ch);
+
+    for (let row = 0; row < WORLD_H; row++) {
+      for (let col = 0; col < WORLD_W; col++) {
+        const t = world.tiles[row * WORLD_W + col];
+        if (t === Tile.Air || t >= cols) continue;
+        ctx.fillStyle = palette[t];
+        ctx.fillRect(col * sx, row * sy, Math.ceil(sx), Math.ceil(sy));
+      }
+    }
+
+    const now = performance.now() / 1000;
+    const drawDiamond = (x: number, y: number, r: number, fill: string, stroke?: string, glow = 0) => {
+      ctx.save();
+      if (glow > 0) { ctx.shadowColor = fill; ctx.shadowBlur = glow; }
+      ctx.beginPath();
+      ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.4; ctx.stroke(); }
+      ctx.restore();
+    };
+
+    // Sanctuary marker
+    ctx.save();
+    ctx.fillStyle = '#ffb65c';
+    ctx.shadowColor = '#ffb65c'; ctx.shadowBlur = 8;
+    ctx.beginPath(); ctx.arc(this.mapX(SANCTUARY_X, cw), this.mapY(SPAWN_Y + 1, ch), 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // Gear nodes still in the ground
+    for (const node of world.remainingGearNodes()) {
+      const x = this.mapX(node.col + 0.5, cw);
+      const y = this.mapY(WORLD_H - node.row - 0.5, ch);
+      drawDiamond(x, y, 4.2 + Math.sin(now * 3 + node.col) * 0.6, '#f6cf7a', '#2b1c08', 8);
+    }
+
+    // Uncollected Fallen Stars
+    const pulse = 0.5 + 0.5 * Math.sin(now * 4);
+    for (const s of g.starPickups) {
+      if (s.collected) continue;
+      const x = this.mapX(s.x, cw);
+      const y = this.mapY(s.y + 0.6, ch);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(now * 0.7);
+      drawDiamond(0, 0, 4.6 + pulse * 1.2, '#ffe08a', '#fff9e2', 10);
+      ctx.restore();
+    }
+
+    // Altar / Warden
+    const altarX = this.mapX(ALTAR_X, cw);
+    if (g.state.flags.wardenDefeated) {
+      const ax = altarX;
+      const ay = this.mapY(ARENA_GROUND_Y + 2.2, ch);
+      ctx.save();
+      ctx.translate(ax, ay);
+      ctx.rotate(now * 0.5);
+      drawDiamond(0, 0, 5.5, '#ff7ad9', '#fff0fb', 12);
+      ctx.restore();
+    } else if (g.boss.isFightActive()) {
+      const bx = this.mapX(g.boss.x, cw);
+      const by = this.mapY(g.boss.y, ch);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 110, 231, 0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(bx, by, 6 + pulse * 3, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#ff6ee7'; ctx.shadowColor = '#ff6ee7'; ctx.shadowBlur = 12;
+      ctx.beginPath(); ctx.arc(bx, by, 4.6, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } else {
+      const bx = altarX;
+      const by = this.mapY(ARENA_GROUND_Y + 7.4, ch);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 110, 231, 0.75)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(bx, by, 5.5 + pulse * 2, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 110, 231, 0.55)';
+      ctx.beginPath(); ctx.arc(bx, by, 2.6, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    // Player marker
+    const px = this.mapX(g.player.x, cw);
+    const py = this.mapY(g.player.y + 0.45, ch);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(160, 250, 255, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(px, py, 8 + pulse * 2, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#9ffaff';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.shadowColor = '#7ff7ff'; ctx.shadowBlur = 10;
+    ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---------- Banners, toasts and screen FX ----------
+
+  toast(text: string, tone: 'info' | 'gold' | 'danger' | 'good' | 'bloom' = 'info', duration = 3200): void {
+    const host = this.els['toasts'];
+    const el = document.createElement('div');
+    el.className = `toast ${tone === 'info' ? '' : tone}`;
+    el.innerHTML = '<span class="toast-dot"></span>';
+    const span = document.createElement('span');
+    span.textContent = text;
+    el.appendChild(span);
+    while (host.children.length >= 4) host.removeChild(host.firstElementChild!);
+    host.appendChild(el);
+    const t1 = window.setTimeout(() => {
+      el.classList.add('out');
+      const t2 = window.setTimeout(() => el.remove(), 340);
+      this.toastTimers.push(t2);
+    }, duration);
+    this.toastTimers.push(t1);
+    if (this.toastTimers.length > 40) this.toastTimers.splice(0, 20);
+  }
+
+  clearToasts(): void {
+    for (const t of this.toastTimers) window.clearTimeout(t);
+    this.toastTimers = [];
+    this.els['toasts'].innerHTML = '';
+  }
+
+  showAreaBanner(kicker: string, title: string, sub: string, bloom = false): void {
+    const el = this.els['area-banner'];
+    setText(this.els['area-kicker'], kicker);
+    setText(this.els['area-title'], title);
+    setText(this.els['area-sub'], sub);
+    el.classList.remove('hidden', 'play', 'bloom');
+    if (bloom) el.classList.add('bloom');
+    void el.offsetWidth;
+    el.classList.add('play');
+    window.clearTimeout(this.bannerTimer);
+    this.bannerTimer = window.setTimeout(() => {
+      el.classList.add('hidden');
+      el.classList.remove('play');
+    }, 3950);
+  }
+
+  hideAreaBanner(): void {
+    window.clearTimeout(this.bannerTimer);
+    this.els['area-banner'].classList.add('hidden');
+    this.els['area-banner'].classList.remove('play');
+  }
+
+  flashSaved(): void {
+    const el = this.els['autosave'];
+    el.classList.add('show');
+    window.clearTimeout(this.savedTimer);
+    this.savedTimer = window.setTimeout(() => el.classList.remove('show'), 1700);
+  }
+
+  pulseHurt(): void {
+    const el = this.els['fx-hurt'];
+    el.style.transition = 'none';
+    el.style.opacity = '0.95';
+    window.clearTimeout(this.hurtTimer);
+    this.hurtTimer = window.setTimeout(() => {
+      el.style.transition = 'opacity 0.38s ease-out';
+      el.style.opacity = '0';
+    }, 65);
+  }
+
+  setChroma(on: boolean): void {
+    this.els['fx-chroma'].classList.toggle('active', on);
+    const canvas = document.getElementById('game');
+    canvas?.classList.toggle('chroma', on);
+  }
+
+  flashPhase(phase: number): void {
+    const el = this.els['fx-phase'];
+    const colors = ['#b9fbff', '#b6ffd9', '#ff9ee6'];
+    const c = colors[clamp(phase - 1, 0, 2)];
+    el.style.background = `radial-gradient(circle at 50% 44%, #ffffff 0%, ${c} 28%, rgba(255, 110, 231, 0.55) 55%, transparent 82%)`;
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    el.style.animation = 'phaseFlash 0.9s ease-out';
+  }
+
+  setSoundState(muted: boolean): void {
+    this.els['btn-sound'].innerHTML = muted ? ICONS.soundOff : ICONS.soundOn;
+    this.els['btn-sound'].title = muted ? 'Unmute (M)' : 'Toggle sound (M)';
+  }
+
+  showDeath(show: boolean, sub?: string): void {
+    if (sub) setText(document.getElementById('death-sub'), sub);
+    this.deathEl.classList.toggle('show', show);
+    if (show) this.deathEl.style.pointerEvents = 'auto';
+    else this.deathEl.style.pointerEvents = 'none';
+  }
+
+  fadeThrough(action: () => void, holdMs = 380, leadMs = 140): void {
+    if (this.fading) return;
+    this.fading = true;
+    this.fadeEl.classList.add('active');
+    window.clearTimeout(this.fadeTimer);
+    this.fadeTimer = window.setTimeout(() => {
+      action();
+      this.fadeTimer = window.setTimeout(() => {
+        this.fadeEl.classList.remove('active');
+        this.fading = false;
+      }, leadMs);
+    }, holdMs);
+  }
+
+  get isFading(): boolean { return this.fading; }
+
+  // ---------- Overlays ----------
+
+  openPause(note = 'The wilds wait. Your progress auto-saves at key moments.'): void {
+    this.pauseEl.innerHTML = `
+      <div class="overlay-panel small-panel">
+        <div class="modal-head">
+          <div>
+            <div class="modal-kicker">Journey Paused</div>
+            <h2 class="modal-title">Take a Breath</h2>
+            <div class="modal-sub">${note}</div>
+          </div>
+          <button class="modal-close" type="button" data-action="resume" aria-label="Resume">${ICONS.close}</button>
+        </div>
+        <div class="pause-body">
+          <button class="btn btn-primary" type="button" data-action="resume">Resume Journey</button>
+          <button class="btn" type="button" data-action="save">Save Progress</button>
+          <button class="btn" type="button" data-action="help">How to Play</button>
+          <button class="btn" type="button" data-action="title">Return to Title</button>
+          <button class="btn btn-danger" type="button" data-action="reset">Reset Journey</button>
+          <div class="pause-note">${ICONS.crest ? '' : ''}Aetherfall prototype · Verdant Expanse</div>
+        </div>
+      </div>`;
+    this.pauseEl.classList.remove('hidden');
+    this.pauseEl.querySelector<HTMLElement>('[data-action="resume"]')?.focus({ preventScroll: true });
+  }
+
+  closePause(): void {
+    this.pauseEl.classList.add('hidden');
+    this.pauseEl.innerHTML = '';
+  }
+
+  openHelp(): void {
+    this.helpEl.innerHTML = HELP_HTML;
+    this.helpEl.classList.remove('hidden');
+  }
+
+  closeHelp(): void {
+    this.helpEl.classList.add('hidden');
+    this.helpEl.innerHTML = '';
+  }
+
+  openWorkshop(tab: WorkshopTab, item: 'sword' | 'pickaxe' = 'sword'): void {
+    this.view = { tab, item, result: null };
+    this.workshopScrollKey = '';
+    this.renderWorkshop();
+    this.workshopEl.classList.remove('hidden');
+  }
+
+  closeWorkshop(): void {
+    this.workshopEl.classList.add('hidden');
+    this.workshopEl.innerHTML = '';
+    this.workshopScrollKey = '';
+    this.view.result = null;
+  }
+
+  private renderWorkshop(): void {
+    // Keep the player's scroll position across actions on the same tab and item.
+    const oldBody = this.workshopEl.querySelector('.workshop-body');
+    const prevTop = oldBody ? oldBody.scrollTop : 0;
+    const key = `${this.view.tab}|${this.view.item}`;
+    this.workshopEl.innerHTML = renderWorkshopHTML(this.game, this.view);
+    const body = this.workshopEl.querySelector('.workshop-body');
+    if (body) body.scrollTop = key === this.workshopScrollKey ? prevTop : 0;
+    this.workshopScrollKey = key;
+  }
+
+  private onWorkshopAction(action: string, data: DOMStringMap): void {
+    const g = this.game;
+    switch (action) {
+      case 'close-workshop':
+        g.closeWorkshop();
+        break;
+      case 'tab': {
+        const tab = data.tab as WorkshopTab;
+        if (tab !== this.view.tab) {
+          this.view.tab = tab;
+          this.view.result = null;
+          g.audio.sfx('click');
+          this.renderWorkshop();
+        }
+        break;
+      }
+      case 'pick-item': {
+        const item = data.item === 'pickaxe' ? 'pickaxe' : 'sword';
+        if (item !== this.view.item) {
+          this.view.item = item;
+          this.view.result = null;
+          g.audio.sfx('click');
+          this.renderWorkshop();
+        }
+        break;
+      }
+      case 'refine': {
+        const res = g.refineItem(this.view.item);
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'buy-stone': {
+        const res = g.buyStone();
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'orb': {
+        const res = g.applyOrb(data.orb as 'transmutation' | 'augmentation' | 'scouring' | 'exalted');
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'craft-awakening': {
+        const res = g.craftAwakening();
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'craft-planks': {
+        const res = g.craftPlanks();
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'craft-campfire': {
+        const res = g.craftCampfire();
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+    }
+  }
+
+  showVictory(data: VictoryData): void {
+    const btnLabel = data.bloomPending ? 'Witness the Bloom' : 'Continue Journey';
+    const loot = [
+      ['core', "Warden's Core", 'Trophy of the Verdant Expanse'],
+      ['thruster', 'Overgrown Thrusters', 'Double jump in mid-air'],
+      ['stone', 'Refinement Stones ×3', 'Fuel for the final refinements'],
+      ['mastery', '+500 Melee XP', 'The Warden\'s Epiphany'],
+      ['crest', data.bloomPending ? 'The Bloom' : 'The Bloom (Active)', 'The world changes with you'],
+    ].map(([icon, name, desc]) =>
+      `<div class="loot-card">${ICONS[icon]}<div class="loot-name">${name}</div><div class="loot-desc">${desc}</div></div>`).join('');
+    this.victoryEl.innerHTML = `
+      <div class="overlay-panel victory-panel">
+        <div class="victory-body">
+          <div class="victory-kicker">Victory · Verdant Expanse</div>
+          <h2 class="victory-title">WARDEN FELLED</h2>
+          <p class="victory-quote">The Overgrown Warden collapses into luminous petals. Its core still hums in your hands &mdash; and beneath the roots, something older begins to bloom.</p>
+          <div class="loot-grid">${loot}</div>
+          <div class="victory-stats">
+            <div><b>${data.timeText}</b>Time in the Wilds</div>
+            <div><b>${data.kills}</b>Creatures Felled</div>
+            <div><b>Lv ${data.masteryLevel}</b>Melee Mastery</div>
+            <div><b>+${data.swordLevel}</b>Astral Greatsword</div>
+            <div><b>${data.deaths}</b>Deaths</div>
+          </div>
+          <button class="btn btn-primary btn-lg" type="button" data-action="victory-continue">${btnLabel}</button>
+        </div>
+      </div>`;
+    this.victoryEl.classList.remove('hidden');
+    this.victoryEl.querySelector<HTMLElement>('[data-action="victory-continue"]')?.focus({ preventScroll: true });
+  }
+
+  closeVictory(): void {
+    this.victoryEl.classList.add('hidden');
+    this.victoryEl.innerHTML = '';
+  }
+
+  // Helpers used by Game for title metadata
+  buildTitleMeta(hasSave: boolean, info: { label: string; bloom: boolean } | null): string {
+    if (!hasSave || !info) return '';
+    return `<b>Saved journey:</b> ${info.label}${info.bloom ? ' · <b style="color:#ff9be0">The Bloom</b>' : ''}`;
+  }
+
+  damageChipPulse(): void {
+    // Reserved for future resource pulse feedback.
+  }
+}

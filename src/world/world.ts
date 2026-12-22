@@ -1,0 +1,574 @@
+import * as THREE from 'three';
+import {
+  Tile, WORLD_W, WORLD_H, CAMP_SURFACE_ROW, ARENA_SURFACE_ROW, SOLID_TILES, PLATFORM_TILES,
+  ALTAR_X, clamp, lerp, rowTopY, rowCenterY, yToRow, tileKey,
+} from '../core/types';
+import { hash2, fbm2, mulberry32 } from './noise';
+import {
+  getTileTextureSet, makeCanvas, texFromCanvas, makeGlowSprite,
+} from './textures';
+
+interface TileInstance {
+  col: number;
+  row: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
+const TILE_BOX = new THREE.BoxGeometry(1.02, 1.02, 0.86);
+const PLANK_BOX = new THREE.BoxGeometry(1.03, 0.26, 0.82);
+
+const materialCache = new Map<string, THREE.MeshStandardMaterial>();
+const tuftCache = new Map<string, THREE.CanvasTexture>();
+
+function getTileMaterial(tile: Tile, bloom: boolean): THREE.MeshStandardMaterial {
+  const key = `${bloom ? 'b' : 'n'}-${tile}`;
+  const cached = materialCache.get(key);
+  if (cached) return cached;
+  const set = getTileTextureSet(bloom);
+  const map = set.tiles[tile] ?? null;
+  let mat: THREE.MeshStandardMaterial;
+  if (tile === Tile.Leaves) {
+    mat = new THREE.MeshStandardMaterial({
+      map, transparent: false, alphaTest: 0.42, roughness: 1, metalness: 0,
+      emissive: new THREE.Color(bloom ? '#5c3650' : '#1b5c50'),
+      emissiveMap: map, emissiveIntensity: bloom ? 0.4 : 0.32,
+    });
+  } else if (tile === Tile.AstralOre) {
+    mat = new THREE.MeshStandardMaterial({
+      map, roughness: 0.55, metalness: 0.1,
+      emissive: new THREE.Color('#63e9ff'), emissiveMap: map, emissiveIntensity: 1.05,
+    });
+  } else if (tile === Tile.GearOre) {
+    mat = new THREE.MeshStandardMaterial({
+      map, roughness: 0.65, metalness: 0.35,
+      emissive: new THREE.Color('#8a5d24'), emissiveMap: map, emissiveIntensity: 0.55,
+    });
+  } else if (tile === Tile.Plank) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.85, metalness: 0.05 });
+  } else {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.93, metalness: 0.02 });
+  }
+  materialCache.set(key, mat);
+  return mat;
+}
+
+function getTuftTexture(variant: number, bloom: boolean): THREE.CanvasTexture {
+  const key = `${variant}-${bloom ? 'b' : 'n'}`;
+  const cached = tuftCache.get(key);
+  if (cached) return cached;
+  const { canvas, ctx } = makeCanvas(36, 40);
+  ctx.imageSmoothingEnabled = false;
+  const rng = mulberry32(7100 + variant * 37 + (bloom ? 500 : 0));
+  const greens = bloom ? ['#1f9d79', '#37cf9b', '#7bf0bd', '#e8d27f'] : ['#1a8d76', '#2cc39a', '#6be8bb', '#38a9a2'];
+  for (let i = 0; i < 7; i++) {
+    const x = 6 + Math.floor(rng() * 24);
+    const height = 12 + Math.floor(rng() * 22);
+    ctx.strokeStyle = greens[Math.floor(rng() * 3)];
+    ctx.lineWidth = 2 + Math.floor(rng() * 2);
+    ctx.beginPath();
+    ctx.moveTo(x, 40);
+    ctx.quadraticCurveTo(x + (rng() - 0.5) * 8, 40 - height * 0.6, x + (rng() - 0.5) * 16, 40 - height);
+    ctx.stroke();
+  }
+  const flowers = bloom ? ['#ff96da', '#ffe38c', '#7ff5ff'] : ['#7ff5ff', '#9ff1ff', '#ffe38c'];
+  const count = variant === 0 ? 0 : (bloom ? 4 : 2);
+  for (let i = 0; i < count; i++) {
+    const x = 7 + Math.floor(rng() * 22);
+    const y = 6 + Math.floor(rng() * 16);
+    const c = flowers[Math.floor(rng() * flowers.length)];
+    ctx.fillStyle = c;
+    ctx.fillRect(x, y, 4, 4);
+    ctx.fillRect(x - 2, y + 1, 8, 2);
+    ctx.fillRect(x + 1, y - 2, 2, 8);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x + 1, y + 1, 2, 2);
+  }
+  const tex = texFromCanvas(canvas, { nearest: true, mipmaps: false });
+  tuftCache.set(key, tex);
+  return tex;
+}
+
+interface CampfireFlicker {
+  glow: THREE.Sprite;
+  baseScale: number;
+  phase: number;
+}
+
+export class World {
+  readonly group = new THREE.Group();
+  private tileRoot = new THREE.Group();
+  private decorRoot = new THREE.Group();
+  private bloomRoot = new THREE.Group();
+
+  tiles = new Uint8Array(WORLD_W * WORLD_H);
+  diff = new Map<number, Tile>();
+  surfaceRows: number[] = new Array(WORLD_W).fill(CAMP_SURFACE_ROW);
+
+  readonly treeTiles = new Map<number, number>();
+  treeCells: number[][] = [];
+  readonly gearNodes: { col: number; row: number }[] = [];
+  readonly starCols = [46, 68, 98];
+  bloomActive = false;
+
+  private campfireFlickers: CampfireFlicker[] = [];
+  private campfireMat: THREE.SpriteMaterial | null = null;
+
+  readonly gearDefs: [number, number][] = [[35, 1], [42, 2], [48, 1], [54, 2], [62, 1]];
+
+  constructor(scene: THREE.Scene, diff: [number, number][] = [], bloom = false) {
+    this.group.add(this.tileRoot, this.decorRoot, this.bloomRoot);
+    scene.add(this.group);
+    this.reset(diff, bloom);
+  }
+
+  reset(diff: [number, number][] = [], bloom = false): void {
+    this.bloomActive = bloom;
+    this.diff = new Map<number, Tile>();
+    for (const [k, v] of diff) this.diff.set(k, v as Tile);
+    this.generate();
+    for (const [k, v] of this.diff) this.tiles[k] = v;
+    this.rebuild();
+    this.rebuildDecor();
+  }
+
+  setBloom(bloom: boolean): void {
+    if (this.bloomActive === bloom) return;
+    this.bloomActive = bloom;
+    this.rebuild();
+    this.rebuildDecor();
+  }
+
+  // ---------- Generation ----------
+
+  surfaceRowFor(col: number): number {
+    if (col <= 29) return CAMP_SURFACE_ROW;
+    if (col >= 68) return ARENA_SURFACE_ROW;
+    let raw = 22 + 1.7 * Math.sin((col - 30) * 0.26) + 1.15 * Math.sin(col * 0.12 + 1.4);
+    raw = clamp(raw, 19, 24);
+    let h = Math.round(raw);
+    if (col < 34) h = Math.round(lerp(CAMP_SURFACE_ROW, h, (col - 29) / 5));
+    if (col > 62) h = Math.round(lerp(h, ARENA_SURFACE_ROW, (col - 62) / 5));
+    return h;
+  }
+
+  private generate(): void {
+    this.tiles.fill(Tile.Air);
+    this.treeTiles.clear();
+    this.treeCells = [];
+    this.gearNodes.length = 0;
+
+    for (let col = 0; col < WORLD_W; col++) {
+      const h = this.surfaceRowFor(col);
+      this.surfaceRows[col] = h;
+      for (let row = 0; row < WORLD_H; row++) {
+        let t = Tile.Air;
+        if (row === h) t = Tile.Grass;
+        else if (row > h && row <= h + 3) t = Tile.Dirt;
+        else if (row > h + 3 && row <= 36) t = Tile.Stone;
+        else if (row > 36) t = Tile.Deepstone;
+        this.tiles[tileKey(col, row)] = t;
+      }
+    }
+
+    // Caves in the forest hills (kept away from the sanctuary and boss arena).
+    for (let col = 30; col <= 68; col++) {
+      const h = this.surfaceRows[col];
+      for (let row = h + 5; row < WORLD_H - 2; row++) {
+        const n = fbm2(col * 0.16 + 3.1, row * 0.22 + 1.7, 51, 3);
+        const n2 = fbm2(col * 0.07 + 10, row * 0.1 + 4, 77, 2);
+        if (n * 0.64 + n2 * 0.36 > 0.605) this.tiles[tileKey(col, row)] = Tile.Air;
+      }
+    }
+
+    // Ore veins.
+    for (let col = 2; col < WORLD_W - 2; col++) {
+      const h = this.surfaceRows[col];
+      for (let row = h + 4; row < WORLD_H - 2; row++) {
+        const idx = tileKey(col, row);
+        const t = this.tiles[idx];
+        if (t !== Tile.Stone && t !== Tile.Deepstone) continue;
+        const ironN = fbm2(col * 0.31 + 5, row * 0.31 + 9, 101, 2);
+        if (row <= 34 && ironN > 0.69) { this.tiles[idx] = Tile.IronOre; continue; }
+        const astralN = fbm2(col * 0.28 + 17, row * 0.28 + 2, 131, 2);
+        if (row >= 31 && astralN > 0.71) this.tiles[idx] = Tile.AstralOre;
+      }
+    }
+
+    // Guaranteed ancient gear nodes (5 nodes x 2 gears = 10 gears).
+    for (const [col, off] of this.gearDefs) {
+      const row = this.surfaceRows[col] + off;
+      this.tiles[tileKey(col, row)] = Tile.GearOre;
+      this.gearNodes.push({ col, row });
+    }
+    // A visible astral cluster in the central hill, easy to find while digging.
+    for (const [col, off] of [[45, 4], [46, 4], [46, 5], [50, 5]] as [number, number][]) {
+      const row = this.surfaceRows[col] + off;
+      this.tiles[tileKey(col, row)] = Tile.AstralOre;
+    }
+
+    // Arena platforms (three staggered rows, 3 tiles apart so each row is jumpable).
+    const addPlatform = (x0: number, x1: number, row: number) => {
+      for (let c = x0; c <= x1; c++) this.tiles[tileKey(c, row)] = Tile.Plank;
+    };
+    addPlatform(72, 82, 20);
+    addPlatform(91, 106, 20);
+    addPlatform(77, 93, 17);
+    addPlatform(98, 106, 17);
+    addPlatform(72, 88, 14);
+    addPlatform(94, 105, 14);
+
+    // Sanctuary campfire (col 14, row 21 sits directly above the ground).
+    this.tiles[tileKey(14, CAMP_SURFACE_ROW - 1)] = Tile.Campfire;
+
+    // Trees. Spots keep the sanctuary, the wilds stars and the boss arena (cols 68+) clear.
+    const treeSpots = [2, 5, 25, 28, 33, 38, 44, 49, 55, 60, 65];
+    treeSpots.forEach((col, id) => this.addTree(col, id));
+
+    // Solid world borders at the far left and right columns.
+    for (let row = 0; row < WORLD_H; row++) {
+      this.tiles[tileKey(0, row)] = Tile.Deepstone;
+      this.tiles[tileKey(WORLD_W - 1, row)] = Tile.Deepstone;
+    }
+    // Bedrock floor.
+    for (let col = 0; col < WORLD_W; col++) {
+      this.tiles[tileKey(col, WORLD_H - 1)] = Tile.Deepstone;
+      this.tiles[tileKey(col, WORLD_H - 2)] = Tile.Deepstone;
+    }
+    // Re-assert gear nodes after border/bedrock work.
+    for (const [col, off] of this.gearDefs) {
+      const row = this.surfaceRows[col] + off;
+      this.tiles[tileKey(col, row)] = Tile.GearOre;
+    }
+  }
+
+  private addTree(col: number, id: number): void {
+    const h = this.surfaceRows[col];
+    const trunkH = 4 + (id % 3);
+    const topRow = h - trunkH;
+    const cells: number[] = [];
+    const place = (c: number, r: number, tile: Tile, onlyAir: boolean) => {
+      if (c <= 1 || c >= WORLD_W - 1 || r < 1 || r >= WORLD_H - 1) return;
+      const idx = tileKey(c, r);
+      if (this.tiles[idx] === Tile.Plank || this.tiles[idx] === Tile.Campfire) return;
+      if (onlyAir && this.tiles[idx] !== Tile.Air) return;
+      this.tiles[idx] = tile;
+      cells.push(idx);
+    };
+    for (let i = 0; i < trunkH; i++) {
+      const r = h - 1 - i;
+      if (this.tiles[tileKey(col, r)] === Tile.Plank) continue;
+      place(col, r, Tile.Log, false);
+    }
+    const canopy: [number, number][] = [
+      [-2, -1], [-2, 0], [-2, 1],
+      [-1, -2], [-1, -1], [-1, 0], [-1, 1], [-1, 2],
+      [0, -2], [0, -1], [0, 1], [0, 2],
+      [1, -2], [1, -1], [1, 1], [1, 2],
+      [2, -1], [2, 0], [2, 1],
+    ];
+    for (const [dr, dc] of canopy) place(col + dc, topRow + dr, Tile.Leaves, true);
+    if (cells.length > 0) {
+      const treeId = this.treeCells.length;
+      this.treeCells.push(cells);
+      for (const idx of cells) this.treeTiles.set(idx, treeId);
+    }
+  }
+
+  // ---------- Queries ----------
+
+  isInside(col: number, row: number): boolean {
+    return col >= 0 && col < WORLD_W && row >= 0 && row < WORLD_H;
+  }
+
+  getTile(col: number, row: number): Tile {
+    if (!this.isInside(col, row)) return Tile.Deepstone;
+    return this.tiles[tileKey(col, row)] as Tile;
+  }
+
+  setTile(col: number, row: number, tile: Tile, record = true): void {
+    if (!this.isInside(col, row)) return;
+    const key = tileKey(col, row);
+    this.tiles[key] = tile;
+    if (record) this.diff.set(key, tile);
+    if (this.treeTiles.has(key) && tile !== Tile.Log && tile !== Tile.Leaves) {
+      this.treeTiles.delete(key);
+    }
+  }
+
+  isSolid(col: number, row: number): boolean {
+    if (!this.isInside(col, row)) return true;
+    return SOLID_TILES[this.tiles[tileKey(col, row)]];
+  }
+
+  isPlatform(col: number, row: number): boolean {
+    if (!this.isInside(col, row)) return false;
+    return PLATFORM_TILES[this.tiles[tileKey(col, row)]];
+  }
+
+  solidAtWorld(wx: number, wy: number): boolean {
+    const col = Math.floor(wx);
+    const row = yToRow(wy);
+    if (!this.isInside(col, row)) return true;
+    return SOLID_TILES[this.tiles[tileKey(col, row)]];
+  }
+
+  // Axis-aligned rectangle test. x,y = lower-left corner; w,h = size.
+  solidRect(x: number, y: number, w: number, h: number): boolean {
+    const eps = 0.0001;
+    const c0 = Math.floor(x + eps);
+    const c1 = Math.floor(x + w - eps);
+    const r0 = yToRow(y + h - eps);
+    const r1 = yToRow(y + eps);
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        if (this.isSolid(c, r)) return true;
+      }
+    }
+    return false;
+  }
+
+  treeIdAt(col: number, row: number): number | undefined {
+    return this.treeTiles.get(tileKey(col, row));
+  }
+
+  // Returns the top Y of the first floor below (x,y), or null if none within maxDrop.
+  floorBelow(x: number, y: number, maxDrop = 8): number | null {
+    const col = Math.floor(x);
+    const startRow = Math.max(0, yToRow(y) + 1);
+    for (let row = startRow; row < Math.min(WORLD_H, startRow + maxDrop); row++) {
+      if (this.isSolid(col, row) || this.isPlatform(col, row)) return rowTopY(row);
+    }
+    return null;
+  }
+
+  campfireNear(x: number, y: number, radius: number): { col: number; row: number; x: number; y: number } | null {
+    const c0 = Math.max(0, Math.floor(x - radius));
+    const c1 = Math.min(WORLD_W - 1, Math.floor(x + radius));
+    const r0 = Math.max(0, yToRow(y + radius));
+    const r1 = Math.min(WORLD_H - 1, yToRow(y - radius));
+    let best: { col: number; row: number; x: number; y: number } | null = null;
+    let bestD = radius * radius;
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        if (this.getTile(c, r) !== Tile.Campfire) continue;
+        const cx = c + 0.5;
+        const cy = rowCenterY(r) - 0.2;
+        const d = (cx - x) ** 2 + (cy - y) ** 2;
+        if (d <= bestD) { bestD = d; best = { col: c, row: r, x: cx, y: cy }; }
+      }
+    }
+    return best;
+  }
+
+  // Cells kept clear of player-built blocks so NPCs, the altar, and spawn stay usable.
+  isReservedCell(col: number, row: number): boolean {
+    if (col <= 1 || col >= WORLD_W - 2) return true;
+    if (col >= 16 && col <= 23 && row >= 20 && row <= CAMP_SURFACE_ROW - 1) return true;
+    if (Math.abs(col - Math.floor(ALTAR_X)) <= 1 && row >= 20 && row <= ARENA_SURFACE_ROW - 1) return true;
+    return false;
+  }
+
+  // ---------- Rendering ----------
+
+  rebuild(): void {
+    this.tileRoot.clear();
+    this.campfireFlickers = [];
+    const set = getTileTextureSet(this.bloomActive);
+    const buckets = new Map<Tile, TileInstance[]>();
+    const campfires: { col: number; row: number }[] = [];
+
+    for (let row = 0; row < WORLD_H; row++) {
+      for (let col = 0; col < WORLD_W; col++) {
+        const t = this.tiles[tileKey(col, row)] as Tile;
+        if (t === Tile.Air) continue;
+        if (t === Tile.Campfire) { campfires.push({ col, row }); continue; }
+        let bucket = buckets.get(t);
+        if (!bucket) { bucket = []; buckets.set(t, bucket); }
+        const v = hash2(col, row, 31);
+        let shade = 0.9 + v * 0.14;
+        let r = shade, g = shade, b = shade;
+        if (t === Tile.Leaves) {
+          const v2 = hash2(col, row, 17);
+          if (this.bloomActive) {
+            r = 0.95 + v2 * 0.22; g = 0.88 + v * 0.16; b = 0.95 + (1 - v2) * 0.18;
+          } else {
+            r = 0.8 + v2 * 0.22; g = 0.9 + v * 0.18; b = 0.88 + v2 * 0.2;
+          }
+        } else if (t === Tile.AstralOre) {
+          r = 1.0; g = 1.0; b = 1.0;
+        } else if (t === Tile.Grass) {
+          r = 0.94 + v * 0.1; g = 0.96 + v * 0.08; b = 0.96 + v * 0.08;
+        }
+        bucket.push({ col, row, r, g, b });
+      }
+    }
+
+    for (const [tile, list] of buckets) {
+      const isPlank = tile === Tile.Plank;
+      const mesh = new THREE.InstancedMesh(
+        isPlank ? PLANK_BOX : TILE_BOX,
+        getTileMaterial(tile, this.bloomActive),
+        list.length,
+      );
+      const dummy = new THREE.Object3D();
+      const color = new THREE.Color();
+      let i = 0;
+      for (const inst of list) {
+        if (isPlank) {
+          dummy.position.set(inst.col + 0.5, rowTopY(inst.row) - 0.13, -0.41);
+          dummy.scale.set(1, 1, 1);
+        } else {
+          dummy.position.set(inst.col + 0.5, rowCenterY(inst.row), -0.44);
+        }
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        color.setRGB(inst.r, inst.g, inst.b);
+        mesh.setColorAt(i, color);
+        i++;
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.frustumCulled = false;
+      this.tileRoot.add(mesh);
+    }
+
+    if (!this.campfireMat) {
+      this.campfireMat = new THREE.SpriteMaterial({
+        map: set.campfire, transparent: true, alphaTest: 0.08, depthWrite: false, toneMapped: false,
+      });
+    } else {
+      this.campfireMat.map = set.campfire;
+      this.campfireMat.needsUpdate = true;
+    }
+    for (const c of campfires) {
+      const sprite = new THREE.Sprite(this.campfireMat);
+      const cx = c.col + 0.5;
+      const cy = rowCenterY(c.row) - 0.02;
+      sprite.position.set(cx, cy, 0.36);
+      sprite.scale.set(1.3, 1.3, 1);
+      this.tileRoot.add(sprite);
+      const glow = makeGlowSprite('#ff9a3c', 2.3, 0.36);
+      glow.position.set(cx, cy + 0.12, 0.3);
+      this.tileRoot.add(glow);
+      this.campfireFlickers.push({ glow, baseScale: 2.3, phase: hash2(c.col, c.row, 9) * 6 });
+    }
+  }
+
+  private rebuildDecor(): void {
+    this.decorRoot.clear();
+    this.bloomRoot.clear();
+
+    for (let col = 2; col < WORLD_W - 2; col++) {
+      const row = this.surfaceRows[col];
+      if (this.getTile(col, row) !== Tile.Grass) continue;
+      if (this.getTile(col, row - 1) !== Tile.Air) continue;
+      const v = hash2(col, 3, 41);
+      if (v > 0.62) continue;
+      if (col >= 12 && col <= 23) continue;
+      const variant = hash2(col, 7, 43) > 0.55 ? 1 : 0;
+      const map = getTuftTexture(variant, this.bloomActive);
+      const mat = new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, alphaTest: 0.1, toneMapped: false });
+      const spr = new THREE.Sprite(mat);
+      const s = 0.62 + hash2(col, 5, 47) * 0.35;
+      spr.scale.set(s * 0.9, s, 1);
+      spr.position.set(col + 0.2 + hash2(col, 9, 53) * 0.6, rowTopY(row) + s * 0.42, 0.14);
+      this.decorRoot.add(spr);
+    }
+
+    for (const col of [36, 47, 58]) {
+      const row = this.surfaceRows[col];
+      if (this.getTile(col, row - 1) !== Tile.Air) continue;
+      const group = new THREE.Group();
+      const mat = new THREE.MeshStandardMaterial({
+        color: '#63eef5', emissive: '#35d7ea', emissiveIntensity: 1.3, roughness: 0.3, metalness: 0.1,
+      });
+      for (let i = 0; i < 3; i++) {
+        const h = 0.35 + i * 0.17;
+        const geo = new THREE.ConeGeometry(0.12 + i * 0.015, h, 5);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set((i - 1) * 0.2, h / 2, 0);
+        mesh.rotation.z = (i - 1) * 0.22;
+        group.add(mesh);
+      }
+      group.position.set(col + 0.55, rowTopY(row), 0.3);
+      this.decorRoot.add(group);
+      const glow = makeGlowSprite('#5be7ff', 1.5, 0.35);
+      glow.position.copy(group.position).add(new THREE.Vector3(0, 0.4, -0.05));
+      this.decorRoot.add(glow);
+    }
+
+    this.buildSanctuaryDecor();
+
+    if (this.bloomActive) {
+      for (let col = 4; col < WORLD_W - 4; col += 3) {
+        const row = this.surfaceRows[col];
+        if (this.getTile(col, row) !== Tile.Grass || this.getTile(col, row - 1) !== Tile.Air) continue;
+        const v = hash2(col, 13, 91);
+        const map = getTuftTexture(1, true);
+        const mat = new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, alphaTest: 0.1, toneMapped: false });
+        const spr = new THREE.Sprite(mat);
+        const s = 0.75 + v * 0.45;
+        spr.scale.set(s * 0.95, s, 1);
+        spr.position.set(col + 0.5, rowTopY(row) + s * 0.45, 0.2);
+        this.bloomRoot.add(spr);
+        if (v > 0.45) {
+          const glow = makeGlowSprite(v > 0.72 ? '#ff8ed8' : '#ffe38c', 1.5, 0.28);
+          glow.position.set(col + 0.5, rowTopY(row) + 0.45, 0.16);
+          this.bloomRoot.add(glow);
+        }
+      }
+    }
+  }
+
+  private buildSanctuaryDecor(): void {
+    const ground = rowTopY(CAMP_SURFACE_ROW);
+    const woodMat = new THREE.MeshStandardMaterial({ color: '#6a4632', roughness: 0.9 });
+    const metalMat = new THREE.MeshStandardMaterial({ color: '#c49a56', roughness: 0.45, metalness: 0.6 });
+    const clothMat = new THREE.MeshStandardMaterial({
+      color: '#1c7c84', roughness: 0.85, emissive: '#0c3d45', emissiveIntensity: 0.6, side: THREE.DoubleSide,
+    });
+    const clothMatB = new THREE.MeshStandardMaterial({
+      color: '#33518a', roughness: 0.85, emissive: '#17264d', emissiveIntensity: 0.6, side: THREE.DoubleSide,
+    });
+    for (const [x, mat, flip] of [[9.4, clothMat, 1], [25.4, clothMatB, -1]] as [number, THREE.Material, number][]) {
+      const g = new THREE.Group();
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 4.0, 8), woodMat);
+      pole.position.y = 2.0;
+      g.add(pole);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.1, 0.1), woodMat);
+      arm.position.set(flip * 0.35, 3.7, 0);
+      g.add(arm);
+      const banner = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.55), mat);
+      banner.position.set(flip * 0.58, 2.85, 0.04);
+      banner.rotation.z = flip * 0.025;
+      g.add(banner);
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), new THREE.MeshStandardMaterial({
+        color: '#8ef7ff', emissive: '#62e9ff', emissiveIntensity: 2.2, roughness: 0.3,
+      }));
+      gem.position.set(flip * 0.58, 2.95, 0.12);
+      g.add(gem);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), metalMat);
+      cap.position.y = 4.06;
+      g.add(cap);
+      const lantern = makeGlowSprite('#ffb056', 1.8, 0.42);
+      lantern.position.set(flip * 0.8, 3.5, 0.1);
+      g.add(lantern);
+      g.position.set(x, ground, 0.25);
+      this.decorRoot.add(g);
+    }
+  }
+
+  update(time: number): void {
+    for (const f of this.campfireFlickers) {
+      const k = 0.9 + 0.12 * Math.sin(time * 8.5 + f.phase) + 0.06 * Math.sin(time * 17.3 + f.phase * 2.1);
+      f.glow.scale.set(f.baseScale * k, f.baseScale * k * 1.08, 1);
+      (f.glow.material as THREE.SpriteMaterial).opacity = 0.3 + 0.1 * Math.sin(time * 11 + f.phase);
+    }
+  }
+
+  remainingGearNodes(): { col: number; row: number }[] {
+    return this.gearNodes.filter((g) => this.getTile(g.col, g.row) === Tile.GearOre);
+  }
+}

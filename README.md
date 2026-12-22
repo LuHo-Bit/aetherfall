@@ -1,0 +1,130 @@
+# Aetherfall — Warden of the Verdant Expanse
+
+**Play in your browser:** [https://luho-bit.github.io/aetherfall/](https://luho-bit.github.io/aetherfall/)
+
+A playable vertical-slice prototype of **Aetherfall**, built with **Three.js**, **TypeScript** and **Vite**. The full design in [`GDD.md`](GDD.md) targets Godot 4; this repository turns its vertical-slice and first-boss roadmap into a self-contained browser game with procedural pixel art, effects and audio — no external asset packs.
+
+<p align="center">
+  <img src="docs/title.png" width="262" alt="Aetherfall title screen">
+  <img src="docs/sanctuary.png" width="262" alt="The sanctuary with Kaelen, the campfire and the HUD">
+  <img src="docs/warden.png" width="262" alt="The Overgrown Warden boss fight">
+</p>
+
+## What is in the prototype
+
+- **Sanctuary hub** — Kaelen the Ashen Smith (refinement), Elara the Void-Weaver (attunement), a campfire (Warmth regeneration; rest for a full heal, the Well Fed buff and a save) and the Warden's Altar.
+- **Verdant Expanse sandbox** — a compact, deterministic, editable tile world. Mine ore, fell whole trees, dig out Gear Nodes and Astral Ore, collect Fallen Stars, and fight Mosslings and Bloomlings.
+- **Building and crafting** — place dirt, planks and campfires with right-click. The Sanctuary Forge (`B`) crafts planks, campfires and the Warden's Awakening. Wooden platforms are one-way; jump up through them or hold `S + Space` to drop.
+- **Combat and mobility** — greatsword attacks with crits, Aether Dash with invulnerability frames, hitstop, screen shake, telegraphed boss attacks, and the double jump from Overgrown Thrusters after the boss.
+- **Refinement (`+0` → `+9`)** — follows the GDD §4.1 curve: `+1`–`+5` are safe; `+6`–`+9` succeed at 60 / 45 / 30 / 20% and drop back to `+5` on failure. At `+9` the sword and pickaxe awaken with a glow and aura, and the pickaxe mines a 2×2 area and doubles ore drops. Tool upgrades improve mining, not damage.
+- **Attunement** — Orb of Transmutation rerolls all affixes, Orb of Augmentation adds an affix to an empty slot, Orb of Scouring removes all affixes, and the Exalted Prism sets a `+25% Damage` God Stat prefix.
+- **Melee Mastery** — kills grant mastery XP (the Warden grants a +500 Epiphany). Each level adds `+2%` sword damage.
+- **The Overgrown Warden** — a three-phase boss fight: Spore Volley and Root Slam → Radial Burst, Root Drones and Horizontal Dash → Sweeping Laser and Desperation Orbs. The arena seals, every heavy attack is telegraphed, the music shifts with each phase, and Phase III adds chromatic distortion. Rewards include the Warden's Core, Overgrown Thrusters, Refinement Stones, gold, orbs and mastery XP.
+- **The Bloom** — defeating the Warden changes the forest and adds new Bloomling enemies, which drop Refinement Stones and make the optional `+9` refinement chase practical.
+- **Death and tombstones** — you drop half your gold and every carried currency orb at a tombstone where you fell, then respawn at camp. Touching the tombstone recovers the loot. Dying again before recovery replaces the old pile, so its loot is lost forever. The pile persists across reloads and Return to Title.
+- **Save and Continue** — progress is stored in `localStorage` under `aetherfall-save-v2` and auto-saves at key moments (resting, boss intro, death, recovery). Loaded saves are sanitized field by field, so corrupt or partial data falls back to safe defaults.
+- **Presentation** — an orthographic 2.5D pixel-art diorama with bloom post-processing, local fonts, a responsive HUD, and fully procedural WebAudio sound effects and music.
+
+### Not in this prototype
+
+`GDD.md` describes the full game. This slice covers the Verdant Expanse and its first boss only. Other biomes and bosses, The Shattering and hardmode, full passive mastery trees, Soul Transference, additional accessories, storage and the Void Vault, farming, fishing, and multiplayer are not implemented. Saves are local to one browser; there is no cloud sync.
+
+## Controls
+
+| Action | Input |
+| --- | --- |
+| Move | `A` / `D` or `←` / `→` |
+| Jump (double jump after Thrusters) | `Space`, `W` or `↑` |
+| Drop through a platform | `S` + `Space` |
+| Aether Dash (0.24 s invulnerability) | `Shift` |
+| Attack / use the held item | Left mouse button |
+| Place block, platform or campfire | Right mouse button |
+| Swap pickaxe / sword | `Q` |
+| Select hotbar slot | `1`–`7` or mouse wheel |
+| Interact, rest or offer the Awakening | `E` |
+| Sanctuary Forge (refine, attune, craft) | `B` |
+| Pause / mute | `Esc` / `M` |
+
+The in-game Field Manual (`?` button, or `Esc` → How to Play) repeats these controls, the core loop and the boss cheat sheet.
+
+## Run locally
+
+Requirements: [Bun](https://bun.sh/) 1.4.2 (the version pinned in CI; the repo ships `bun.lock`). Node.js 20 or newer with npm can also run the same scripts — only the Bun lockfile is committed.
+
+```bash
+bun install
+bun run dev      # http://127.0.0.1:5173/
+```
+
+Build and preview the production bundle:
+
+```bash
+bun run build    # tsc --noEmit && vite build -> dist/
+bun run preview  # http://127.0.0.1:4173/
+```
+
+<details>
+<summary>Using npm instead of Bun</summary>
+
+```bash
+npm install
+npm run dev
+npm run build
+npm run preview
+```
+
+</details>
+
+The dev and preview servers bind to `127.0.0.1` only. Game saves live in your browser's `localStorage`; clearing site data resets progress.
+
+## Tech stack
+
+| Layer | Choice |
+| --- | --- |
+| Rendering | [Three.js](https://threejs.org/) 0.171 (orthographic camera, `EffectComposer`, `UnrealBloomPass`) |
+| Language | TypeScript 5.9 in strict mode |
+| Build tool | Vite 6 (`base: './'` so the build runs from any subpath) |
+| UI | Plain DOM overlays and CSS generated by `src/ui/` |
+| Audio | Procedural WebAudio (`src/core/audio.ts`) — no audio files |
+| Fonts | Cinzel and Outfit, bundled in `public/fonts/` |
+
+## Deploy to GitHub Pages
+
+The repository includes [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml):
+
+1. On every push to `main` (or a manual **Run workflow** from the Actions tab), GitHub checks out the repo, installs with `bun install --frozen-lockfile`, and runs `bun run build`.
+2. The workflow uploads `dist/` with `actions/upload-pages-artifact` and deploys it with `actions/deploy-pages`.
+3. Because `vite.config.ts` uses `base: './'`, the bundle works from the project subpath with no extra settings.
+
+One-time repository setup: go to **Settings → Pages** and set **Source** to **GitHub Actions** (already configured for this repository). The workflow needs the `pages: write` and `id-token: write` permissions declared at the top of the file. After a successful run, the game is live at the **Play in your browser** link at the top of this README.
+
+Any static host works too: run `bun run build` and upload the contents of `dist/`.
+
+## Project structure
+
+```text
+.
+├── .github/workflows/deploy.yml   # Build and deploy to GitHub Pages
+├── docs/                          # Screenshots used in this README
+├── GDD.md                         # Master game design document
+├── index.html                     # Page shell and UI overlays
+├── public/fonts/                  # Bundled Cinzel and Outfit fonts
+├── src/
+│   ├── main.ts                    # Entry point (boots the game)
+│   ├── game.ts                    # Game loop, state orchestration, save/death/boss glue
+│   ├── style.css                  # HUD, overlays and responsive layout
+│   ├── core/                      # Shared types/constants, input, procedural audio
+│   ├── entities/                  # Player, enemies, boss, projectiles, boss textures
+│   ├── fx/                        # Particles, rings, floating numbers
+│   ├── systems/                   # Items/refinement/attunement, mastery, save helpers
+│   ├── ui/                        # HUD, overlays, workshop, icons
+│   └── world/                     # Tile world, physics, props, backgrounds, textures, noise
+├── bun.lock
+├── package.json
+├── tsconfig.json
+└── vite.config.ts
+```
+
+## Design document
+
+[`GDD.md`](GDD.md) is the master design document (v0.9). The prototype implements the roadmap's Phase 1 vertical slice and Phase 2 first boss: player controller, mining and building, item refinement and attunement, save/load, the three-phase Overgrown Warden, and the Bloom world change.
