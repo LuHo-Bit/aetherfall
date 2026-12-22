@@ -1,15 +1,17 @@
 import type { Game } from '../game';
 import {
   HOTBAR, WORLD_W, WORLD_H, Tile, ALTAR_X, SANCTUARY_X, ARENA_GROUND_Y, SPAWN_Y,
-  formatNumber, clamp,
+  formatNumber, clamp, type ItemKey,
 } from '../core/types';
 import {
   computeSwordStats, computePickaxeStats, sumAffix,
 } from '../systems/items';
+import type { ConsumableKey, HomeRecipeId } from '../systems/provisions';
 import { ICONS } from './icons';
 import {
   renderWorkshopHTML, type WorkshopTab, type WorkshopResult, type WorkshopViewState,
 } from './workshop';
+import { renderStorageHTML, type StorageView, type StorageNote } from './storage';
 
 export interface VictoryData {
   timeText: string;
@@ -20,12 +22,12 @@ export interface VictoryData {
   bloomPending: boolean;
 }
 
-interface BuffChip { id: string; label: string; timeText: string; kind: 'warm' | 'food'; }
+interface BuffChip { id: string; label: string; timeText: string; kind: 'warm' | 'food' | 'ward' | 'elixir'; }
 interface PromptInfo { key?: string; text: string; locked?: boolean; }
 interface TileTipInfo { x: number; y: number; text: string; hard?: string; blocked?: boolean; }
 
-const TILE_COLORS_NORMAL = ['', '#684a3b', '#2fbf9b', '#414c67', '#262d4a', '#c79681', '#62ecf7', '#eab24e', '#8a5c3d', '#228f73', '#d6a25c', '#ffb055'];
-const TILE_COLORS_BLOOM = ['', '#6d4a44', '#3fc191', '#454e6b', '#2a2c50', '#cf9b8e', '#7df0ff', '#f5bd58', '#8f5d45', '#c25a9e', '#e0ab68', '#ffb867'];
+const TILE_COLORS_NORMAL = ['', '#684a3b', '#2fbf9b', '#414c67', '#262d4a', '#c79681', '#62ecf7', '#eab24e', '#8a5c3d', '#228f73', '#d6a25c', '#ffb055', '#e0a65e'];
+const TILE_COLORS_BLOOM = ['', '#6d4a44', '#3fc191', '#454e6b', '#2a2c50', '#cf9b8e', '#7df0ff', '#f5bd58', '#8f5d45', '#c25a9e', '#e0ab68', '#ffb867', '#f0b56a'];
 
 const HELP_HTML = `
   <div class="overlay-panel help-panel">
@@ -47,9 +49,10 @@ const HELP_HTML = `
         <div class="help-row"><span>Use held item / attack</span><span class="keys"><span class="key">LMB</span></span></div>
         <div class="help-row"><span>Place block / platform</span><span class="keys"><span class="key">RMB</span></span></div>
         <div class="help-row"><span>Swap pickaxe / sword</span><span class="keys"><span class="key">Q</span></span></div>
-        <div class="help-row"><span>Pick a hotbar slot</span><span class="keys"><span class="key">1</span>–<span class="key">7</span><span>or wheel</span></span></div>
-        <div class="help-row"><span>Interact / rest / offer</span><span class="keys"><span class="key">E</span></span></div>
-        <div class="help-row"><span>Sanctuary Forge</span><span class="keys"><span class="key">B</span></span></div>
+        <div class="help-row"><span>Pick a hotbar slot</span><span class="keys"><span class="key">1</span>–<span class="key">9</span><span class="key">0</span><span>or wheel</span></span></div>
+        <div class="help-row"><span>Open backpack</span><span class="keys"><span class="key">I</span><span>or</span><span class="key">Tab</span></span></div>
+        <div class="help-row"><span>Interact / chests / stations / rest</span><span class="keys"><span class="key">E</span></span></div>
+        <div class="help-row"><span>Sanctuary Forge &amp; Provisions</span><span class="keys"><span class="key">B</span></span></div>
         <div class="help-row"><span>Pause / mute</span><span class="keys"><span class="key">Esc</span><span class="key">M</span></span></div>
       </div>
       <div class="help-section">
@@ -64,10 +67,30 @@ const HELP_HTML = `
         <h4>Survival Notes</h4>
         <ul>
           <li>Stand near a campfire for <b>Warmth</b> (regeneration). Press <b>E</b> at one to heal fully, gain <b>Well Fed</b>, and save.</li>
-          <li>Use <b>Swiftness Soup</b> from the hotbar for +15% move speed for 60 seconds.</li>
+          <li>Meals and elixirs are used from the hotbar with <b>LMB</b>. Active buffs show under your health bar with their timers.</li>
+          <li>When your backpack is full, pickups stay in the world and a warning appears. Store items in a chest or upgrade your pack.</li>
           <li>Right-click places the chosen block. Wooden platforms are one-way: jump up through them, hold <b>S + Space</b> to drop.</li>
           <li>Death is forgiving: respawn at camp and recover your dropped gold and orbs from a tombstone where you fell. If you die again first, that pile is lost.</li>
           <li>Progress auto-saves after key moments. <b>Esc</b> opens the menu to save or return to title.</li>
+        </ul>
+      </div>
+      <div class="help-section">
+        <h4>Provisions &amp; Pack</h4>
+        <ul>
+          <li><b>Backpack:</b> press <b>I</b> or <b>Tab</b> to see every stack (99 items per slot). The base pack holds 20 stacks; craft a <b>Leather Satchel</b> (30) and <b>Aether-Weave Backpack</b> (50) in Forge → Provisions.</li>
+          <li><b>Storage Chests:</b> place one from hotbar slot 6, then press <b>E</b> to store 24 stacks. Breaking a chest returns its contents. Gold, stones and orbs sit in your wallet and never take slots.</li>
+          <li><b>Cooking Pot &amp; Alchemy Table</b> at the sanctuary (or Forge → Provisions): <b>Swiftness Soup</b> (+15% speed, 60s), <b>Hearty Stew</b> (+30 max HP and +1.5 HP/s, 120s), <b>Aegis Flask</b> (absorbs the next hit, then recharges every 30s, 120s), <b>Tesla Elixir</b> (melee hits chain lightning to 3 nearby foes, 60s).</li>
+          <li><b>Ingredients:</b> Glowherb and Ember Cap regrow in the wilds; Aether Dust drops from creatures. Use meals from hotbar slots 7, 8, 9 and 0 with <b>LMB</b>.</li>
+        </ul>
+      </div>
+      <div class="help-section">
+        <h4>Creatures of the Expanse</h4>
+        <ul>
+          <li><b>Mossling</b> — hops at you. Easy gold and good practice.</li>
+          <li><b>Thornspitter</b> — spits thorns in an arc. Close the gap or dash through them.</li>
+          <li><b>Wisp</b> — floats out of reach and fires slow bolts. Keeps its distance, so dash in and strike.</li>
+          <li><b>Brambleback</b> — winds up, then charges. Jump over it or dash aside; it hits hard and always drops Aether Dust.</li>
+          <li>After the <b>Bloom</b>, Bloomlings join the wilds and drop Refinement Stones.</li>
         </ul>
       </div>
       <div class="help-section">
@@ -92,6 +115,7 @@ export class UI {
   private titleEl!: HTMLElement;
   private hudEl!: HTMLElement;
   private workshopEl!: HTMLElement;
+  private storageEl!: HTMLElement;
   private pauseEl!: HTMLElement;
   private helpEl!: HTMLElement;
   private victoryEl!: HTMLElement;
@@ -106,6 +130,7 @@ export class UI {
   private hoverSlot: number | null = null;
   private view: WorkshopViewState = { tab: 'refine', item: 'sword', result: null };
   private workshopScrollKey = '';
+  private storageView: StorageView = { kind: 'bag', key: -1, note: '', tone: '' };
   private mapLastDraw = 0;
   private toastTimers: number[] = [];
   private bannerTimer = 0;
@@ -118,7 +143,7 @@ export class UI {
   constructor(game: Game) {
     this.game = game;
     for (const id of [
-      'title-screen', 'hud', 'workshop', 'pause', 'help', 'victory', 'death-screen', 'fade',
+      'title-screen', 'hud', 'workshop', 'storage', 'pause', 'help', 'victory', 'death-screen', 'fade',
       'hotbar', 'item-tooltip', 'minimap', 'sigil', 'btn-help', 'btn-sound', 'btn-menu',
       'btn-new', 'btn-new-label', 'btn-new-ico', 'btn-continue', 'title-save-meta',
       'hp-fill', 'hp-text', 'dash-fill', 'dash-label', 'buff-tray', 'region-chip',
@@ -133,6 +158,7 @@ export class UI {
     this.titleEl = this.els['title-screen'];
     this.hudEl = this.els['hud'];
     this.workshopEl = this.els['workshop'];
+    this.storageEl = this.els['storage'];
     this.pauseEl = this.els['pause'];
     this.helpEl = this.els['help'];
     this.victoryEl = this.els['victory'];
@@ -190,6 +216,11 @@ export class UI {
       if (!btn || (btn as HTMLButtonElement).disabled) return;
       this.onWorkshopAction(btn.dataset.action ?? '', btn.dataset);
     });
+    this.storageEl.addEventListener('click', (e) => {
+      const btn = (e.target as Element).closest('[data-action]') as HTMLElement | null;
+      if (!btn || (btn as HTMLButtonElement).disabled) return;
+      this.onStorageAction(btn);
+    });
     const overlayDelegate = (root: HTMLElement) => {
       root.addEventListener('click', (e) => {
         const btn = (e.target as Element).closest('[data-action]') as HTMLElement | null;
@@ -218,6 +249,7 @@ export class UI {
     this.els['title-save-meta'].innerHTML = metaHtml;
     this.hudEl.classList.add('hidden');
     this.workshopEl.classList.add('hidden');
+    this.storageEl.classList.add('hidden');
     this.pauseEl.classList.add('hidden');
     this.helpEl.classList.add('hidden');
     this.victoryEl.classList.add('hidden');
@@ -258,6 +290,7 @@ export class UI {
     this.showTitleImmediate();
     this.hudEl.classList.add('hidden');
     this.workshopEl.classList.add('hidden');
+    this.storageEl.classList.add('hidden');
     this.pauseEl.classList.add('hidden');
     this.helpEl.classList.add('hidden');
     this.victoryEl.classList.add('hidden');
@@ -301,7 +334,7 @@ export class UI {
 
     // Resources
     const r = state.resources;
-    const resSig = `${r.gold}|${r.stones}|${r.wood}|${r.gears}|${r.fallenStars}|${r.dirt}|${r.planks}|${r.campfires}|${r.soup}|${r.cores}`;
+    const resSig = `${r.gold}|${r.stones}|${r.wood}|${r.gears}|${r.fallenStars}|${r.dirt}|${r.planks}|${r.campfires}|${r.soup}|${r.stew}|${r.flask}|${r.elixir}|${r.cores}`;
     if (this.cache.get('resources') !== resSig) {
       this.cache.set('resources', resSig);
       const chips: [string, string, string, number][] = [
@@ -316,6 +349,9 @@ export class UI {
       ];
       if (r.cores > 0) chips.push(['core', ICONS.core, 'Cores', r.cores]);
       if (r.soup > 0) chips.push(['soup', ICONS.soup, 'Soup', r.soup]);
+      if (r.stew > 0) chips.push(['stew', ICONS.stew, 'Stew', r.stew]);
+      if (r.flask > 0) chips.push(['flask', ICONS.flask, 'Flasks', r.flask]);
+      if (r.elixir > 0) chips.push(['elixir', ICONS.elixir, 'Elixirs', r.elixir]);
       this.els['resource-row'].innerHTML = chips.map(([key, icon, label, value]) =>
         `<span class="res-chip" data-res="${key}" title="${label}">${icon}<span class="res-val">${formatNumber(value)}</span><span class="res-label">${label}</span></span>`).join('');
     }
@@ -326,7 +362,7 @@ export class UI {
     const affixSig = `${sword.affixes.prefix?.id ?? ''}${sword.affixes.prefix?.value ?? ''}${sword.affixes.suffix?.id ?? ''}${sword.affixes.suffix?.value ?? ''}`;
     const hotSig = [
       state.selectedSlot, sword.upgradeLevel, pick.upgradeLevel, state.mastery.level, affixSig,
-      r.dirt, r.planks, r.campfires, r.soup, state.hasAwakening ? 1 : 0,
+      r.dirt, r.planks, r.campfires, r.chests, r.soup, r.stew, r.flask, r.elixir,
       g.boss.isFightActive() ? 1 : 0,
     ].join('|');
     if (this.cache.get('hotbar') !== hotSig) {
@@ -438,15 +474,30 @@ export class UI {
           dim = r.campfires <= 0;
           title = 'Campfire';
           break;
-        case 'awakening':
-          count = state.hasAwakening ? '1' : '';
-          dim = !state.hasAwakening;
-          title = "Warden's Awakening";
+        case 'chest':
+          count = `${r.chests}`;
+          dim = r.chests <= 0;
+          title = 'Storage Chest';
           break;
         case 'soup':
           count = `${r.soup}`;
           dim = r.soup <= 0;
           title = 'Swiftness Soup';
+          break;
+        case 'stew':
+          count = `${r.stew}`;
+          dim = r.stew <= 0;
+          title = 'Hearty Stew';
+          break;
+        case 'flask':
+          count = `${r.flask}`;
+          dim = r.flask <= 0;
+          title = 'Aegis Flask';
+          break;
+        case 'elixir':
+          count = `${r.elixir}`;
+          dim = r.elixir <= 0;
+          title = 'Tesla Elixir';
           break;
       }
       const awake = (slot === 'sword' && swordStats.isAwakened) || (slot === 'pickaxe' && pickStats.isAwakened);
@@ -455,7 +506,7 @@ export class UI {
         : '';
       void icon;
       return `<button class="slot ${i === state.selectedSlot ? 'selected' : ''} ${dim ? 'dim' : ''}" type="button" data-index="${i}" title="${title}" aria-label="${title}">
-        <span class="slot-key">${i + 1}</span>${ICONS[slot] ?? ICONS.orb}${badgeHtml}${count ? `<span class="slot-count">${count}</span>` : ''}
+        <span class="slot-key">${i === 9 ? 0 : i + 1}</span>${ICONS[slot] ?? ICONS.orb}${badgeHtml}${count ? `<span class="slot-count">${count}</span>` : ''}
       </button>`;
     }).join('');
     this.hotbarEl.innerHTML = html;
@@ -482,12 +533,16 @@ export class UI {
       html = `<span class="tip-name">Wooden Platform</span><span class="tip-sep"></span><span class="tip-stat">×${r.planks} · one-way, right-click to place</span>`;
     } else if (slot === 'campfire') {
       html = `<span class="tip-name">Campfire</span><span class="tip-sep"></span><span class="tip-stat">×${r.campfires} · warmth aura, rest with E</span>`;
-    } else if (slot === 'awakening') {
-      html = state.hasAwakening
-        ? `<span class="tip-name">Warden's Awakening</span><span class="tip-sep"></span><span class="tip-stat">Offer at the eastern altar with E</span>`
-        : `<span class="tip-name">Warden's Awakening</span><span class="tip-sep"></span><span class="tip-stat">Not forged yet — press B to craft it</span>`;
+    } else if (slot === 'chest') {
+      html = `<span class="tip-name">Storage Chest</span><span class="tip-sep"></span><span class="tip-stat">×${r.chests} · right-click to place, E to open (24 stacks)</span>`;
     } else if (slot === 'soup') {
-      html = `<span class="tip-name">Swiftness Soup</span><span class="tip-sep"></span><span class="tip-stat">×${r.soup} · +15% speed for 60s</span>`;
+      html = `<span class="tip-name">Swiftness Soup</span><span class="tip-sep"></span><span class="tip-stat">×${r.soup} · LMB: +15% speed for 60s</span>`;
+    } else if (slot === 'stew') {
+      html = `<span class="tip-name">Hearty Stew</span><span class="tip-sep"></span><span class="tip-stat">×${r.stew} · LMB: +30 max HP and +1.5 HP/s for 120s</span>`;
+    } else if (slot === 'flask') {
+      html = `<span class="tip-name">Aegis Flask</span><span class="tip-sep"></span><span class="tip-stat">×${r.flask} · LMB: absorbs the next hit (recharges 30s, lasts 120s)</span>`;
+    } else if (slot === 'elixir') {
+      html = `<span class="tip-name">Tesla Elixir</span><span class="tip-sep"></span><span class="tip-stat">×${r.elixir} · LMB: melee hits chain lightning for 60s</span>`;
     }
     if (this.cache.get('tooltip') !== html) {
       this.cache.set('tooltip', html);
@@ -916,7 +971,60 @@ export class UI {
         this.renderWorkshop();
         break;
       }
+      case 'cook': {
+        const res = g.cookRecipe(data.recipe as ConsumableKey);
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'home-craft': {
+        const res = g.craftHome(data.recipe as HomeRecipeId);
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
     }
+  }
+
+  // ---------- Backpack & chest overlay ----------
+
+  openStorage(view: StorageView): void {
+    this.storageView = { ...view };
+    this.storageEl.classList.remove('hidden');
+    this.renderStorage();
+  }
+
+  closeStorage(): void {
+    this.storageEl.classList.add('hidden');
+    this.storageEl.innerHTML = '';
+    this.storageView = { kind: 'bag', key: -1, note: '', tone: '' };
+  }
+
+  private renderStorage(keepScroll = false): void {
+    const oldBody = this.storageEl.querySelector('.storage-body');
+    const prevTop = keepScroll && oldBody ? oldBody.scrollTop : 0;
+    this.storageEl.innerHTML = renderStorageHTML(this.game, this.storageView);
+    if (keepScroll) {
+      const body = this.storageEl.querySelector('.storage-body');
+      if (body) body.scrollTop = prevTop;
+    }
+  }
+
+  private onStorageAction(btn: HTMLElement): void {
+    const g = this.game;
+    const action = btn.dataset.action ?? '';
+    if (action === 'close-storage') {
+      g.closeStorage();
+      return;
+    }
+    let note: StorageNote | null = null;
+    if (action === 'bag-to-chest') note = g.storageBagToChest(btn.dataset.item as ItemKey);
+    else if (action === 'chest-to-bag') note = g.storageChestToBag(Number(btn.dataset.slot));
+    else if (action === 'deposit-all') note = g.storageDepositAll();
+    else if (action === 'take-all') note = g.storageTakeAll();
+    if (!note) return;
+    this.storageView = { ...this.storageView, note: note.text, tone: note.tone };
+    this.renderStorage(true);
   }
 
   showVictory(data: VictoryData): void {

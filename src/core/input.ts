@@ -29,7 +29,7 @@ export class Input {
     this.bound = true;
     window.addEventListener('keydown', (e) => {
       const code = e.code;
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) e.preventDefault();
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(code)) e.preventDefault();
       if (!this.keys.has(code)) this.pressed.add(code);
       this.keys.add(code);
     });

@@ -1,0 +1,152 @@
+// Backpack stacks, storage chests and bag upgrades.
+// Counts live in Resources; backpack slots are derived from those counts (one stack per 99 items).
+import type {
+  BagState, ChestSave, ItemKey, ItemStack, Resources,
+} from '../core/types';
+
+export const STACK_MAX = 99;
+export const BASE_BAG_SLOTS = 20;
+export const SATCHEL_SLOTS = 10;
+export const BACKPACK_SLOTS = 20;
+export const CHEST_SLOTS = 24;
+
+export interface ItemDef {
+  name: string;
+  icon: string;
+  desc: string;
+  color: string;
+}
+
+// Display order for the backpack grid.
+export const ITEM_ORDER: ItemKey[] = [
+  'wood', 'gears', 'fallenStars', 'ironOre', 'astralOre', 'stoneBlocks',
+  'dirt', 'planks', 'campfires', 'chests',
+  'glowherb', 'embercap', 'aetherDust',
+  'soup', 'stew', 'flask', 'elixir',
+  'cores',
+];
+
+export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
+  wood: { name: 'Wood', icon: 'wood', desc: 'Felled from trees. Used for planks, campfires, chests and the Awakening.', color: '#e0b48a' },
+  gears: { name: 'Ancient Gear', icon: 'gear', desc: "Gear nodes in the wilds carry these. Ten forge Warden's Awakening.", color: '#ffd36b' },
+  fallenStars: { name: 'Fallen Star', icon: 'star', desc: "A glowing star on the surface. One is needed for Warden's Awakening.", color: '#ffe08a' },
+  ironOre: { name: 'Iron Ore', icon: 'iron', desc: 'Mined from iron veins in the hills. Used for storage chests.', color: '#ffd0bb' },
+  astralOre: { name: 'Astral Ore', icon: 'astral', desc: 'Glowing cyan ore deep in the hills. Used for the Aether-Weave Backpack.', color: '#8ff7ff' },
+  stoneBlocks: { name: 'Stone', icon: 'stoneBlock', desc: 'Broken from stone and deepstone.', color: '#c6d2e3' },
+  dirt: { name: 'Dirt', icon: 'dirt', desc: 'Dig ground and place it again with the Dirt slot (right-click).', color: '#e0b48a' },
+  planks: { name: 'Wooden Platform', icon: 'plank', desc: 'One-way platforms. Place with right-click, drop through with S + Space.', color: '#ffe0b4' },
+  campfires: { name: 'Campfire', icon: 'campfire', desc: 'Warmth regeneration aura. Rest with E for a full heal, Well Fed and a save.', color: '#ffcf6b' },
+  chests: { name: 'Storage Chest', icon: 'chest', desc: 'Place with right-click, then press E to store or take items. Holds 24 stacks.', color: '#f0b56a' },
+  glowherb: { name: 'Glowherb', icon: 'herb', desc: 'A glowing herb that regrows in the wilds. Cooking and alchemy ingredient.', color: '#7ff7d6' },
+  embercap: { name: 'Ember Cap', icon: 'cap', desc: 'A warm mushroom that regrows in the wilds. Cooking and alchemy ingredient.', color: '#ff9d5c' },
+  aetherDust: { name: 'Aether Dust', icon: 'dust', desc: 'Dropped by forest creatures. Used in stews, flasks and elixirs.', color: '#c9a8ff' },
+  soup: { name: 'Swiftness Soup', icon: 'soup', desc: 'Use from the hotbar: +15% move speed for 60 seconds.', color: '#8df7a5' },
+  stew: { name: 'Hearty Stew', icon: 'stew', desc: 'Use from the hotbar: +30 max HP and +1.5 HP/s regeneration for 120 seconds.', color: '#ffb56b' },
+  flask: { name: 'Aegis Flask', icon: 'flask', desc: 'Use from the hotbar: absorbs the next hit, then recharges every 30 seconds. Lasts 120 seconds.', color: '#ffd36b' },
+  elixir: { name: 'Tesla Elixir', icon: 'elixir', desc: 'Use from the hotbar: melee hits chain lightning to 3 nearby foes for 60 seconds.', color: '#9fe9ff' },
+  cores: { name: "Warden's Core", icon: 'core', desc: 'Trophy of the Overgrown Warden. Proof that the Bloom has begun.', color: '#7ff7ff' },
+};
+
+export function bagCapacity(bag: BagState): number {
+  return BASE_BAG_SLOTS + (bag.satchel ? SATCHEL_SLOTS : 0) + (bag.backpack ? BACKPACK_SLOTS : 0);
+}
+
+function stackCount(count: number): number {
+  return count > 0 ? Math.ceil(count / STACK_MAX) : 0;
+}
+
+export function bagSlotsUsed(res: Resources): number {
+  let used = 0;
+  for (const key of ITEM_ORDER) used += stackCount(res[key]);
+  return used;
+}
+
+// How many more of `key` fit before the backpack runs out of stacks or stack space.
+function bagSpaceFor(res: Resources, capacity: number, key: ItemKey): number {
+  const cur = res[key];
+  let space = 0;
+  if (cur > 0 && cur % STACK_MAX !== 0) space += STACK_MAX - (cur % STACK_MAX);
+  const free = Math.max(0, capacity - bagSlotsUsed(res));
+  space += free * STACK_MAX;
+  return space;
+}
+
+// True when every gain fits at once (used before breaking tiles or moving whole chests).
+export function fitsAll(res: Resources, capacity: number, gains: [ItemKey, number][]): boolean {
+  const added = new Map<ItemKey, number>();
+  for (const [key, n] of gains) added.set(key, (added.get(key) ?? 0) + n);
+  let used = 0;
+  for (const key of ITEM_ORDER) used += stackCount(res[key] + (added.get(key) ?? 0));
+  return used <= capacity;
+}
+
+// Adds as many as fit and returns the amount that was added.
+export function addItem(res: Resources, capacity: number, key: ItemKey, n: number): number {
+  if (n <= 0) return 0;
+  const added = Math.min(n, bagSpaceFor(res, capacity, key));
+  res[key] += added;
+  return added;
+}
+
+// Backpack slots in display order: one entry per stack, padded with null up to capacity.
+// When the bag overflows (guaranteed rewards), the extra stacks are appended after the grid.
+export function bagSlots(res: Resources, capacity: number): (ItemStack | null)[] {
+  const out: (ItemStack | null)[] = [];
+  for (const key of ITEM_ORDER) {
+    let left = res[key];
+    while (left > 0) {
+      const take = Math.min(STACK_MAX, left);
+      out.push({ key, count: take });
+      left -= take;
+    }
+  }
+  const used = out.length;
+  const total = Math.max(capacity, used);
+  while (out.length < total) out.push(null);
+  return out;
+}
+
+// ---------- Chests ----------
+
+export function createChestSlots(): (ItemStack | null)[] {
+  return new Array<ItemStack | null>(CHEST_SLOTS).fill(null);
+}
+
+export function chestUsed(slots: (ItemStack | null)[]): number {
+  let n = 0;
+  for (const s of slots) if (s && s.count > 0) n++;
+  return n;
+}
+
+// Adds as many as fit into the chest (partial stacks of the same item first, then empty slots).
+export function chestAdd(slots: (ItemStack | null)[], key: ItemKey, n: number): number {
+  let left = n;
+  for (const s of slots) {
+    if (left <= 0) break;
+    if (s && s.key === key && s.count < STACK_MAX) {
+      const take = Math.min(STACK_MAX - s.count, left);
+      s.count += take;
+      left -= take;
+    }
+  }
+  for (let i = 0; i < slots.length && left > 0; i++) {
+    if (!slots[i]) {
+      const take = Math.min(STACK_MAX, left);
+      slots[i] = { key, count: take };
+      left -= take;
+    }
+  }
+  return n - left;
+}
+
+export function chestTotals(slots: (ItemStack | null)[]): [ItemKey, number][] {
+  const map = new Map<ItemKey, number>();
+  for (const s of slots) {
+    if (s && s.count > 0) map.set(s.key, (map.get(s.key) ?? 0) + s.count);
+  }
+  return Array.from(map.entries());
+}
+
+export function findChest(chests: ChestSave[], key: number): ChestSave | undefined {
+  return chests.find((c) => c.key === key);
+}

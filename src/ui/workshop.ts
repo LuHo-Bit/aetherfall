@@ -6,9 +6,13 @@ import {
   computeSwordStats, computePickaxeStats, describeAffix, masteryXpForLevel, masteryBonusFor,
   type RefineStep,
 } from '../systems/items';
+import {
+  PROVISION_RECIPES, HOME_RECIPES, type ProvisionRecipe, type HomeRecipe,
+} from '../systems/provisions';
+import { ITEM_DEFS, bagCapacity, bagSlotsUsed, CHEST_SLOTS } from '../systems/storage';
 import { ICONS } from './icons';
 
-export type WorkshopTab = 'refine' | 'attune' | 'craft';
+export type WorkshopTab = 'refine' | 'attune' | 'craft' | 'provisions';
 export type WorkshopTone = 'success' | 'fail' | 'info' | 'gold';
 export interface WorkshopResult { tone: WorkshopTone; text: string; }
 export interface WorkshopViewState {
@@ -342,20 +346,120 @@ function craftTab(game: Game, view: WorkshopViewState): string {
     </div>`;
 }
 
+function provisionsTab(game: Game, view: WorkshopViewState): string {
+  const state = game.state;
+  const res = state.resources;
+  const cap = bagCapacity(state.bag);
+  const used = bagSlotsUsed(res);
+
+  const recipeCard = (recipe: ProvisionRecipe): string => {
+    const lacking = recipe.cost.some(([k, n]) => res[k] < n);
+    const costChips = recipe.cost.map(([key, need]) => {
+      const def = ITEM_DEFS[key];
+      const ok = res[key] >= need;
+      return `<span class="ing ${ok ? 'ok' : 'lack'}" title="${def.desc}">${ICONS[def.icon] ?? ICONS.orb}<span>${def.name} <small>${res[key]}/${need}</small></span></span>`;
+    }).join('');
+    const verb = recipe.kind === 'cook' ? 'Cook' : 'Brew';
+    const stationIcon = recipe.kind === 'cook' ? ICONS.pot : ICONS.alembic;
+    return `
+      <div class="recipe-card">
+        <div class="recipe-icon">${ICONS[recipe.icon] ?? ICONS.orb}</div>
+        <div class="recipe-main">
+          <div class="recipe-name">${recipe.name} <span class="orb-count">×${res[recipe.id]}</span></div>
+          <div class="recipe-effect">${recipe.effect}</div>
+          <div class="recipe-flavor">${recipe.flavor}</div>
+          <div class="recipe-costs">${costChips}</div>
+        </div>
+        <button class="btn ${lacking ? 'btn-ghost' : 'btn-gold'} btn-small" type="button" data-action="cook" data-recipe="${recipe.id}" ${lacking ? 'disabled' : ''}>${stationIcon}${verb}</button>
+      </div>`;
+  };
+  const cook = PROVISION_RECIPES.filter((r) => r.kind === 'cook').map(recipeCard).join('');
+  const brew = PROVISION_RECIPES.filter((r) => r.kind === 'brew').map(recipeCard).join('');
+
+  const homeCard = (recipe: HomeRecipe): string => {
+    let owned = false;
+    let blocked = '';
+    if (recipe.id === 'satchel') owned = state.bag.satchel;
+    if (recipe.id === 'backpack') {
+      owned = state.bag.backpack;
+      if (!state.bag.satchel) blocked = 'Craft the Leather Satchel first.';
+    }
+    const lackGold = res.gold < recipe.gold;
+    const lackItems = recipe.cost.some(([k, n]) => res[k] < n);
+    const disabled = owned || !!blocked || lackGold || lackItems;
+    const goldChip = recipe.gold > 0
+      ? `<span class="ing ${lackGold ? 'lack' : 'ok'}">${ICONS.gold}<span>Gold <small>${formatNumber(res.gold)}/${formatNumber(recipe.gold)}</small></span></span>`
+      : '';
+    const chips = recipe.cost.map(([key, need]) => {
+      const def = ITEM_DEFS[key];
+      return `<span class="ing ${res[key] >= need ? 'ok' : 'lack'}" title="${def.desc}">${ICONS[def.icon] ?? ICONS.orb}<span>${def.name} <small>${res[key]}/${need}</small></span></span>`;
+    }).join('');
+    const label = recipe.id === 'chest' ? 'Craft' : 'Upgrade';
+    const canCraft = !owned && !disabled;
+    return `
+      <div class="home-card ${owned ? 'owned' : ''}">
+        <div class="home-top">
+          <div class="recipe-icon">${ICONS[recipe.icon] ?? ICONS.orb}</div>
+          <div class="recipe-main">
+            <div class="recipe-name">${recipe.name}</div>
+            <div class="recipe-effect">${recipe.desc}</div>
+            ${blocked ? `<div class="recipe-flavor warn">${blocked}</div>` : ''}
+          </div>
+        </div>
+        ${owned ? '' : `<div class="recipe-costs">${chips}${goldChip}</div>`}
+        <button class="btn ${canCraft ? 'btn-gold' : 'btn-ghost'} btn-small" type="button" data-action="home-craft" data-recipe="${recipe.id}" ${disabled ? 'disabled' : ''}>${owned ? 'Owned' : label}</button>
+      </div>`;
+  };
+  const home = HOME_RECIPES.map(homeCard).join('');
+
+  return `
+    <div class="provisions-wrap">
+      ${banner(view.result)}
+      <div class="provisions-grid">
+        <div class="card-box">
+          <div class="box-title">${ICONS.pot} Cooking Pot <span class="station-tag">Cook</span></div>
+          <div class="box-sub">Glowherb and Ember Cap regrow in the wilds; Aether Dust drops from creatures. Use meals from hotbar slots 7, 8, 9 and 0.</div>
+          <div class="recipe-list">${cook}</div>
+        </div>
+        <div class="card-box">
+          <div class="box-title">${ICONS.alembic} Alchemy Table <span class="station-tag">Brew</span></div>
+          <div class="box-sub">Elixirs are short combat buffs. Active buffs show under your health bar with their timers.</div>
+          <div class="recipe-list">${brew}</div>
+        </div>
+      </div>
+      <div class="card-box">
+        <div class="box-title">${ICONS.chest} Pack &amp; Storage <span class="station-tag">Backpack ${used}/${cap} stacks</span></div>
+        <div class="box-sub">A backpack stack holds up to 99 items. Storage chests hold ${CHEST_SLOTS} stacks and open with E.</div>
+        <div class="home-list">${home}</div>
+      </div>
+    </div>`;
+}
+
 export function renderWorkshopHTML(game: Game, view: WorkshopViewState): string {
   const state = game.state;
-  const body = view.tab === 'refine' ? refineTab(game, view) : view.tab === 'attune' ? attuneTab(game, view) : craftTab(game, view);
+  const body = view.tab === 'refine' ? refineTab(game, view)
+    : view.tab === 'attune' ? attuneTab(game, view)
+    : view.tab === 'craft' ? craftTab(game, view)
+    : provisionsTab(game, view);
+  const title = view.tab === 'refine' ? 'The Ashen Anvil'
+    : view.tab === 'attune' ? 'The Void Loom'
+    : view.tab === 'craft' ? 'Forge &amp; Reckoning'
+    : 'Camp Provisions';
+  const kicker = view.tab === 'provisions' ? 'Sanctuary Forge · Hearth & Pack' : 'Sanctuary Forge · Kaelen &amp; Elara';
+  const sub = view.tab === 'refine'
+    ? 'Refine your gear from +0 to +9. Levels +1 to +5 are safe; the last four steps risk a downgrade to +5. At +9, a weapon awakens.'
+    : view.tab === 'attune'
+      ? 'Rewrite your weapon\'s affixes with currency orbs. Prefixes are offensive; suffixes grant utility. Tiers are capped by item level.'
+      : view.tab === 'craft'
+        ? 'Craft the Warden\'s Awakening, review your mobility gear, and track your Melee Mastery and the state of the world.'
+        : 'Cook meals at the Cooking Pot, brew elixirs at the Alchemy Table, and craft storage chests and pack upgrades.';
   return `
     <div class="overlay-panel workshop-panel">
       <div class="modal-head">
         <div>
-          <div class="modal-kicker">Sanctuary Forge · Kaelen &amp; Elara</div>
-          <h2 class="modal-title">${view.tab === 'refine' ? 'The Ashen Anvil' : view.tab === 'attune' ? 'The Void Loom' : 'Forge &amp; Reckoning'}</h2>
-          <div class="modal-sub">${view.tab === 'refine'
-            ? 'Refine your gear from +0 to +9. Levels +1 to +5 are safe; the last four steps risk a downgrade to +5. At +9, a weapon awakens.'
-            : view.tab === 'attune'
-              ? 'Rewrite your weapon\'s affixes with currency orbs. Prefixes are offensive; suffixes grant utility. Tiers are capped by item level.'
-              : 'Craft the Warden\'s Awakening, review your mobility gear, and track your Melee Mastery and the state of the world.'}</div>
+          <div class="modal-kicker">${kicker}</div>
+          <h2 class="modal-title">${title}</h2>
+          <div class="modal-sub">${sub}</div>
         </div>
         <button class="modal-close" type="button" data-action="close-workshop" aria-label="Close workshop">${ICONS.close}</button>
       </div>
@@ -363,6 +467,7 @@ export function renderWorkshopHTML(game: Game, view: WorkshopViewState): string 
         <button class="tab ${view.tab === 'refine' ? 'active' : ''}" type="button" data-action="tab" data-tab="refine">${ICONS.anvil} Refinement</button>
         <button class="tab ${view.tab === 'attune' ? 'active' : ''}" type="button" data-action="tab" data-tab="attune">${ICONS.orb} Attunement</button>
         <button class="tab ${view.tab === 'craft' ? 'active' : ''}" type="button" data-action="tab" data-tab="craft">${ICONS.awakening} Crafting &amp; Mastery</button>
+        <button class="tab ${view.tab === 'provisions' ? 'active' : ''}" type="button" data-action="tab" data-tab="provisions">${ICONS.soup} Provisions</button>
         <span style="margin-left:auto;display:flex;align-items:center;gap:12px;font-size:11px;color:var(--muted);font-weight:700;padding-bottom:7px;white-space:nowrap">
           <span class="tab-currency">${ICONS.gold} ${formatNumber(state.resources.gold)}</span>
           <span class="tab-currency">${ICONS.stone} ${state.resources.stones}</span>

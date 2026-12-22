@@ -6,8 +6,9 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Tile, TILE_NAMES, TILE_HARDNESS, WORLD_W, WORLD_H,
   SPAWN_X, SPAWN_Y, ALTAR_X, ARENA_GROUND_Y, ARENA_LEFT, ARENA_RIGHT, RECIPE, HOTBAR,
+  POT_X, ALEMBIC_X, tileKey,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber,
-  type SaveData, type HotbarSlot, type OrbCounts,
+  type SaveData, type HotbarSlot, type OrbCounts, type ItemKey, type ChestSave,
 } from './core/types';
 import {
   createDefaultSave, normalizeLoadedSave, computeSwordStats, computePickaxeStats,
@@ -27,23 +28,40 @@ import { ProjectileSystem, type ProjectileHooks } from './entities/projectiles';
 import { Boss, type BossHooks } from './entities/boss';
 import {
   createStarPickups, updateStarPickups, removeStarPickups, createSanctuaryProps, createAltarProp,
-  createTombstone, type StarPickup, type AltarProp,
+  createTombstone, createGatherNodes, updateGatherNodeVisuals, createWorkstations,
+  type StarPickup, type AltarProp, type GatherNode, type Workstations,
 } from './world/props';
 import { makeTextSprite } from './world/textures';
 import { UI, type VictoryData } from './ui/ui';
 import type { WorkshopTab, WorkshopResult } from './ui/workshop';
+import type { StorageNote } from './ui/storage';
 import type { SwordStats, PickaxeStats, OrbType } from './core/types';
+import {
+  ITEM_DEFS, ITEM_ORDER, createChestSlots, findChest, chestAdd, chestTotals, chestUsed,
+  fitsAll, addItem as addBagItem, bagCapacity as computeBagCapacity, bagSlotsUsed,
+} from './systems/storage';
+import {
+  PROVISION_BY_ID, HOME_BY_ID, CONSUMABLE_META, type ConsumableKey, type HomeRecipeId,
+} from './systems/provisions';
 
-export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition';
+export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition' | 'inventory' | 'chest';
 type Zone = 'sanctuary' | 'wilds' | 'arena';
 
 interface PromptInfo { key?: string; text: string; locked?: boolean; }
 interface TileTipInfo { x: number; y: number; text: string; hard?: string; blocked?: boolean; }
-interface BuffInfo { id: string; label: string; timeText: string; kind: 'warm' | 'food'; }
+interface BuffInfo { id: string; label: string; timeText: string; kind: 'warm' | 'food' | 'ward' | 'elixir'; }
 
 const KAELEN_X = 18.0;
 const ELARA_X = 21.75;
 const AUTOSAVE_INTERVAL = 30;
+const GATHER_RESPAWN = 42;
+const STEW_HP_BONUS = 30;
+const AEGIS_DURATION = 120;
+const AEGIS_RECHARGE = 30;
+const STEW_DURATION = 120;
+const SOUP_DURATION = 60;
+const TESLA_DURATION = 60;
+const WILD_KINDS: EnemyKind[] = ['mossling', 'bloomling', 'thornspitter', 'wisp', 'brambleback'];
 // Wild columns with open ground, no tree trunk and no low canopy at the surface.
 const WILD_SPAWN_COLS = [31, 34, 35, 36, 37, 39, 40, 41, 47, 50, 51, 52, 53, 56, 57, 63, 67];
 const BLOOM_SPAWN_COLS = [34, 40, 50, 56];
@@ -109,9 +127,18 @@ export class Game {
   private useCooldown = 0;
   private swiftTimer = 0;
   private wellFedTimer = 0;
+  private stewTimer = 0;
+  private teslaTimer = 0;
+  private aegisTimer = 0;
+  private aegisCooldown = 0;
+  private bagFullWarnAt = 0;
   private warmthActive = false;
   private autosaveTimer = 0;
   private wildRespawnTimer = 3;
+  private gatherNodes: GatherNode[] = [];
+  private workstations: Workstations;
+  private storageDirty = false;
+  private storageChestKey = -1;
   private respawnTimer = 0;
   private respawnQueued = false;
   private pendingVictory = false;
@@ -181,6 +208,11 @@ export class Game {
     const sanctuary = createSanctuaryProps(this.scene);
     this.elaraOrbs = sanctuary.elaraOrbs;
     this.altarProp = createAltarProp(this.scene, loadedBloom);
+    this.gatherNodes = createGatherNodes(this.scene, this.world);
+    this.workstations = createWorkstations(this.scene);
+
+    // Aegis Flask shield hook: absorbs one hit, then recharges.
+    this.player.hitAbsorber = () => this.tryAegisAbsorb();
 
     // Post-processing
     this.composer = new EffectComposer(this.renderer);
@@ -201,6 +233,7 @@ export class Game {
       audio: this.audio,
       player: this.player,
       onEnemyKilled: (kind, x, y, crit) => this.onEnemyKilled(kind, x, y, crit),
+      spawnProjectile: (kind, x, y, vx, vy) => this.projectiles.spawn(kind, x, y, vx, vy),
     };
 
     this.bossHooks = {
@@ -304,6 +337,7 @@ export class Game {
     this.titleTime += dt;
     this.boss.update(dt, this.time, this.player, this.world, this.bossHooks);
     this.updateAmbientProps(dt);
+    updateGatherNodeVisuals(this.gatherNodes, this.time);
     this.world.update(this.time);
     this.fx.update(dt);
   }
@@ -342,6 +376,12 @@ export class Game {
     this.deaths = 0;
     this.swiftTimer = 0;
     this.wellFedTimer = 0;
+    this.stewTimer = 0;
+    this.teslaTimer = 0;
+    this.aegisTimer = 0;
+    this.aegisCooldown = 0;
+    this.storageDirty = false;
+    this.storageChestKey = -1;
     this.warmthActive = false;
     this.useCooldown = 0;
     this.respawnTimer = 0;
@@ -359,6 +399,12 @@ export class Game {
     this.world.reset(state.tileDiff, state.flags.bloom);
     this.player.bindWorld(this.world);
     this.background.setMood(state.flags.bloom);
+    this.syncChests();
+    for (const n of this.gatherNodes) {
+      n.active = true;
+      n.respawn = 0;
+      n.group.visible = true;
+    }
     this.rebuildStars();
     this.spawnInitialEnemies();
     this.applyAltarVisual();
@@ -394,6 +440,7 @@ export class Game {
     this.ui.closePause();
     this.ui.closeHelp();
     this.ui.closeVictory();
+    this.ui.closeStorage();
     this.ui.clearToasts();
     this.ui.hideAreaBanner();
     this.ui.showDeath(false);
@@ -432,6 +479,7 @@ export class Game {
     this.ui.closeHelp();
     this.ui.closeWorkshop();
     this.ui.closeVictory();
+    this.ui.closeStorage();
     this.ui.hideAreaBanner();
     this.ui.showDeath(false);
     this.clearRuntime();
@@ -483,10 +531,18 @@ export class Game {
       case 'playing':
         if (inp.wasPressed('Escape')) { this.openPause(); break; }
         if (inp.wasPressed('KeyB')) { this.openWorkshop('refine'); break; }
+        if (inp.wasPressed('KeyI') || inp.wasPressed('Tab')) { this.openInventory(); break; }
         if (inp.wasPressed('KeyM')) { this.toggleSound(); break; }
         break;
       case 'workshop':
         if (inp.wasPressed('Escape') || inp.wasPressed('KeyB')) this.closeWorkshop();
+        break;
+      case 'inventory':
+      case 'chest':
+        if (
+          inp.wasPressed('Escape') || inp.wasPressed('KeyI') || inp.wasPressed('Tab')
+          || (this.mode === 'chest' && inp.wasPressed('KeyE'))
+        ) this.closeStorage();
         break;
       case 'paused':
         if (inp.wasPressed('Escape')) this.closePause();
@@ -611,6 +667,19 @@ export class Game {
       orb.rotation.y += dt * 2.2;
       orb.rotation.x += dt * 0.9;
     }
+    // Workstation ambience: steam drifting off the cooking pot and pulsing glows.
+    const ws = this.workstations;
+    if (ws) {
+      for (let i = 0; i < ws.potSteam.length; i++) {
+        const steam = ws.potSteam[i];
+        const ph = (this.time * 0.42 + i / ws.potSteam.length) % 1;
+        steam.position.y = 1.02 + ph * 0.9;
+        steam.position.x = Math.sin(this.time * 1.3 + i * 2.1) * 0.12;
+        (steam.material as THREE.SpriteMaterial).opacity = 0.34 * Math.sin(ph * Math.PI);
+      }
+      ws.potGlow.opacity = 0.3 + 0.08 * Math.sin(this.time * 4.2);
+      ws.alembicGlow.opacity = 0.3 + 0.1 * Math.sin(this.time * 2.6 + 1);
+    }
   }
 
   private applyAltarVisual(): void {
@@ -642,9 +711,22 @@ export class Game {
   }
 
   private spawnInitialEnemies(): void {
-    for (const col of [30, 36, 42, 47, 52, 58, 63]) {
+    for (const col of [30, 42, 47, 52, 63]) {
       const row = this.world.surfaceRows[col] ?? 22;
       this.spawnEnemy('mossling', col + 0.5, rowTopY(row));
+    }
+    for (const col of [41, 57]) {
+      const row = this.world.surfaceRows[col] ?? 22;
+      this.spawnEnemy('thornspitter', col + 0.5, rowTopY(row));
+    }
+    for (const col of [45, 66]) {
+      const row = this.world.surfaceRows[col] ?? 22;
+      this.spawnEnemy('wisp', col + 0.5, rowTopY(row) + 2.0);
+    }
+    {
+      const col = 53;
+      const row = this.world.surfaceRows[col] ?? 22;
+      this.spawnEnemy('brambleback', col + 0.5, rowTopY(row));
     }
     if (this.state.flags.bloom) {
       for (const col of BLOOM_SPAWN_COLS) {
@@ -654,10 +736,11 @@ export class Game {
     }
   }
 
-  // Wild creatures trickle back over time so gold, stones and orbs can be farmed.
+  // Wild creatures trickle back over time so gold, stones, ingredients and orbs can be farmed.
   private updateWildRespawns(dt: number): void {
-    const wild = this.enemies.filter((e) => e.alive && (e.kind === 'mossling' || e.kind === 'bloomling'));
-    const target = this.state.flags.bloom ? 8 : 7;
+    const wild = this.enemies.filter((e) => e.alive && WILD_KINDS.includes(e.kind));
+    const bloom = this.state.flags.bloom;
+    const target = bloom ? 12 : 10;
     if (wild.length >= target) {
       this.wildRespawnTimer = 5;
       return;
@@ -669,7 +752,7 @@ export class Game {
     const open = WILD_SPAWN_COLS.filter((col) => {
       const row = this.world.surfaceRows[col] ?? 22;
       const t = this.world.getTile(col, row);
-      if (t === Tile.Air || t === Tile.Log || t === Tile.Leaves || t === Tile.Campfire) return false;
+      if (t === Tile.Air || t === Tile.Log || t === Tile.Leaves || t === Tile.Campfire || t === Tile.Chest) return false;
       const above = this.world.getTile(col, row - 1);
       if (above !== Tile.Air && above !== Tile.Plank) return false;
       const x = col + 0.5;
@@ -684,11 +767,61 @@ export class Game {
     const row = this.world.surfaceRows[col] ?? 22;
     const x = col + 0.5;
     const y = rowTopY(row);
-    const kind: EnemyKind = this.state.flags.bloom && Math.random() < 0.65 ? 'bloomling' : 'mossling';
-    this.spawnEnemy(kind, x, y + 0.02);
-    const colors = kind === 'bloomling' ? ['#ff8fd8', '#ffd0f0', '#ffffff'] : ['#8df2bc', '#d6ffe6', '#ffffff'];
-    this.fx.ring(x, y + 0.5, colors[0], 1.5, 0.4, 0.75);
-    this.fx.burst(x, y + 0.5, { count: 8, colors, speed: 3, life: 0.4, size: 0.16, gravity: 2 });
+    const roll = Math.random();
+    let kind: EnemyKind;
+    if (bloom) {
+      kind = roll < 0.42 ? 'bloomling' : roll < 0.66 ? 'mossling' : roll < 0.79 ? 'thornspitter' : roll < 0.88 ? 'wisp' : 'brambleback';
+    } else {
+      kind = roll < 0.55 ? 'mossling' : roll < 0.75 ? 'thornspitter' : roll < 0.9 ? 'wisp' : 'brambleback';
+    }
+    const spawnY = kind === 'wisp' ? y + 2.1 : y + 0.02;
+    this.spawnEnemy(kind, x, spawnY);
+    const palette: Record<string, { colors: string[]; ring: string }> = {
+      mossling: { colors: ['#8df2bc', '#d6ffe6', '#ffffff'], ring: '#8df2bc' },
+      bloomling: { colors: ['#ff8fd8', '#ffd0f0', '#ffffff'], ring: '#ff8fd6' },
+      thornspitter: { colors: ['#9bd46a', '#ffd36b', '#ffffff'], ring: '#9bd46a' },
+      wisp: { colors: ['#c3a4ff', '#8ff7ff', '#ffffff'], ring: '#b28cff' },
+      brambleback: { colors: ['#b0764a', '#9bd46a', '#ffffff'], ring: '#c98a5a' },
+    };
+    const pal = palette[kind];
+    this.fx.ring(x, spawnY + 0.5, pal.ring, 1.5, 0.4, 0.75);
+    this.fx.burst(x, spawnY + 0.5, { count: 8, colors: pal.colors, speed: 3, life: 0.4, size: 0.16, gravity: 2 });
+  }
+
+  // ---------- Wild gathering nodes (Glowherb & Ember Cap) ----------
+
+  private updateGatherPickups(): void {
+    const p = this.player;
+    const cy = p.y + 0.45;
+    for (const n of this.gatherNodes) {
+      if (!n.active) continue;
+      if (Math.abs(n.x - p.x) > 0.95 || Math.abs(n.y - cy) > 1.45) continue;
+      const def = ITEM_DEFS[n.kind];
+      if (this.addItem(n.kind, 1) < 1) {
+        this.notifyBagFull();
+        continue;
+      }
+      n.active = false;
+      n.respawn = GATHER_RESPAWN;
+      n.group.visible = false;
+      const ringCol = n.kind === 'glowherb' ? '#6ff2e0' : '#ff9a5a';
+      this.fx.ring(n.x, n.y, ringCol, 1.4, 0.4, 0.8);
+      this.fx.burst(n.x, n.y, { count: 10, colors: [ringCol, '#ffffff', def.color], speed: 3.2, life: 0.5, size: 0.16, gravity: -1.2 });
+      this.fx.number(n.x, n.y + 0.8, `+1 ${def.name}`, def.color, 0.4);
+      this.audio.sfx('pickup');
+    }
+  }
+
+  private updateGatherRespawns(dt: number): void {
+    for (const n of this.gatherNodes) {
+      if (n.active) continue;
+      n.respawn -= dt;
+      if (n.respawn <= 0) {
+        n.active = true;
+        n.group.visible = true;
+        this.fx.ring(n.x, n.y, n.kind === 'glowherb' ? '#6ff2e0' : '#ff9a5a', 1.1, 0.45, 0.6);
+      }
+    }
   }
 
   private spawnDrones(x: number, y: number, count: number): void {
@@ -755,10 +888,27 @@ export class Game {
 
   // ---------- Player stats & inventory ----------
 
+  bagCapacity(): number {
+    return computeBagCapacity(this.state.bag);
+  }
+
+  // Adds as many as fit in the backpack and returns the amount added.
+  addItem(key: ItemKey, n: number): number {
+    return addBagItem(this.state.resources, this.bagCapacity(), key, n);
+  }
+
+  private notifyBagFull(): void {
+    const now = performance.now();
+    if (now - this.bagFullWarnAt < 1600) return;
+    this.bagFullWarnAt = now;
+    this.audio.sfx('click');
+    this.ui.toast(`Backpack full (${bagSlotsUsed(this.state.resources)}/${this.bagCapacity()} stacks). Store items in a Storage Chest (E) or craft a Leather Satchel at the Forge → Provisions.`, 'danger', 4000);
+  }
+
   private refreshPlayerStats(keepRatio = true): void {
     const swordStats = computeSwordStats(this.state.sword, this.state.mastery);
     const pickStats = computePickaxeStats(this.state.pickaxe);
-    const maxHp = 100 + swordStats.lifeBonus;
+    const maxHp = 100 + swordStats.lifeBonus + (this.stewTimer > 0 ? STEW_HP_BONUS : 0);
     this.player.setMaxHp(maxHp, keepRatio && !this.player.dead);
     this.player.setSwordTier(this.state.sword.upgradeLevel, swordStats.isAwakened);
     this.player.setPickaxeTier(this.state.pickaxe.upgradeLevel, pickStats.isAwakened);
@@ -809,13 +959,33 @@ export class Game {
     if (this.useCooldown > 0) this.useCooldown = Math.max(0, this.useCooldown - dt);
     if (this.swiftTimer > 0) this.swiftTimer = Math.max(0, this.swiftTimer - dt);
     if (this.wellFedTimer > 0) this.wellFedTimer = Math.max(0, this.wellFedTimer - dt);
+    if (this.stewTimer > 0) {
+      this.stewTimer = Math.max(0, this.stewTimer - dt);
+      if (this.stewTimer === 0) {
+        this.refreshPlayerStats(false);
+        this.ui.toast('Hearty Stew fades — max HP returns to normal.', 'info', 1900);
+      }
+    }
+    if (this.teslaTimer > 0) {
+      this.teslaTimer = Math.max(0, this.teslaTimer - dt);
+      if (this.teslaTimer === 0) this.ui.toast('Tesla Elixir fades.', 'info', 1700);
+    }
+    if (this.aegisTimer > 0) {
+      this.aegisTimer = Math.max(0, this.aegisTimer - dt);
+      if (this.aegisTimer === 0) {
+        this.aegisCooldown = 0;
+        this.ui.toast('Aegis Flask fades.', 'info', 1700);
+      }
+    }
+    if (this.aegisCooldown > 0) this.aegisCooldown = Math.max(0, this.aegisCooldown - dt);
 
     const control = !this.pendingVictory && !p.dead;
 
     if (control) {
-      // Hotbar hotkeys & quick swap
+      // Hotbar hotkeys (1-9 and 0 for the tenth slot) & quick swap
       for (let i = 0; i < HOTBAR.length; i++) {
-        if (this.input.wasPressed(`Digit${i + 1}`) || this.input.wasPressed(`Numpad${i + 1}`)) this.selectSlot(i);
+        const digit = (i + 1) % 10;
+        if (this.input.wasPressed(`Digit${digit}`) || this.input.wasPressed(`Numpad${digit}`)) this.selectSlot(i);
       }
       if (this.input.wasPressed('KeyQ')) {
         this.selectSlot(this.heldSlot === 'pickaxe' ? 1 : 0);
@@ -830,6 +1000,7 @@ export class Game {
       let regen = 0;
       if (this.warmthActive) regen += 4;
       if (this.wellFedTimer > 0) regen += 1.5;
+      if (this.stewTimer > 0) regen += 1.5;
       if (regen > 0 && p.hp < p.maxHp) p.heal(regen * dt);
     }
 
@@ -856,15 +1027,8 @@ export class Game {
       const slot = this.heldSlot;
       if (slot === 'sword') this.handleSword(swordStats);
       else if (slot === 'pickaxe') this.handlePickaxe(pickStats);
-      else if (slot === 'soup') {
-        if (this.input.mouse.leftPressed) this.useSoup();
-      } else if (slot === 'awakening') {
-        if (this.input.mouse.leftPressed) {
-          this.audio.sfx('click');
-          this.ui.toast(state.hasAwakening
-            ? "Offer the Awakening at the Altar in the eastern arena (press E)."
-            : "Forge Warden's Awakening in the Forge (B): 10 Ancient Gears, 50 Wood, 1 Fallen Star.", 'info', 2800);
-        }
+      else if (slot === 'soup' || slot === 'stew' || slot === 'flask' || slot === 'elixir') {
+        if (this.input.mouse.leftPressed) this.useConsumable(slot);
       }
       if (this.input.mouse.rightPressed) this.tryPlace();
 
@@ -877,6 +1041,9 @@ export class Game {
           break;
         }
       }
+
+      // Glowherb & Ember Cap pickups
+      this.updateGatherPickups();
 
       // Tombstone recovery: returns the dropped gold and every carried currency orb.
       if (this.tombstone) {
@@ -926,6 +1093,8 @@ export class Game {
     if (!p.dead && !this.boss.isFightActive() && !this.pendingVictory) this.updateWildRespawns(dt);
 
     updateStarPickups(this.starPickups, dt, this.time);
+    this.updateGatherRespawns(dt);
+    updateGatherNodeVisuals(this.gatherNodes, this.time);
     this.world.update(this.time);
     this.fx.update(dt);
 
@@ -967,11 +1136,15 @@ export class Game {
     }
     if (this.wellFedTimer > 0) out.push({ id: 'wellfed', label: 'Well Fed', timeText: `${Math.ceil(this.wellFedTimer)}s`, kind: 'food' });
     if (this.swiftTimer > 0) out.push({ id: 'swift', label: 'Swiftness', timeText: `${Math.ceil(this.swiftTimer)}s`, kind: 'food' });
+    if (this.stewTimer > 0) out.push({ id: 'stew', label: 'Hearty Stew', timeText: `${Math.ceil(this.stewTimer)}s`, kind: 'food' });
+    if (this.aegisTimer > 0) out.push({ id: 'aegis', label: 'Aegis', timeText: this.aegisCooldown > 0 ? `recharging ${Math.ceil(this.aegisCooldown)}s` : 'ready', kind: 'ward' });
+    if (this.teslaTimer > 0) out.push({ id: 'tesla', label: 'Tesla Elixir', timeText: `${Math.ceil(this.teslaTimer)}s`, kind: 'elixir' });
     return out;
   }
 
   get overlayOpen(): boolean {
-    return this.mode === 'workshop' || this.mode === 'paused' || this.mode === 'help' || this.mode === 'victory';
+    return this.mode === 'workshop' || this.mode === 'paused' || this.mode === 'help' || this.mode === 'victory'
+      || this.mode === 'inventory' || this.mode === 'chest';
   }
 
   getPrompt(): PromptInfo | null {
@@ -984,20 +1157,37 @@ export class Game {
       if (this.state.hasAwakening) return { key: 'E', text: "Offer the Warden's Awakening — summon the Overgrown Warden" };
       return { text: "Warden's Altar — requires Warden's Awakening (forge it with B)", locked: true };
     }
-    const candidates: { d: number; prompt: PromptInfo }[] = [];
-    if (Math.abs(p.x - KAELEN_X) < 1.4 && Math.abs(p.y - SPAWN_Y) < 2.2) {
-      candidates.push({ d: Math.abs(p.x - KAELEN_X), prompt: { key: 'E', text: 'Kaelen, the Ashen Smith — open Refinement' } });
+    const candidates = this.interactionCandidates();
+    return candidates.length > 0 ? candidates[0].prompt : null;
+  }
+
+  // Everything the player can use with E nearby, nearest first (shared by the prompt and the key handler).
+  private interactionCandidates(): { d: number; prompt: PromptInfo; run: () => void }[] {
+    const p = this.player;
+    const out: { d: number; prompt: PromptInfo; run: () => void }[] = [];
+    const nearFloor = Math.abs(p.y - SPAWN_Y) < 2.2;
+    if (nearFloor && Math.abs(p.x - KAELEN_X) < 1.4) {
+      out.push({ d: Math.abs(p.x - KAELEN_X), prompt: { key: 'E', text: 'Kaelen, the Ashen Smith — open Refinement' }, run: () => this.openWorkshop('refine') });
     }
-    if (Math.abs(p.x - ELARA_X) < 1.4 && Math.abs(p.y - SPAWN_Y) < 2.2) {
-      candidates.push({ d: Math.abs(p.x - ELARA_X), prompt: { key: 'E', text: 'Elara, the Void-Weaver — open Attunement' } });
+    if (nearFloor && Math.abs(p.x - ELARA_X) < 1.4) {
+      out.push({ d: Math.abs(p.x - ELARA_X), prompt: { key: 'E', text: 'Elara, the Void-Weaver — open Attunement' }, run: () => this.openWorkshop('attune') });
+    }
+    if (nearFloor && Math.abs(p.x - POT_X) < 1.5) {
+      out.push({ d: Math.abs(p.x - POT_X), prompt: { key: 'E', text: 'Cooking Pot — cook food & brew elixirs' }, run: () => this.openWorkshop('provisions') });
+    }
+    if (nearFloor && Math.abs(p.x - ALEMBIC_X) < 1.5) {
+      out.push({ d: Math.abs(p.x - ALEMBIC_X), prompt: { key: 'E', text: 'Alchemy Table — brew elixirs & cook food' }, run: () => this.openWorkshop('provisions') });
     }
     const fire = this.world.campfireNear(p.x, p.y + 0.4, 1.9);
     if (fire) {
-      candidates.push({ d: Math.hypot(p.x - fire.x, p.y + 0.4 - fire.y), prompt: { key: 'E', text: 'Rest at the Campfire — full heal, Well Fed & save' } });
+      out.push({ d: Math.hypot(p.x - fire.x, p.y + 0.4 - fire.y), prompt: { key: 'E', text: 'Rest at the Campfire — full heal, Well Fed & save' }, run: () => this.restAtCampfire() });
     }
-    if (candidates.length === 0) return null;
-    candidates.sort((a, b) => a.d - b.d);
-    return candidates[0].prompt;
+    const chest = this.world.nearestTile(p.x, p.y + 0.4, 2.0, Tile.Chest);
+    if (chest) {
+      out.push({ d: Math.hypot(p.x - chest.x, p.y + 0.4 - chest.y), prompt: { key: 'E', text: 'Open Storage Chest' }, run: () => this.openChest(chest.key) });
+    }
+    out.sort((a, b) => a.d - b.d);
+    return out;
   }
 
   getTileTip(): TileTipInfo | null {
@@ -1073,19 +1263,8 @@ export class Game {
       }
       return;
     }
-    const nearK = Math.abs(p.x - KAELEN_X) < 1.4 && Math.abs(p.y - SPAWN_Y) < 2.2;
-    const nearE = Math.abs(p.x - ELARA_X) < 1.4 && Math.abs(p.y - SPAWN_Y) < 2.2;
-    const fire = this.world.campfireNear(p.x, p.y + 0.4, 1.9);
-    const kd = nearK ? Math.abs(p.x - KAELEN_X) : 99;
-    const ed = nearE ? Math.abs(p.x - ELARA_X) : 99;
-    const fd = fire ? Math.hypot(p.x - fire.x, p.y + 0.4 - fire.y) : 99;
-    if (nearK && kd <= ed && kd <= fd) {
-      this.openWorkshop('refine');
-    } else if (nearE && ed <= fd) {
-      this.openWorkshop('attune');
-    } else if (fire) {
-      this.restAtCampfire();
-    }
+    const cands = this.interactionCandidates();
+    if (cands.length > 0) cands[0].run();
   }
 
   private restAtCampfire(): void {
@@ -1128,6 +1307,7 @@ export class Game {
     const y0 = p.y - 0.4;
     const y1 = p.y + 1.95;
     let hitAny = false;
+    const struck: Enemy[] = [];
 
     for (const e of this.enemies) {
       if (!e.alive) continue;
@@ -1145,7 +1325,11 @@ export class Game {
       this.audio.sfx(crit ? 'crit' : 'hit');
       if (crit) this.addHitstop(0.04);
       hitAny = true;
+      struck.push(e);
     }
+
+    // Tesla Elixir: the first struck foe arcs lightning to up to three nearby creatures.
+    if (this.teslaTimer > 0 && struck.length > 0) this.chainLightning(stats, struck);
 
     const b = this.boss.tryMelee(x0, x1, y0, y1);
     if (b) {
@@ -1180,8 +1364,37 @@ export class Game {
       case Tile.Leaves: return ['#59dcae', '#b8ffd0', '#2aa98a'];
       case Tile.Plank: return ['#e0b280', '#b8824f', '#ffe0b4'];
       case Tile.Campfire: return ['#ffb14a', '#ff8533', '#ffe6a6'];
+      case Tile.Chest: return ['#f0b56a', '#8a5a38', '#ffe6a6'];
       default: return ['#ffffff'];
     }
+  }
+
+  // Tesla Elixir chain: arcs from the first struck enemy to up to three more within reach.
+  private chainLightning(stats: SwordStats, struck: Enemy[]): void {
+    const origin = struck[0];
+    const fromX = origin.x, fromY = origin.y + origin.h * 0.6;
+    const used = new Set<Enemy>(struck);
+    const candidates = this.enemies
+      .filter((e) => e.alive && !used.has(e))
+      .map((e) => ({ e, d: Math.hypot(e.x - fromX, e.y + e.h * 0.5 - fromY) }))
+      .filter((c) => c.d <= 5.0)
+      .sort((a, b) => a.d - b.d);
+    if (candidates.length === 0) return;
+    const targets = candidates.slice(0, 3).map((c) => c.e);
+    const dmg = stats.damage * 0.45;
+    let px = fromX, py = fromY;
+    for (const e of targets) {
+      const ty = e.y + e.h * 0.6;
+      const dealt = e.previewDamage(dmg, false);
+      this.fx.beam(px, py, e.x, ty, '#9fe9ff', 0.2, 0.12);
+      this.fx.ring(e.x, ty, '#9fe9ff', 1.3, 0.3, 0.85);
+      this.fx.burst(e.x, ty, { count: 7, colors: ['#c8f6ff', '#8fd8ff', '#ffffff'], speed: 4, life: 0.3, size: 0.16 });
+      e.takeDamage(dmg, e.x >= px ? 1 : -1, false, this.enemyCtx);
+      this.fx.number(e.x, ty + 0.7, `${dealt}`, '#9fe9ff', 0.46);
+      px = e.x; py = ty;
+    }
+    this.audio.sfx('shock');
+    this.addShake(0.08);
   }
 
   private handlePickaxe(stats: PickaxeStats): void {
@@ -1239,15 +1452,26 @@ export class Game {
       const c = idx % WORLD_W;
       const r = Math.floor(idx / WORLD_W);
       const t = this.world.getTile(c, r);
-      if (t === Tile.Log) { logs++; this.world.setTile(c, r, Tile.Air, true); }
-      else if (t === Tile.Leaves) { leaves++; this.world.setTile(c, r, Tile.Air, true); }
+      if (t === Tile.Log) logs++;
+      else if (t === Tile.Leaves) leaves++;
     }
     if (logs === 0 && leaves === 0) return false;
     const wood = logs * 5 + leaves * 1;
     const planks = logs * 1;
+    const cx = originCol + 0.5, cy = rowCenterY(originRow);
+    if (!fitsAll(this.state.resources, this.bagCapacity(), [['wood', wood], ['planks', planks]])) {
+      this.fx.number(cx, cy + 0.4, 'BACKPACK FULL', '#ffb0b8', 0.4);
+      this.notifyBagFull();
+      return false;
+    }
+    for (const idx of cells) {
+      const c = idx % WORLD_W;
+      const r = Math.floor(idx / WORLD_W);
+      const t = this.world.getTile(c, r);
+      if (t === Tile.Log || t === Tile.Leaves) this.world.setTile(c, r, Tile.Air, true);
+    }
     this.state.resources.wood += wood;
     this.state.resources.planks += planks;
-    const cx = originCol + 0.5, cy = rowCenterY(originRow);
     this.fx.burst(cx, cy + 0.3, { count: 30, colors: ['#59dcae', '#b8ffd0', '#a27250', '#e0b48a'], speed: 7.5, life: 0.85, size: 0.24, gravity: 7 });
     this.fx.burst(cx, cy + 1.8, { count: 26, colors: ['#48d7ae', '#dcffb0', '#2aa98a'], speed: 9, life: 1.1, size: 0.26, gravity: 5 });
     this.fx.ring(cx, cy + 0.4, '#8df2bc', 2.8, 0.5, 0.75);
@@ -1273,55 +1497,83 @@ export class Game {
       return this.fellTree(treeId, col, row);
     }
 
-    let label = '';
+    // Work out the yield first, then check the backpack can hold it before the tile is removed.
+    let key: ItemKey = 'dirt';
     let count = 1;
+    let label = 'Dirt';
     let color = '#ffffff';
+    let chestCell = -1;
+    let chestContents: [ItemKey, number][] = [];
     switch (tile) {
       case Tile.Grass:
       case Tile.Dirt:
-        count = 1 * mult; res.dirt += count; label = 'Dirt'; color = '#e0b48a';
+        key = 'dirt'; count = 1 * mult; label = 'Dirt'; color = '#e0b48a';
         break;
       case Tile.Stone:
-        count = 1 * mult; res.stoneBlocks += count; label = 'Stone'; color = '#c6d2e3';
+        key = 'stoneBlocks'; count = 1 * mult; label = 'Stone'; color = '#c6d2e3';
         break;
       case Tile.Deepstone:
-        count = 1 * mult; res.stoneBlocks += count; label = 'Deepstone'; color = '#9fb0ea';
+        key = 'stoneBlocks'; count = 1 * mult; label = 'Deepstone'; color = '#9fb0ea';
         break;
       case Tile.IronOre:
-        count = 1 * mult; res.ironOre += count; label = 'Iron Ore'; color = '#ffd0bb';
+        key = 'ironOre'; count = 1 * mult; label = 'Iron Ore'; color = '#ffd0bb';
         break;
       case Tile.AstralOre:
-        count = 1 * mult; res.astralOre += count; label = 'Astral Ore'; color = '#8ff7ff';
-        this.fx.ring(cx, cy, '#62ecf7', 1.9, 0.42, 0.85); this.audio.sfx('pickup');
+        key = 'astralOre'; count = 1 * mult; label = 'Astral Ore'; color = '#8ff7ff';
         break;
-      case Tile.GearOre: {
-        count = 2 * mult;
-        const before = res.gears;
-        res.gears += count; label = 'Ancient Gear'; color = '#ffd36b';
-        this.fx.ring(cx, cy, '#ffd36b', 2.3, 0.5, 0.9);
-        this.fx.burst(cx, cy, { count: 16, colors: ['#ffd36b', '#fff3c4', '#ffffff'], speed: 5, life: 0.55, size: 0.2, gravity: 5 });
-        this.audio.sfx('pickup');
-        this.ui.toast(`Ancient Gear recovered ×${count} (${res.gears}/${RECIPE.gears}).`, 'gold', 2600);
-        if (before < RECIPE.gears && res.gears >= RECIPE.gears) {
-          this.ui.toast('All 10 Ancient Gears recovered! Forge the Warden\'s Awakening in the Forge (B).', 'gold', 3800);
-        }
+      case Tile.GearOre:
+        key = 'gears'; count = 2 * mult; label = 'Ancient Gear'; color = '#ffd36b';
         break;
-      }
       case Tile.Log:
-        count = 2 * mult; res.wood += count; label = 'Wood'; color = '#e0b48a';
+        key = 'wood'; count = 2 * mult; label = 'Wood'; color = '#e0b48a';
         break;
       case Tile.Leaves:
-        count = 1 * mult; res.wood += count; label = 'Wood'; color = '#b8ffd0';
+        key = 'wood'; count = 1 * mult; label = 'Wood'; color = '#b8ffd0';
         break;
       case Tile.Plank:
-        count = 1; res.planks += count; label = 'Plank'; color = '#ffe0b4';
+        key = 'planks'; count = 1; label = 'Plank'; color = '#ffe0b4';
         break;
       case Tile.Campfire:
-        count = 1; res.campfires += count; label = 'Campfire'; color = '#ffcf6b';
+        key = 'campfires'; count = 1; label = 'Campfire'; color = '#ffcf6b';
         break;
+      case Tile.Chest: {
+        key = 'chests'; count = 1; label = 'Storage Chest'; color = '#f0b56a';
+        chestCell = tileKey(col, row);
+        const chest = findChest(this.state.chests, chestCell);
+        chestContents = chest ? chestTotals(chest.slots) : [];
+        break;
+      }
       default:
         break;
     }
+
+    const gains: [ItemKey, number][] = [[key, count], ...chestContents];
+    if (!fitsAll(res, this.bagCapacity(), gains)) {
+      this.fx.number(cx, cy + 0.3, 'BACKPACK FULL', '#ffb0b8', 0.4);
+      this.notifyBagFull();
+      return false;
+    }
+
+    const gearBefore = res.gears;
+    for (const [k, n] of gains) res[k] += n;
+    if (chestCell >= 0) {
+      this.state.chests = this.state.chests.filter((c) => c.key !== chestCell);
+      if (chestContents.length > 0) this.ui.toast('The chest breaks open — its contents return to your backpack.', 'info', 2400);
+    }
+
+    if (tile === Tile.AstralOre) {
+      this.fx.ring(cx, cy, '#62ecf7', 1.9, 0.42, 0.85);
+      this.audio.sfx('pickup');
+    } else if (tile === Tile.GearOre) {
+      this.fx.ring(cx, cy, '#ffd36b', 2.3, 0.5, 0.9);
+      this.fx.burst(cx, cy, { count: 16, colors: ['#ffd36b', '#fff3c4', '#ffffff'], speed: 5, life: 0.55, size: 0.2, gravity: 5 });
+      this.audio.sfx('pickup');
+      this.ui.toast(`Ancient Gear recovered ×${count} (${res.gears}/${RECIPE.gears}).`, 'gold', 2600);
+      if (gearBefore < RECIPE.gears && res.gears >= RECIPE.gears) {
+        this.ui.toast('All 10 Ancient Gears recovered! Forge the Warden\'s Awakening in the Forge (B).', 'gold', 3800);
+      }
+    }
+
     this.world.setTile(col, row, Tile.Air, true);
     this.fx.burst(cx, cy, { count: 12, colors: this.tileColors(tile), speed: 4.5, life: 0.42, size: 0.19, gravity: 6 });
     this.fx.number(cx, cy + 0.2, `+${count} ${label}`, color, 0.42);
@@ -1330,10 +1582,11 @@ export class Game {
     return true;
   }
 
-  private buildSlotInfo(slot: HotbarSlot): { tile: Tile; resKey: 'dirt' | 'planks' | 'campfires' } | null {
+  private buildSlotInfo(slot: HotbarSlot): { tile: Tile; resKey: 'dirt' | 'planks' | 'campfires' | 'chests' } | null {
     if (slot === 'dirt') return { tile: Tile.Dirt, resKey: 'dirt' };
     if (slot === 'plank') return { tile: Tile.Plank, resKey: 'planks' };
     if (slot === 'campfire') return { tile: Tile.Campfire, resKey: 'campfires' };
+    if (slot === 'chest') return { tile: Tile.Chest, resKey: 'chests' };
     return null;
   }
 
@@ -1358,7 +1611,13 @@ export class Game {
     const res = this.state.resources;
     if (res[info.resKey] <= 0) {
       this.audio.sfx('click');
-      this.ui.toast(info.resKey === 'dirt' ? 'No dirt blocks left — mine some ground.' : info.resKey === 'planks' ? 'No platforms left — craft planks in the Forge (B).' : 'No campfires left — craft one in the Forge (B).', 'info', 2200);
+      const emptyText: Record<'dirt' | 'planks' | 'campfires' | 'chests', string> = {
+        dirt: 'No dirt blocks left — mine some ground.',
+        planks: 'No platforms left — craft planks in the Forge (B).',
+        campfires: 'No campfires left — craft one in the Forge (B).',
+        chests: 'No chests left — craft a Storage Chest in the Forge (B → Provisions).',
+      };
+      this.ui.toast(emptyText[info.resKey], 'info', 2400);
       return;
     }
     if (!this.world.isInside(col, row)) return;
@@ -1372,8 +1631,14 @@ export class Game {
     if (info.tile === Tile.Dirt && this.cellBlockedByBody(col, row)) return;
 
     res[info.resKey] -= 1;
+    const cellKey = tileKey(col, row);
     this.world.setTile(col, row, info.tile, true);
     this.world.rebuild();
+    if (info.tile === Tile.Chest) {
+      this.state.chests = this.state.chests.filter((c) => c.key !== cellKey);
+      this.state.chests.push({ key: cellKey, slots: createChestSlots() });
+      this.saveGame(false);
+    }
     const colors = this.tileColors(info.tile);
     this.fx.burst(cx, cy, { count: 8, colors, speed: 2.8, life: 0.35, size: 0.16, gravity: 3 });
     this.fx.ring(cx, cy, info.tile === Tile.Campfire ? '#ffb65c' : '#8ff7ff', 1.1, 0.28, 0.55);
@@ -1381,31 +1646,64 @@ export class Game {
     this.addShake(0.035);
   }
 
-  // ---------- Consumables ----------
+  // ---------- Consumables & elixir buffs ----------
 
-  private useSoup(): void {
+  private useConsumable(kind: ConsumableKey): void {
     const res = this.state.resources;
-    if (res.soup <= 0) {
+    const meta = CONSUMABLE_META[kind];
+    const active = kind === 'soup' ? this.swiftTimer > 0
+      : kind === 'stew' ? this.stewTimer > 0
+      : kind === 'flask' ? this.aegisTimer > 0
+      : this.teslaTimer > 0;
+    if (res[kind] <= 0) {
       this.audio.sfx('click');
-      this.ui.toast('No Swiftness Soup left.', 'info', 1800);
+      this.ui.toast(`No ${meta.name} left — cook or brew it at the Cooking Pot or Alchemy Table in the sanctuary (or Forge → Provisions).`, 'info', 3000);
       return;
     }
-    if (this.swiftTimer > 0) {
+    if (active) {
       this.audio.sfx('click');
-      this.ui.toast('Swiftness is already flowing.', 'info', 1800);
+      this.ui.toast(`${meta.name} is already active.`, 'info', 1800);
       return;
     }
-    res.soup -= 1;
-    this.swiftTimer = 60;
+    res[kind] -= 1;
     const p = this.player;
-    this.fx.ring(p.x, p.y + 0.5, '#8df7a5', 2.2, 0.5, 0.85);
-    this.fx.burst(p.x, p.y + 0.6, { count: 14, colors: ['#8df7a5', '#ffe38c', '#ffffff'], speed: 3.4, life: 0.6, size: 0.18, gravity: -1.5 });
-    this.audio.sfx('rest');
-    this.ui.toast('Swiftness Soup: +15% move speed for 60 seconds.', 'good', 2600);
+    if (kind === 'soup') this.swiftTimer = SOUP_DURATION;
+    else if (kind === 'stew') {
+      this.stewTimer = STEW_DURATION;
+      this.refreshPlayerStats(false);
+    } else if (kind === 'flask') {
+      this.aegisTimer = AEGIS_DURATION;
+      this.aegisCooldown = 0;
+    } else if (kind === 'elixir') this.teslaTimer = TESLA_DURATION;
+    this.fx.ring(p.x, p.y + 0.5, meta.ring, 2.2, 0.5, 0.85);
+    this.fx.burst(p.x, p.y + 0.6, { count: 14, colors: meta.colors, speed: 3.4, life: 0.6, size: 0.18, gravity: -1.5 });
+    this.fx.number(p.x, p.y + 1.5, meta.pop, meta.ring, 0.44);
+    this.audio.sfx(kind === 'soup' || kind === 'stew' ? 'rest' : 'orb');
+    this.ui.toast(`${meta.name}: ${meta.effect}`, 'good', 2900);
+  }
+
+  // Called by Player.takeDamage (after dodge frames and hurt invulnerability).
+  private tryAegisAbsorb(): boolean {
+    if (this.aegisTimer <= 0 || this.aegisCooldown > 0 || this.player.dead) return false;
+    this.aegisCooldown = AEGIS_RECHARGE;
+    const p = this.player;
+    this.fx.ring(p.x, p.y + 0.5, '#ffe08a', 2.5, 0.45, 0.95);
+    this.fx.ring(p.x, p.y + 0.5, '#8ff7ff', 1.7, 0.35, 0.9);
+    this.fx.burst(p.x, p.y + 0.6, { count: 14, colors: ['#ffe08a', '#8ff7ff', '#ffffff'], speed: 5, life: 0.45, size: 0.18 });
+    this.fx.number(p.x, p.y + 1.45, 'AEGIS', '#ffe08a', 0.5);
+    this.audio.sfx('shield');
+    this.addShake(0.18);
+    this.ui.toast('Aegis Flask absorbed the hit. Recharging for 30 seconds.', 'good', 2300);
+    return true;
   }
 
   private collectStar(s: StarPickup): void {
     if (s.collected) return;
+    if (!fitsAll(this.state.resources, this.bagCapacity(), [['fallenStars', 1]])) {
+      this.fx.number(s.x, s.y + 0.6, 'BACKPACK FULL', '#ffb0b8', 0.4);
+      this.notifyBagFull();
+      return;
+    }
     s.collected = true;
     s.group.visible = false;
     const state = this.state;
@@ -1426,9 +1724,13 @@ export class Game {
     const r = Math.random();
     const rates: [OrbType, number][] = kind === 'bloomling'
       ? [['transmutation', 0.16], ['augmentation', 0.10], ['scouring', 0.06], ['exalted', 0.03]]
-      : kind === 'mossling'
-        ? [['transmutation', 0.10], ['augmentation', 0.06], ['scouring', 0.04], ['exalted', 0.02]]
-        : [['transmutation', 0.08], ['augmentation', 0.05], ['scouring', 0.035], ['exalted', 0.015]];
+      : kind === 'brambleback'
+        ? [['transmutation', 0.15], ['augmentation', 0.09], ['scouring', 0.05], ['exalted', 0.025]]
+        : kind === 'thornspitter' || kind === 'wisp'
+          ? [['transmutation', 0.13], ['augmentation', 0.08], ['scouring', 0.05], ['exalted', 0.02]]
+          : kind === 'mossling'
+            ? [['transmutation', 0.10], ['augmentation', 0.06], ['scouring', 0.04], ['exalted', 0.02]]
+            : [['transmutation', 0.08], ['augmentation', 0.05], ['scouring', 0.035], ['exalted', 0.015]];
     let acc = 0;
     for (const [orb, p] of rates) {
       acc += p;
@@ -1441,16 +1743,30 @@ export class Game {
     void crit;
     const state = this.state;
     state.enemiesKilled += 1;
-    const xp = kind === 'bloomling' ? 18 : kind === 'mossling' ? 14 : 10;
-    const gold = kind === 'bloomling' ? 16 + Math.floor(Math.random() * 9) : kind === 'mossling' ? 8 + Math.floor(Math.random() * 7) : 6 + Math.floor(Math.random() * 5);
+    const table: Record<EnemyKind, { xp: number; goldMin: number; goldSpan: number; stones: number; stoneChance: number; dust: number; dustChance: number }> = {
+      mossling: { xp: 14, goldMin: 8, goldSpan: 7, stones: 1, stoneChance: 0.3, dust: 1, dustChance: 0.25 },
+      bloomling: { xp: 18, goldMin: 16, goldSpan: 9, stones: 2, stoneChance: 1, dust: 1, dustChance: 0.55 },
+      drone: { xp: 10, goldMin: 6, goldSpan: 5, stones: 0, stoneChance: 0, dust: 1, dustChance: 0.2 },
+      thornspitter: { xp: 22, goldMin: 12, goldSpan: 8, stones: 1, stoneChance: 0.35, dust: 1, dustChance: 0.5 },
+      wisp: { xp: 20, goldMin: 12, goldSpan: 7, stones: 1, stoneChance: 0.25, dust: 1, dustChance: 0.6 },
+      brambleback: { xp: 34, goldMin: 20, goldSpan: 11, stones: 1, stoneChance: 1, dust: 2, dustChance: 1 },
+    };
+    const cfg = table[kind];
+    const xp = cfg.xp;
+    const gold = cfg.goldMin + Math.floor(Math.random() * cfg.goldSpan);
     state.resources.gold += gold;
-    // Refinement Stones fuel the +6→+9 chase: Bloomlings always carry two, Mosslings sometimes one.
-    const stoneDrop = kind === 'bloomling' ? 2 : kind === 'mossling' && Math.random() < 0.3 ? 1 : 0;
+    // Refinement Stones fuel the +6→+9 chase: Bloomlings always carry two, other creatures sometimes one.
+    const stoneDrop = cfg.stones > 0 && Math.random() < cfg.stoneChance ? cfg.stones : 0;
     if (stoneDrop > 0) state.resources.stones += stoneDrop;
+    // Aether Dust is the alchemy ingredient; it travels in the backpack like any other item.
+    const dustRoll = cfg.dust > 0 && Math.random() < cfg.dustChance ? cfg.dust : 0;
+    const dustGot = dustRoll > 0 ? this.addItem('aetherDust', dustRoll) : 0;
     const levels = addMasteryXp(state.mastery, xp);
     this.fx.number(x, y + 0.75, `+${gold} gold`, '#ffd36b', 0.42);
     this.fx.number(x, y + 1.12, `+${xp} XP`, '#c9b4ff', 0.36);
     if (stoneDrop > 0) this.fx.number(x, y + 1.92, `+${stoneDrop} Refinement Stone${stoneDrop > 1 ? 's' : ''}`, '#bfe9ff', 0.34);
+    if (dustGot > 0) this.fx.number(x, y + 1.54, `+${dustGot} Aether Dust`, '#c9a8ff', 0.36);
+    if (dustRoll > dustGot) this.notifyBagFull();
     this.audio.sfx('pickup');
 
     const orb = this.rollOrbDrop(kind);
@@ -1515,6 +1831,9 @@ export class Game {
     state.orbs.exalted += 1;
     state.hasThrusters = true;
     addMasteryXp(state.mastery, 500);
+    if (bagSlotsUsed(state.resources) > this.bagCapacity()) {
+      this.ui.toast('Backpack overflowing — store items in a chest or craft a Leather Satchel at the Forge → Provisions.', 'danger', 4600);
+    }
     if (this.player.dead) {
       // A simultaneous knockout still counts as a victory.
       this.player.dead = false;
@@ -1654,10 +1973,9 @@ export class Game {
     this.fx.clear();
     const p = this.player;
     p.revive(SPAWN_X, SPAWN_Y);
+    this.resetBuffs();
     this.refreshPlayerStats(false);
     p.hp = p.maxHp;
-    this.swiftTimer = 0;
-    this.wellFedTimer = 0;
     this.useCooldown = 0;
     this.hitstopTimer = 0;
     this.pendingVictory = false;
@@ -1742,6 +2060,178 @@ export class Game {
       this.saveGame(false);
     }
     this.input.reset();
+  }
+
+  // ---------- Backpack, storage chests & chest overlay ----------
+
+  // Keeps the stored chest list in step with Tile.Chest cells after the world is rebuilt.
+  private syncChests(): void {
+    const kept: ChestSave[] = [];
+    for (let row = 0; row < WORLD_H; row++) {
+      for (let col = 0; col < WORLD_W; col++) {
+        if (this.world.getTile(col, row) !== Tile.Chest) continue;
+        const key = tileKey(col, row);
+        kept.push(findChest(this.state.chests, key) ?? { key, slots: createChestSlots() });
+      }
+    }
+    this.state.chests = kept;
+  }
+
+  private ensureChest(key: number): ChestSave | null {
+    const existing = findChest(this.state.chests, key);
+    if (existing) return existing;
+    const col = key % WORLD_W;
+    const row = Math.floor(key / WORLD_W);
+    if (this.world.getTile(col, row) !== Tile.Chest) return null;
+    const created: ChestSave = { key, slots: createChestSlots() };
+    this.state.chests.push(created);
+    return created;
+  }
+
+  openInventory(): void {
+    if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
+    if (this.boss.isFightActive()) {
+      this.audio.sfx('click');
+      this.ui.toast('No time to rummage — survive the Warden first!', 'danger', 2200);
+      return;
+    }
+    this.mode = 'inventory';
+    this.storageDirty = false;
+    this.audio.unlock();
+    this.audio.sfx('open');
+    this.ui.openStorage({ kind: 'bag', key: -1, note: '', tone: '' });
+    this.input.reset();
+  }
+
+  openChest(key: number): void {
+    if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
+    if (this.boss.isFightActive()) return;
+    const chest = this.ensureChest(key);
+    if (!chest) return;
+    this.mode = 'chest';
+    this.storageChestKey = key;
+    this.storageDirty = false;
+    this.audio.unlock();
+    this.audio.sfx('chest');
+    this.ui.openStorage({ kind: 'chest', key, note: '', tone: '' });
+    this.input.reset();
+  }
+
+  closeStorage(): void {
+    if (this.mode !== 'inventory' && this.mode !== 'chest') return;
+    this.mode = 'playing';
+    this.storageChestKey = -1;
+    this.ui.closeStorage();
+    this.audio.sfx('close');
+    if (this.storageDirty) {
+      this.storageDirty = false;
+      this.saveGame(false);
+    }
+    this.input.reset();
+  }
+
+  storageBagToChest(key: ItemKey): StorageNote {
+    const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
+    if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
+    const res = this.state.resources;
+    const have = res[key];
+    if (have <= 0) return { text: 'Nothing to store.', tone: 'fail' };
+    const moved = chestAdd(chest.slots, key, have);
+    if (moved <= 0) {
+      this.audio.sfx('click');
+      return { text: 'The chest is full.', tone: 'fail' };
+    }
+    res[key] -= moved;
+    this.storageDirty = true;
+    this.audio.sfx('place');
+    return { text: `Stored ${moved} ${ITEM_DEFS[key].name} in the chest.`, tone: 'ok' };
+  }
+
+  storageChestToBag(slot: number): StorageNote {
+    const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
+    if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
+    const stack = chest.slots[slot];
+    if (!stack || stack.count <= 0) return { text: 'That slot is empty.', tone: 'fail' };
+    const def = ITEM_DEFS[stack.key];
+    const total = stack.count;
+    const added = this.addItem(stack.key, total);
+    if (added <= 0) {
+      this.audio.sfx('click');
+      return { text: `Backpack full — no room for ${def.name}. Store something first or craft a Leather Satchel.`, tone: 'fail' };
+    }
+    stack.count -= added;
+    if (stack.count <= 0) chest.slots[slot] = null;
+    this.storageDirty = true;
+    this.audio.sfx('pickup');
+    return {
+      text: added < total
+        ? `Took ${added} ${def.name} (backpack full — ${total - added} left in the chest).`
+        : `Took ${added} ${def.name}.`,
+      tone: 'ok',
+    };
+  }
+
+  storageDepositAll(): StorageNote {
+    const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
+    if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
+    const res = this.state.resources;
+    let movedAny = 0;
+    let left = 0;
+    for (const key of ITEM_ORDER) {
+      const have = res[key];
+      if (have <= 0) continue;
+      const moved = chestAdd(chest.slots, key, have);
+      if (moved > 0) { res[key] -= moved; movedAny += moved; }
+      left += have - moved;
+    }
+    if (movedAny === 0) {
+      this.audio.sfx('click');
+      return { text: left > 0 ? 'The chest is full — nothing more fits.' : 'Your backpack has nothing to store.', tone: 'fail' };
+    }
+    this.storageDirty = true;
+    this.audio.sfx('place');
+    return {
+      text: left > 0 ? `Stored ${movedAny} items; ${left} stayed in your pack (chest full).` : `Stored all ${movedAny} items in the chest.`,
+      tone: 'ok',
+    };
+  }
+
+  storageTakeAll(): StorageNote {
+    const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
+    if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
+    let movedAny = 0;
+    let left = 0;
+    for (let i = 0; i < chest.slots.length; i++) {
+      const stack = chest.slots[i];
+      if (!stack) continue;
+      const added = this.addItem(stack.key, stack.count);
+      if (added > 0) { stack.count -= added; movedAny += added; }
+      if (stack.count <= 0) chest.slots[i] = null;
+      else left += stack.count;
+    }
+    if (movedAny === 0) {
+      this.audio.sfx('click');
+      return { text: left > 0 ? 'Backpack full — nothing can be taken out.' : 'The chest is empty.', tone: 'fail' };
+    }
+    this.storageDirty = true;
+    this.audio.sfx('pickup');
+    return {
+      text: left > 0 ? `Took ${movedAny} items; ${left} stayed in the chest (backpack full).` : `Took all ${movedAny} items from the chest.`,
+      tone: 'ok',
+    };
+  }
+
+  get openChestKey(): number {
+    return this.mode === 'chest' ? this.storageChestKey : -1;
+  }
+
+  private resetBuffs(): void {
+    this.swiftTimer = 0;
+    this.wellFedTimer = 0;
+    this.stewTimer = 0;
+    this.teslaTimer = 0;
+    this.aegisTimer = 0;
+    this.aegisCooldown = 0;
   }
 
   questAction(): void {
@@ -1934,6 +2424,105 @@ export class Game {
     this.saveGame(false);
     this.workshopDirty = false;
     return { tone: 'success', text: 'Crafted a Campfire. Place it with right-click, then press E to rest.' };
+  }
+
+  // ---------- Provisions & home crafting ----------
+
+  cookRecipe(id: ConsumableKey): WorkshopResult {
+    const recipe = PROVISION_BY_ID[id];
+    if (!recipe) return { tone: 'info', text: 'Unknown recipe.' };
+    const res = this.state.resources;
+    const lack: string[] = [];
+    for (const [key, need] of recipe.cost) {
+      if (res[key] < need) lack.push(`${need - res[key]} more ${ITEM_DEFS[key].name}`);
+    }
+    if (lack.length > 0) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `Not enough ingredients — you need ${lack.join(', ')}.` };
+    }
+    // Simulate the exchange first: some ingredients may free the stack the meal needs.
+    const sim = { ...res };
+    for (const [key, need] of recipe.cost) sim[key] -= need;
+    sim[id] += 1;
+    if (bagSlotsUsed(sim) > this.bagCapacity()) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Backpack full — store something in a chest before cooking.' };
+    }
+    for (const [key, need] of recipe.cost) res[key] -= need;
+    res[id] += 1;
+    this.audio.sfx('cook');
+    const slotIdx = HOTBAR.indexOf(id);
+    const slotKey = slotIdx === 9 ? '0' : `${slotIdx + 1}`;
+    const verb = recipe.kind === 'cook' ? 'Cooked' : 'Brewed';
+    this.workshopDirty = true;
+    this.saveGame(false);
+    this.workshopDirty = false;
+    return { tone: 'success', text: `${verb} <b>${recipe.name}</b> (×${res[id]}). Use it from hotbar slot ${slotKey}: ${recipe.effect}` };
+  }
+
+  craftHome(id: HomeRecipeId): WorkshopResult {
+    const recipe = HOME_BY_ID[id];
+    if (!recipe) return { tone: 'info', text: 'Unknown recipe.' };
+    const state = this.state;
+    const res = state.resources;
+    if (id === 'satchel' && state.bag.satchel) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: 'You already carry a Leather Satchel. Your backpack is at ' + this.bagCapacity() + ' stacks.' };
+    }
+    if (id === 'backpack') {
+      if (state.bag.backpack) {
+        this.audio.sfx('click');
+        return { tone: 'info', text: 'You already carry the Aether-Weave Backpack.' };
+      }
+      if (!state.bag.satchel) {
+        this.audio.sfx('upgradeFail');
+        return { tone: 'fail', text: 'Craft the Leather Satchel first — the Aether-Weave Backpack builds on it.' };
+      }
+    }
+    const lack: string[] = [];
+    if (res.gold < recipe.gold) lack.push(`${formatNumber(recipe.gold - res.gold)} more gold`);
+    for (const [key, need] of recipe.cost) {
+      if (res[key] < need) lack.push(`${need - res[key]} more ${ITEM_DEFS[key].name}`);
+    }
+    if (lack.length > 0) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `Not enough materials — you need ${lack.join(', ')}.` };
+    }
+    const sim = { ...res };
+    sim.gold -= recipe.gold;
+    for (const [key, need] of recipe.cost) sim[key] -= need;
+    if (id === 'chest') {
+      sim.chests += 1;
+      if (bagSlotsUsed(sim) > this.bagCapacity()) {
+        this.audio.sfx('upgradeFail');
+        return { tone: 'fail', text: 'Backpack full — store something in a chest first.' };
+      }
+    }
+    res.gold -= recipe.gold;
+    for (const [key, need] of recipe.cost) res[key] -= need;
+    this.workshopDirty = true;
+    if (id === 'chest') {
+      res.chests += 1;
+      this.audio.sfx('craft');
+      this.afterWorkshopChange();
+      this.saveGame(false);
+      this.workshopDirty = false;
+      return { tone: 'success', text: `<b>Storage Chest crafted</b> (×${res.chests}). Select hotbar slot 6, right-click to place it, then press E to open it.` };
+    }
+    if (id === 'satchel') {
+      state.bag.satchel = true;
+      this.audio.sfx('craft');
+      this.afterWorkshopChange();
+      this.saveGame(false);
+      this.workshopDirty = false;
+      return { tone: 'gold', text: `<b>Leather Satchel crafted!</b> Your backpack now holds ${this.bagCapacity()} stacks (up from 20). Press I or Tab to open it.` };
+    }
+    state.bag.backpack = true;
+    this.audio.sfx('craft');
+    this.afterWorkshopChange();
+    this.saveGame(false);
+    this.workshopDirty = false;
+    return { tone: 'gold', text: `<b>Aether-Weave Backpack crafted!</b> Your backpack now holds ${this.bagCapacity()} stacks (up from 30). It will hold all the ore, herbs and dust you can carry.` };
   }
 
   // ---------- Saving ----------

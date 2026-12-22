@@ -5,6 +5,8 @@ export const WORLD_H = 48;
 export const CAMP_SURFACE_ROW = 22;
 export const ARENA_SURFACE_ROW = 23;
 export const SANCTUARY_X = 14.5;
+export const POT_X = 11.6;
+export const ALEMBIC_X = 24.3;
 export const SPAWN_X = 12.5;
 export const SPAWN_Y = WORLD_H - CAMP_SURFACE_ROW; // top surface of the camp ground
 
@@ -34,9 +36,10 @@ export enum Tile {
   Leaves = 9,
   Plank = 10,
   Campfire = 11,
+  Chest = 12,
 }
 
-export const TILE_COUNT = 12;
+export const TILE_COUNT = 13;
 
 export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Air]: 'Air',
@@ -51,6 +54,7 @@ export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Leaves]: 'Astral Leaves',
   [Tile.Plank]: 'Wooden Platform',
   [Tile.Campfire]: 'Campfire',
+  [Tile.Chest]: 'Storage Chest',
 };
 
 // Minimum pickaxe power needed to break a tile. Pickaxe power = 2 + upgrade level.
@@ -67,15 +71,16 @@ export const TILE_HARDNESS: Record<Tile, number> = {
   [Tile.Leaves]: 0,
   [Tile.Plank]: 0,
   [Tile.Campfire]: 0,
+  [Tile.Chest]: 0,
 };
 
-// Plank is a one-way platform; Campfire is a non-solid decoration.
+// Plank is a one-way platform; Campfire and Chest are non-solid objects.
 export const SOLID_TILES: boolean[] = [
-  false, true, true, true, true, true, true, true, true, true, false, false,
+  false, true, true, true, true, true, true, true, true, true, false, false, false,
 ];
 
 export const PLATFORM_TILES: boolean[] = [
-  false, false, false, false, false, false, false, false, false, false, true, false,
+  false, false, false, false, false, false, false, false, false, false, true, false, false,
 ];
 
 export type StatKey = 'damagePct' | 'speedPct' | 'critPct' | 'movePct' | 'lifeFlat' | 'miningPct';
@@ -116,11 +121,36 @@ export interface Resources {
   dirt: number;
   planks: number;
   campfires: number;
+  chests: number;
   soup: number;
+  stew: number;
+  flask: number;
+  elixir: number;
   ironOre: number;
   astralOre: number;
   stoneBlocks: number;
   cores: number;
+  glowherb: number;
+  embercap: number;
+  aetherDust: number;
+}
+
+// Everything that travels in the backpack (gold, stones and orbs are wallet currencies).
+export type ItemKey = Exclude<keyof Resources, 'gold' | 'stones'>;
+
+export interface ItemStack {
+  key: ItemKey;
+  count: number;
+}
+
+export interface BagState {
+  satchel: boolean;
+  backpack: boolean;
+}
+
+export interface ChestSave {
+  key: number;
+  slots: (ItemStack | null)[];
 }
 
 export interface WorldFlags {
@@ -164,11 +194,13 @@ export interface SaveData {
   playTime: number;
   selectedSlot: number;
   tombstone: TombstoneSave | null;
+  bag: BagState;
+  chests: ChestSave[];
 }
 
-export type HotbarSlot = 'pickaxe' | 'sword' | 'dirt' | 'plank' | 'campfire' | 'awakening' | 'soup';
+export type HotbarSlot = 'pickaxe' | 'sword' | 'dirt' | 'plank' | 'campfire' | 'chest' | 'soup' | 'stew' | 'flask' | 'elixir';
 
-export const HOTBAR: HotbarSlot[] = ['pickaxe', 'sword', 'dirt', 'plank', 'campfire', 'awakening', 'soup'];
+export const HOTBAR: HotbarSlot[] = ['pickaxe', 'sword', 'dirt', 'plank', 'campfire', 'chest', 'soup', 'stew', 'flask', 'elixir'];
 
 export interface SwordStats {
   damage: number;

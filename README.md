@@ -12,9 +12,12 @@ A playable vertical-slice prototype of **Aetherfall**, built with **Three.js**, 
 
 ## What is in the prototype
 
-- **Sanctuary hub** — Kaelen the Ashen Smith (refinement), Elara the Void-Weaver (attunement), a campfire (Warmth regeneration; rest for a full heal, the Well Fed buff and a save) and the Warden's Altar.
-- **Verdant Expanse sandbox** — a compact, deterministic, editable tile world. Mine ore, fell whole trees, dig out Gear Nodes and Astral Ore, collect Fallen Stars, and fight Mosslings and Bloomlings.
-- **Building and crafting** — place dirt, planks and campfires with right-click. The Sanctuary Forge (`B`) crafts planks, campfires and the Warden's Awakening. Wooden platforms are one-way; jump up through them or hold `S + Space` to drop.
+- **Sanctuary hub** — Kaelen the Ashen Smith (refinement), Elara the Void-Weaver (attunement), the **Cooking Pot** and **Alchemy Table** (press `E` to cook meals and brew elixirs), a campfire (Warmth regeneration; rest for a full heal, the Well Fed buff and a save) and the Warden's Altar.
+- **Verdant Expanse sandbox** — a compact, deterministic, editable tile world. Mine ore, fell whole trees, dig out Gear Nodes and Astral Ore, gather Glowherb and Ember Cap, collect Fallen Stars, and fight Mosslings, Thornspitters, Wisps, Bramblebacks and (after the Bloom) Bloomlings.
+- **Building and crafting** — place dirt, planks, campfires and storage chests with right-click. The Sanctuary Forge (`B`) crafts planks, campfires, the Warden's Awakening, storage chests and pack upgrades. Wooden platforms are one-way; jump up through them or hold `S + Space` to drop.
+- **Backpack and storage** — press `I` or `Tab` to open your pack. Every item takes one slot per stack of 99: 20 stacks at the start, 30 with the Leather Satchel and 50 with the Aether-Weave Backpack. Place a Storage Chest to keep 24 stacks at your base; press `E` to move stacks between chest and pack (or `E`/`Esc` to close it). Breaking a chest returns it and its contents. Gold, Refinement Stones and orbs live in your wallet and never take slots. When the pack is full, pickups stay in the world. The Aether-Weave Backpack needs 6 Astral Ore, 8 Aether Dust and 250 gold, so you can finish it before the Warden.
+- **Provisions (cooking and alchemy)** — Glowherb and Ember Cap regrow in the wilds and creatures drop Aether Dust. Cook **Swiftness Soup** (+15% speed, 60 s) and **Hearty Stew** (+30 max HP and +1.5 HP/s, 120 s); brew **Aegis Flask** (absorbs the next hit, recharges every 30 s, lasts 120 s) and **Tesla Elixir** (melee hits chain lightning to 3 nearby foes, 60 s). The two sanctuary stations and the Forge's Provisions tab share the same recipes.
+- **More creatures** — Thornspitters spit thorns from range, Wisps float out of reach and fire bolts, and Bramblebacks wind up and charge. Each drops gold, mastery XP, a chance at Aether Dust, and its own orb rates.
 - **Combat and mobility** — greatsword attacks with crits, Aether Dash with invulnerability frames, hitstop, screen shake, telegraphed boss attacks, and the double jump from Overgrown Thrusters after the boss.
 - **Refinement (`+0` → `+9`)** — follows the GDD §4.1 curve: `+1`–`+5` are safe; `+6`–`+9` succeed at 60 / 45 / 30 / 20% and drop back to `+5` on failure. At `+9` the sword and pickaxe awaken with a glow and aura, and the pickaxe mines a 2×2 area and doubles ore drops. Tool upgrades improve mining, not damage.
 - **Attunement** — Orb of Transmutation rerolls all affixes, Orb of Augmentation adds an affix to an empty slot, Orb of Scouring removes all affixes, and the Exalted Prism sets a `+25% Damage` God Stat prefix.
@@ -27,7 +30,7 @@ A playable vertical-slice prototype of **Aetherfall**, built with **Three.js**, 
 
 ### Not in this prototype
 
-`GDD.md` describes the full game. This slice covers the Verdant Expanse and its first boss only. Other biomes and bosses, The Shattering and hardmode, full passive mastery trees, Soul Transference, additional accessories, storage and the Void Vault, farming, fishing, and multiplayer are not implemented. Saves are local to one browser; there is no cloud sync.
+`GDD.md` describes the full game. This slice covers the Verdant Expanse and its first boss only. Other biomes and bosses, The Shattering and hardmode, full passive mastery trees, Soul Transference, additional accessories, the Void Vault and portable strongbox, farming, fishing, and multiplayer are not implemented. Saves are local to one browser; there is no cloud sync.
 
 ## Controls
 
@@ -38,11 +41,13 @@ A playable vertical-slice prototype of **Aetherfall**, built with **Three.js**, 
 | Drop through a platform | `S` + `Space` |
 | Aether Dash (0.24 s invulnerability) | `Shift` |
 | Attack / use the held item | Left mouse button |
-| Place block, platform or campfire | Right mouse button |
+| Place block, platform, campfire or chest | Right mouse button |
 | Swap pickaxe / sword | `Q` |
-| Select hotbar slot | `1`–`7` or mouse wheel |
-| Interact, rest or offer the Awakening | `E` |
-| Sanctuary Forge (refine, attune, craft) | `B` |
+| Select hotbar slot | `1`–`9`, `0` or mouse wheel |
+| Use meal or elixir | Left mouse button with its hotbar slot selected |
+| Open backpack | `I` or `Tab` |
+| Interact, open chests and stations, rest or offer the Awakening | `E` |
+| Sanctuary Forge (refine, attune, craft, provisions) | `B` |
 | Pause / mute | `Esc` / `M` |
 
 The in-game Field Manual (`?` button, or `Esc` → How to Play) repeats these controls, the core loop and the boss cheat sheet.
@@ -116,8 +121,8 @@ Any static host works too: run `bun run build` and upload the contents of `dist/
 │   ├── core/                      # Shared types/constants, input, procedural audio
 │   ├── entities/                  # Player, enemies, boss, projectiles, boss textures
 │   ├── fx/                        # Particles, rings, floating numbers
-│   ├── systems/                   # Items/refinement/attunement, mastery, save helpers
-│   ├── ui/                        # HUD, overlays, workshop, icons
+│   ├── systems/                   # Items, storage, provisions, mastery, save helpers
+│   ├── ui/                        # HUD, overlays, workshop, storage, icons
 │   └── world/                     # Tile world, physics, props, backgrounds, textures, noise
 ├── bun.lock
 ├── package.json

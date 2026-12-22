@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { World } from './world';
-import { ALTAR_X, ARENA_GROUND_Y, SPAWN_Y, rowTopY, formatNumber } from '../core/types';
+import { ALTAR_X, ARENA_GROUND_Y, SPAWN_Y, POT_X, ALEMBIC_X, rowTopY, formatNumber } from '../core/types';
 import { makeGlowSprite, makeTextSprite } from './textures';
 
 export interface StarPickup {
@@ -328,4 +328,260 @@ export function createTombstone(scene: THREE.Scene, x: number, y: number, gold: 
   group.add(label);
   scene.add(group);
   return group;
+}
+
+// ---------- Gathering nodes (Glowherb & Ember Cap) ----------
+
+export type GatherKind = 'glowherb' | 'embercap';
+
+export interface GatherNode {
+  kind: GatherKind;
+  col: number;
+  x: number;
+  y: number;
+  baseY: number;
+  active: boolean;
+  respawn: number;
+  phase: number;
+  group: THREE.Group;
+  glow: THREE.Sprite;
+  head: THREE.Group;
+}
+
+// Open surface columns in the wilds (clear of tree trunks, stars and crystal decor).
+export const HERB_COLS = [31, 39, 51, 57, 64];
+export const CAP_COLS = [35, 42, 53, 59, 66];
+
+function buildHerbNode(): { group: THREE.Group; glow: THREE.Sprite; head: THREE.Group } {
+  const group = new THREE.Group();
+  const head = new THREE.Group();
+  const stemMat = mat('#2aa77c', { roughness: 0.8, emissive: '#0f4a38', emissiveIntensity: 0.5 });
+  const leafMat = mat('#5ae0b0', { roughness: 0.75, emissive: '#1f6e58', emissiveIntensity: 0.6, flatShading: true });
+  const bloomMat = new THREE.MeshStandardMaterial({ color: '#b9fff2', emissive: '#4fe9e0', emissiveIntensity: 2.4, roughness: 0.3, toneMapped: false });
+  for (let i = 0; i < 3; i++) {
+    const h = 0.34 + i * 0.05;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.03, h, 5), stemMat);
+    stem.position.set((i - 1) * 0.11, h / 2, 0);
+    stem.rotation.z = (i - 1) * -0.22;
+    head.add(stem);
+    const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.22, 4), leafMat);
+    leaf.position.set((i - 1) * 0.17, h * 0.72, 0.02);
+    leaf.rotation.z = (i - 1) * -0.9 + (i === 1 ? Math.PI : 0);
+    leaf.scale.set(1, 1, 0.6);
+    head.add(leaf);
+  }
+  const flower = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), bloomMat);
+  flower.position.set(0, 0.52, 0.04);
+  head.add(flower);
+  const bud = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), bloomMat);
+  bud.position.set(-0.14, 0.37, 0.04);
+  head.add(bud);
+  group.add(head);
+  const glow = makeGlowSprite('#6ff2e0', 1.1, 0.42);
+  glow.position.set(0, 0.42, 0.05);
+  group.add(glow);
+  return { group, glow, head };
+}
+
+function buildCapNode(): { group: THREE.Group; glow: THREE.Sprite; head: THREE.Group } {
+  const group = new THREE.Group();
+  const head = new THREE.Group();
+  const stemMat = mat('#f0dcc0', { roughness: 0.85 });
+  const capMat = new THREE.MeshStandardMaterial({ color: '#e8693a', emissive: '#8a2c10', emissiveIntensity: 0.75, roughness: 0.55, flatShading: true });
+  const spotMat = new THREE.MeshStandardMaterial({ color: '#ffe2a0', emissive: '#ffb14a', emissiveIntensity: 1.5, roughness: 0.4 });
+  const defs: [number, number, number][] = [[-0.15, 0.24, 0.2], [0.05, 0.38, 0.27], [0.2, 0.2, 0.16]];
+  for (const [x, h, r] of defs) {
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, h, 6), stemMat);
+    stem.position.set(x, h / 2, 0);
+    head.add(stem);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), capMat);
+    cap.position.set(x, h, 0);
+    cap.scale.set(1, 0.72, 1);
+    head.add(cap);
+    const spot = new THREE.Mesh(new THREE.SphereGeometry(r * 0.22, 6, 4), spotMat);
+    spot.position.set(x + r * 0.35, h + r * 0.34, r * 0.35);
+    head.add(spot);
+  }
+  group.add(head);
+  const glow = makeGlowSprite('#ff9a5a', 1.1, 0.36);
+  glow.position.set(0, 0.35, 0.05);
+  group.add(glow);
+  return { group, glow, head };
+}
+
+export function createGatherNodes(scene: THREE.Scene, world: World): GatherNode[] {
+  const out: GatherNode[] = [];
+  const add = (kind: GatherKind, cols: number[]) => {
+    cols.forEach((col, i) => {
+      const row = world.surfaceRows[col] ?? 22;
+      const built = kind === 'glowherb' ? buildHerbNode() : buildCapNode();
+      const x = col + 0.5;
+      const baseY = rowTopY(row);
+      built.group.position.set(x, baseY, 0.86);
+      scene.add(built.group);
+      out.push({
+        kind, col, x, y: baseY + 0.45, baseY: baseY + 0.45, active: true, respawn: 0,
+        phase: i * 1.7 + (kind === 'glowherb' ? 0 : 2.3), group: built.group, glow: built.glow, head: built.head,
+      });
+    });
+  };
+  add('glowherb', HERB_COLS);
+  add('embercap', CAP_COLS);
+  return out;
+}
+
+export function updateGatherNodeVisuals(nodes: GatherNode[], time: number): void {
+  for (const n of nodes) {
+    if (!n.active) continue;
+    n.head.position.y = Math.sin(time * 1.8 + n.phase) * 0.02;
+    n.glow.position.y = 0.42 + Math.sin(time * 2.6 + n.phase) * 0.04;
+    (n.glow.material as THREE.SpriteMaterial).opacity = 0.34 + 0.14 * Math.sin(time * 3.4 + n.phase);
+  }
+}
+
+// ---------- Placeable storage chest visual ----------
+
+export function createChestProp(): THREE.Group {
+  const g = new THREE.Group();
+  const wood = mat('#8a5a38', { roughness: 0.82 });
+  const woodDark = mat('#643f28', { roughness: 0.86 });
+  const gold = mat('#e8b25a', { roughness: 0.35, metalness: 0.65, emissive: '#6a4210', emissiveIntensity: 0.35 });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.42, 0.56), wood);
+  base.position.y = 0.23;
+  g.add(base);
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.18, 0.62), woodDark);
+  lid.position.y = 0.53;
+  g.add(lid);
+  for (const sx of [-0.28, 0.28]) {
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.64, 0.6), gold);
+    band.position.set(sx, 0.34, 0);
+    g.add(band);
+  }
+  const lock = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.17, 0.07), gold);
+  lock.position.set(0, 0.44, 0.32);
+  g.add(lock);
+  const key = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 0.05), mat('#3a2a1a', { roughness: 0.6 }));
+  key.position.set(0, 0.42, 0.36);
+  g.add(key);
+  return g;
+}
+
+// ---------- Sanctuary workstations (Cooking Pot & Alchemy Table) ----------
+
+export interface Workstations {
+  potSteam: THREE.Sprite[];
+  potGlow: THREE.SpriteMaterial;
+  alembicGlow: THREE.SpriteMaterial;
+}
+
+export function createWorkstations(scene: THREE.Scene): Workstations {
+  const ground = SPAWN_Y;
+
+  // ----- Cooking Pot -----
+  const pot = new THREE.Group();
+  pot.position.set(POT_X, ground, 0.56);
+  const iron = mat('#2e3947', { roughness: 0.55, metalness: 0.45 });
+  const ironDark = mat('#1f2733', { roughness: 0.6, metalness: 0.4 });
+  const brass = mat('#d9a556', { roughness: 0.38, metalness: 0.65, emissive: '#5a3a10', emissiveIntensity: 0.35 });
+  for (const [lx, lz, rot] of [[-0.32, 0.1, 0.3], [0.32, 0.1, -0.3], [0, -0.22, 0]] as [number, number, number][]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.42, 0.09), ironDark);
+    leg.position.set(lx, 0.21, lz);
+    leg.rotation.z = rot;
+    pot.add(leg);
+  }
+  const embers = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.09, 0.42), mat('#5a2c1a', { roughness: 0.8, emissive: '#ff7a2a', emissiveIntensity: 1.1 }));
+  embers.position.y = 0.08;
+  pot.add(embers);
+  const cauldron = new THREE.Mesh(new THREE.SphereGeometry(0.37, 14, 10), iron);
+  cauldron.position.y = 0.66;
+  cauldron.scale.set(1, 0.82, 1);
+  pot.add(cauldron);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.055, 8, 18), brass);
+  rim.position.y = 0.93;
+  rim.rotation.x = Math.PI / 2;
+  pot.add(rim);
+  const broth = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.04, 16), mat('#ffb14a', { roughness: 0.3, emissive: '#ff8a2a', emissiveIntensity: 1.7 }));
+  broth.position.y = 0.94;
+  pot.add(broth);
+  for (const sx of [-0.38, 0.38]) {
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.03, 6, 12), brass);
+    handle.position.set(sx, 0.82, 0);
+    pot.add(handle);
+  }
+  const potGlowSprite = makeGlowSprite('#ff9a45', 2.0, 0.38);
+  potGlowSprite.position.set(0, 0.45, 0.1);
+  pot.add(potGlowSprite);
+  const potSteam: THREE.Sprite[] = [];
+  for (let i = 0; i < 3; i++) {
+    const steam = makeGlowSprite('#fff0d6', 0.48 - i * 0.08, 0.3);
+    steam.position.set((i - 1) * 0.1, 1.1 + i * 0.26, 0.06);
+    pot.add(steam);
+    potSteam.push(steam);
+  }
+  const potLabel = makeTextSprite('COOKING POT', 'COOK & BREW', '#ffcf7b', 0.3);
+  potLabel.position.set(0, 2.12, 0.16);
+  potLabel.material.depthTest = false;
+  potLabel.renderOrder = 8;
+  pot.add(potLabel);
+  scene.add(pot);
+
+  // ----- Alchemy Table -----
+  const alembic = new THREE.Group();
+  alembic.position.set(ALEMBIC_X, ground, 0.56);
+  const wood = mat('#6a4632', { roughness: 0.9 });
+  const woodTop = mat('#8a5e42', { roughness: 0.85 });
+  for (const [lx, lz] of [[-0.42, 0.14], [0.42, 0.14], [-0.42, -0.16], [0.42, -0.16]] as [number, number][]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.58, 0.1), wood);
+    leg.position.set(lx, 0.29, lz);
+    alembic.add(leg);
+  }
+  const top = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.1, 0.56), woodTop);
+  top.position.y = 0.62;
+  alembic.add(top);
+  const glass = new THREE.MeshStandardMaterial({ color: '#bfe9ff', roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.82, emissive: '#3b7ea8', emissiveIntensity: 0.5 });
+  const elixirMat = new THREE.MeshStandardMaterial({ color: '#b28cff', emissive: '#7d4cff', emissiveIntensity: 2.0, roughness: 0.25 });
+  const flask = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), glass);
+  flask.position.set(-0.22, 0.86, 0.02);
+  alembic.add(flask);
+  const juice = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), elixirMat);
+  juice.position.set(-0.22, 0.82, 0.02);
+  alembic.add(juice);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.26, 8), glass);
+  neck.position.set(-0.22, 1.12, 0.02);
+  alembic.add(neck);
+  const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.52, 8), glass);
+  tube.position.set(0.02, 1.16, 0.02);
+  tube.rotation.z = 1.05;
+  alembic.add(tube);
+  const beaker = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.085, 0.2, 10), glass);
+  beaker.position.set(0.3, 0.77, 0.02);
+  alembic.add(beaker);
+  const brew = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.07, 0.1, 10), mat('#8df7d0', { roughness: 0.3, emissive: '#2fd0a8', emissiveIntensity: 1.6 }));
+  brew.position.set(0.3, 0.73, 0.02);
+  alembic.add(brew);
+  // Little bottles and a mortar
+  const bottleA = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.17, 8), mat('#ffb56b', { roughness: 0.3, emissive: '#c06a1f', emissiveIntensity: 0.9 }));
+  bottleA.position.set(-0.46, 0.76, 0.14);
+  alembic.add(bottleA);
+  const bottleB = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.17, 8), mat('#8ff7ff', { roughness: 0.3, emissive: '#2fb0c0', emissiveIntensity: 0.9 }));
+  bottleB.position.set(-0.34, 0.76, -0.14);
+  alembic.add(bottleB);
+  const mortar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.07, 0.12, 10), mat('#8f9dad', { roughness: 0.5, metalness: 0.3 }));
+  mortar.position.set(0.46, 0.73, 0.16);
+  alembic.add(mortar);
+  const alembicGlowSprite = makeGlowSprite('#b28cff', 1.7, 0.36);
+  alembicGlowSprite.position.set(-0.05, 1.05, 0.08);
+  alembic.add(alembicGlowSprite);
+  const alembicLabel = makeTextSprite('ALCHEMY TABLE', 'BREW ELIXIRS', '#c7a8ff', 0.3);
+  alembicLabel.position.set(0, 2.34, 0.16);
+  alembicLabel.material.depthTest = false;
+  alembicLabel.renderOrder = 8;
+  alembic.add(alembicLabel);
+  scene.add(alembic);
+
+  return {
+    potSteam,
+    potGlow: potGlowSprite.material as THREE.SpriteMaterial,
+    alembicGlow: alembicGlowSprite.material as THREE.SpriteMaterial,
+  };
 }

@@ -512,6 +512,26 @@ export class AudioEngine {
       case 'death':
         [330, 262, 196, 130, 98].forEach((f, i) => this.tone(f, 0.55, 'sawtooth', 0.085, { delay: i * 0.18, cutoff: 700 }));
         break;
+      case 'shock':
+        this.tone(1320, 0.12, 'square', 0.055, { to: 520, cutoff: 2600 });
+        this.noise(0.16, 0.1, 'highpass', 2400);
+        this.tone(220, 0.14, 'sawtooth', 0.06, { to: 90, delay: 0.02, cutoff: 900 });
+        break;
+      case 'shield':
+        this.tone(520, 0.22, 'triangle', 0.09, { to: 1040 });
+        this.tone(1560, 0.3, 'sine', 0.07, { delay: 0.04 });
+        this.noise(0.2, 0.05, 'highpass', 3000);
+        break;
+      case 'cook':
+        this.tone(392, 0.18, 'sine', 0.08, { to: 523 });
+        this.tone(587, 0.22, 'triangle', 0.06, { delay: 0.08 });
+        this.noise(0.25, 0.04, 'bandpass', 1200, { delay: 0.05 });
+        break;
+      case 'chest':
+        this.tone(180, 0.16, 'triangle', 0.1, { to: 240 });
+        this.noise(0.12, 0.07, 'bandpass', 700, { delay: 0.03 });
+        this.tone(660, 0.14, 'sine', 0.045, { delay: 0.1 });
+        break;
     }
   }
 }

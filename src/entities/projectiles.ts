@@ -6,7 +6,7 @@ import type { Player } from './player';
 import { ARENA_LEFT, ARENA_RIGHT, ARENA_GROUND_Y, WORLD_W, clamp } from '../core/types';
 import { getGlowTexture } from '../world/textures';
 
-export type ProjectileKind = 'spore' | 'radial' | 'despair';
+export type ProjectileKind = 'spore' | 'radial' | 'despair' | 'thorn' | 'wispbolt';
 
 interface Proj {
   active: boolean;
@@ -26,7 +26,7 @@ interface Proj {
 }
 
 export interface ProjectileHooks {
-  onPlayerHit(res: 'hit' | 'dead' | 'dodged' | 'ignored'): void;
+  onPlayerHit(res: 'hit' | 'dead' | 'dodged' | 'ignored' | 'absorbed'): void;
   onDespairExplode(x: number, y: number): void;
   shake(amount: number): void;
   hitstop(sec: number): void;
@@ -38,7 +38,29 @@ const DEFAULTS: Record<ProjectileKind, { r: number; damage: number; life: number
   spore: { r: 0.34, damage: 11, life: 6.0, fuse: 0, gravity: 0, bounces: 0, core: '#b5ff84', glow: '#6dff4f' },
   radial: { r: 0.3, damage: 10, life: 5.0, fuse: 0, gravity: 0, bounces: 0, core: '#bdf3ff', glow: '#45c9ff' },
   despair: { r: 0.42, damage: 16, life: 6.0, fuse: 3.0, gravity: 11, bounces: 3, core: '#ffd28a', glow: '#ff6a4a' },
+  thorn: { r: 0.2, damage: 8, life: 4.2, fuse: 0, gravity: 0, bounces: 0, core: '#e4ff9c', glow: '#9cff4a' },
+  wispbolt: { r: 0.27, damage: 9, life: 5.0, fuse: 0, gravity: 0, bounces: 0, core: '#d6c6ff', glow: '#8f6bff' },
 };
+
+function projCore(kind: ProjectileKind): string {
+  switch (kind) {
+    case 'spore': return '#8cff6a';
+    case 'radial': return '#74e2ff';
+    case 'despair': return '#ff825c';
+    case 'thorn': return '#c9f26a';
+    case 'wispbolt': return '#b79cff';
+  }
+}
+
+function projTrail(kind: ProjectileKind): string {
+  switch (kind) {
+    case 'spore': return '#7dff5b';
+    case 'radial': return '#5ad7ff';
+    case 'despair': return '#ff7a59';
+    case 'thorn': return '#a8e85c';
+    case 'wispbolt': return '#9c7dff';
+  }
+}
 
 export class ProjectileSystem {
   private pool: Proj[] = [];
@@ -154,7 +176,7 @@ export class ProjectileSystem {
         // Straight projectiles burst on solid terrain.
         const solidHit = world.solidAtWorld(p.x, p.y) || world.solidAtWorld(p.x + Math.sign(p.vx) * p.r * 0.7, p.y + Math.sign(p.vy) * p.r * 0.7);
         if (solidHit) {
-          const c = p.kind === 'spore' ? '#8cff6a' : '#74e2ff';
+          const c = projCore(p.kind);
           fx.burst(p.x, p.y, { count: 6, colors: [c, '#ffffff'], speed: 2.5, life: 0.28, size: 0.15 });
           this.kill(p);
           continue;
@@ -174,7 +196,7 @@ export class ProjectileSystem {
         if (dx * dx + dy * dy < rr * rr) {
           const res = player.takeDamage(p.damage, p.x);
           if (res === 'dodged') {
-            const c = p.kind === 'spore' ? '#8cff6a' : '#74e2ff';
+            const c = projCore(p.kind);
             fx.burst(p.x, p.y, { count: 10, colors: [c, '#ffffff', '#7ff7ff'], speed: 4.5, life: 0.35, size: 0.16 });
             fx.number(player.x, player.y + 1.35, 'DODGED', '#8ff7ff', 0.42);
             audio.sfx('dashDing');
@@ -182,9 +204,16 @@ export class ProjectileSystem {
             hooks.onPlayerHit(res);
             continue;
           } else if (res === 'hit' || res === 'dead') {
-            const c = p.kind === 'spore' ? '#8cff6a' : '#74e2ff';
+            const c = projCore(p.kind);
             fx.burst(p.x, p.y, { count: 8, colors: [c, '#ffffff'], speed: 3.5, life: 0.3, size: 0.16 });
             hooks.shake(0.28);
+            this.kill(p);
+            hooks.onPlayerHit(res);
+            continue;
+          } else if (res === 'absorbed') {
+            // The Aegis shield broke the projectile; remove it so it cannot hit again on the next frame.
+            const c = projCore(p.kind);
+            fx.burst(p.x, p.y, { count: 8, colors: ['#ffe08a', c, '#ffffff'], speed: 3.5, life: 0.3, size: 0.16 });
             this.kill(p);
             hooks.onPlayerHit(res);
             continue;
@@ -198,8 +227,7 @@ export class ProjectileSystem {
       p.trailTimer -= dt;
       if (p.trailTimer <= 0) {
         p.trailTimer = 0.045;
-        const c = p.kind === 'spore' ? '#7dff5b' : p.kind === 'radial' ? '#5ad7ff' : '#ff7a59';
-        fx.trail(p.x + (Math.random() - 0.5) * p.r, p.y + (Math.random() - 0.5) * p.r, c, p.r * 0.75, 0.3);
+        fx.trail(p.x + (Math.random() - 0.5) * p.r, p.y + (Math.random() - 0.5) * p.r, projTrail(p.kind), p.r * 0.75, 0.3);
       }
       p.group.position.set(p.x, p.y, 1.62);
       p.group.rotation.z += dt * (p.kind === 'despair' ? 2.5 : 5);

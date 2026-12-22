@@ -54,6 +54,8 @@ export class Player {
 
   // Timers
   invuln = 0;
+  // Optional shield hook (Aegis Flask). Return true to absorb the hit completely.
+  hitAbsorber: (() => boolean) | null = null;
   hurtFlash = 0;
   private blinkTimer = 0;
   private dashTimer = 0;
@@ -518,12 +520,17 @@ export class Player {
     return this.hp - before;
   }
 
-  // Returns 'dodged' for dash i-frames, 'ignored' for other invulnerability, 'hit', or 'dead'.
-  takeDamage(amount: number, sourceX: number): 'hit' | 'dodged' | 'ignored' | 'dead' {
+  // Returns 'dodged' for dash i-frames, 'ignored' for other invulnerability, 'absorbed' when a shield takes the hit, 'hit', or 'dead'.
+  takeDamage(amount: number, sourceX: number): 'hit' | 'dodged' | 'ignored' | 'absorbed' | 'dead' {
     if (this.dead) return 'ignored';
     if (this.dashIFrames > 0) return 'dodged';
     if (this.invuln > 0) return 'ignored';
     if (amount <= 0) return 'ignored';
+    if (this.hitAbsorber && this.hitAbsorber()) {
+      // Short grace window so one blow or a touching enemy cannot drain the shield on the next frame.
+      this.invuln = Math.max(this.invuln, 0.5);
+      return 'absorbed';
+    }
     this.hp = Math.max(0, this.hp - amount);
     this.invuln = HURT_INVULN;
     this.blinkTimer = 0.72;

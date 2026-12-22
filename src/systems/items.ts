@@ -1,8 +1,9 @@
 import type {
-  Affix, ItemInstance, MasteryState, OrbCounts, OrbType, PickaxeStats,
+  Affix, BagState, ChestSave, ItemInstance, ItemKey, ItemStack, MasteryState, OrbCounts, OrbType, PickaxeStats,
   Resources, SaveData, StatKey, SwordStats, WorldFlags, PlayerSave, TombstoneSave,
 } from '../core/types';
-import { SAVE_VERSION, WORLD_H, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT } from '../core/types';
+import { SAVE_VERSION, WORLD_H, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR } from '../core/types';
+import { CHEST_SLOTS, ITEM_ORDER, STACK_MAX } from './storage';
 
 // Metin2-style refinement curve: cumulative bonus over +0.
 export const UPGRADE_BONUS = [0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.35, 0.45, 0.55, 0.80];
@@ -120,12 +121,23 @@ export function createDefaultResources(): Resources {
     dirt: 20,
     planks: 30,
     campfires: 2,
+    chests: 1,
     soup: 2,
+    stew: 0,
+    flask: 0,
+    elixir: 0,
     ironOre: 0,
     astralOre: 0,
     stoneBlocks: 0,
     cores: 0,
+    glowherb: 2,
+    embercap: 1,
+    aetherDust: 0,
   };
+}
+
+export function createDefaultBag(): BagState {
+  return { satchel: false, backpack: false };
 }
 
 export function createDefaultFlags(): WorldFlags {
@@ -151,6 +163,8 @@ export function createDefaultSave(): SaveData {
     playTime: 0,
     selectedSlot: 1,
     tombstone: null,
+    bag: createDefaultBag(),
+    chests: [],
   };
 }
 
@@ -367,6 +381,33 @@ function cleanTombstone(raw: unknown): TombstoneSave | null {
   };
 }
 
+// Keeps only valid chest stores: in-bounds cell keys, unique chests, 16 slots, each a stack of 1..99.
+function cleanChests(raw: unknown): ChestSave[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ChestSave[] = [];
+  const seen = new Set<number>();
+  const cellLimit = WORLD_W * WORLD_H;
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const key = entry.key;
+    if (typeof key !== 'number' || !Number.isInteger(key) || key < 0 || key >= cellLimit || seen.has(key)) continue;
+    seen.add(key);
+    const rawSlots = Array.isArray(entry.slots) ? entry.slots : [];
+    const slots: (ItemStack | null)[] = [];
+    for (let i = 0; i < CHEST_SLOTS; i++) {
+      const s = rawSlots[i];
+      if (!isRecord(s) || typeof s.key !== 'string' || !ITEM_ORDER.includes(s.key as ItemKey)) {
+        slots.push(null);
+        continue;
+      }
+      const count = cleanInt(s.count, 0, 0, STACK_MAX);
+      slots.push(count > 0 ? { key: s.key as ItemKey, count } : null);
+    }
+    out.push({ key, slots });
+  }
+  return out;
+}
+
 // Rebuilds a save from known-good fields so missing, NaN or out-of-range values from older
 // or hand-edited saves cannot lock gold, health, upgrade levels or the world.
 export function normalizeLoadedSave(raw: unknown): SaveData {
@@ -391,13 +432,21 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   };
 
   const rawRes = isRecord(raw.resources) ? raw.resources : null;
-  const resources: Resources = {
+  const emptyRes: Resources = {
     gold: 0, stones: 0, wood: 0, gears: 0, fallenStars: 0, dirt: 0, planks: 0,
-    campfires: 0, soup: 0, ironOre: 0, astralOre: 0, stoneBlocks: 0, cores: 0,
+    campfires: 0, chests: 0, soup: 0, stew: 0, flask: 0, elixir: 0, ironOre: 0,
+    astralOre: 0, stoneBlocks: 0, cores: 0, glowherb: 0, embercap: 0, aetherDust: 0,
   };
+  const resources: Resources = { ...emptyRes };
   for (const key of Object.keys(resources) as (keyof Resources)[]) {
     resources[key] = rawRes ? cleanInt(rawRes[key], 0) : base.resources[key];
   }
+  const rawBag = isRecord(raw.bag) ? raw.bag : null;
+  const bag: BagState = {
+    satchel: rawBag ? cleanBool(rawBag.satchel, false) : false,
+    backpack: false,
+  };
+  bag.backpack = bag.satchel && (rawBag ? cleanBool(rawBag.backpack, false) : false);
 
   const rawFlags = isRecord(raw.flags) ? raw.flags : {};
   const flags: WorldFlags = {
@@ -446,7 +495,12 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     tileDiff,
     enemiesKilled: cleanInt(raw.enemiesKilled, 0),
     playTime: cleanNum(raw.playTime, 0, 0, 1_000_000_000),
-    selectedSlot: cleanInt(raw.selectedSlot, base.selectedSlot, 0, 6),
+    // Saves written before the 10-slot hotbar stored the Awakening at slot 5; point those at the sword.
+    selectedSlot: rawBag || raw.chests !== undefined
+      ? cleanInt(raw.selectedSlot, base.selectedSlot, 0, HOTBAR.length - 1)
+      : (raw.selectedSlot === 5 ? 1 : cleanInt(raw.selectedSlot, base.selectedSlot, 0, HOTBAR.length - 1)),
     tombstone: cleanTombstone(raw.tombstone),
+    bag,
+    chests: cleanChests(raw.chests),
   };
 }

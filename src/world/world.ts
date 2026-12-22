@@ -7,6 +7,7 @@ import { hash2, fbm2, mulberry32 } from './noise';
 import {
   getTileTextureSet, makeCanvas, texFromCanvas, makeGlowSprite,
 } from './textures';
+import { createChestProp } from './props';
 
 interface TileInstance {
   col: number;
@@ -362,6 +363,26 @@ export class World {
     return best;
   }
 
+  // Nearest tile of a given type around a world point (uses cell centers).
+  nearestTile(x: number, y: number, radius: number, tile: Tile): { col: number; row: number; key: number; x: number; y: number } | null {
+    const c0 = Math.max(0, Math.floor(x - radius));
+    const c1 = Math.min(WORLD_W - 1, Math.floor(x + radius));
+    const r0 = Math.max(0, yToRow(y + radius));
+    const r1 = Math.min(WORLD_H - 1, yToRow(y - radius));
+    let best: { col: number; row: number; key: number; x: number; y: number } | null = null;
+    let bestD = radius * radius;
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        if (this.getTile(c, r) !== tile) continue;
+        const cx = c + 0.5;
+        const cy = rowCenterY(r);
+        const d = (cx - x) ** 2 + (cy - y) ** 2;
+        if (d <= bestD) { bestD = d; best = { col: c, row: r, key: tileKey(c, r), x: cx, y: cy }; }
+      }
+    }
+    return best;
+  }
+
   // Cells kept clear of player-built blocks so NPCs, the altar, and spawn stay usable.
   isReservedCell(col: number, row: number): boolean {
     if (col <= 1 || col >= WORLD_W - 2) return true;
@@ -378,12 +399,14 @@ export class World {
     const set = getTileTextureSet(this.bloomActive);
     const buckets = new Map<Tile, TileInstance[]>();
     const campfires: { col: number; row: number }[] = [];
+    const chests: { col: number; row: number }[] = [];
 
     for (let row = 0; row < WORLD_H; row++) {
       for (let col = 0; col < WORLD_W; col++) {
         const t = this.tiles[tileKey(col, row)] as Tile;
         if (t === Tile.Air) continue;
         if (t === Tile.Campfire) { campfires.push({ col, row }); continue; }
+        if (t === Tile.Chest) { chests.push({ col, row }); continue; }
         let bucket = buckets.get(t);
         if (!bucket) { bucket = []; buckets.set(t, bucket); }
         const v = hash2(col, row, 31);
@@ -453,6 +476,11 @@ export class World {
       glow.position.set(cx, cy + 0.12, 0.3);
       this.tileRoot.add(glow);
       this.campfireFlickers.push({ glow, baseScale: 2.3, phase: hash2(c.col, c.row, 9) * 6 });
+    }
+    for (const c of chests) {
+      const prop = createChestProp();
+      prop.position.set(c.col + 0.5, rowCenterY(c.row) - 0.5, 0.12);
+      this.tileRoot.add(prop);
     }
   }
 

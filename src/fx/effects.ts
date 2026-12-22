@@ -39,6 +39,15 @@ interface RingEffect {
   alpha: number;
 }
 
+interface BeamEffect {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  active: boolean;
+  age: number;
+  dur: number;
+  width: number;
+}
+
 interface NumberEffect {
   sprite: THREE.Sprite;
   mat: THREE.SpriteMaterial;
@@ -64,6 +73,7 @@ export class Effects {
   private particles: Particle[] = [];
   private material: THREE.ShaderMaterial;
   private rings: RingEffect[] = [];
+  private beams: BeamEffect[] = [];
   private numbers: NumberEffect[] = [];
   private pxPerUnit = 50;
   private tmpColor = new THREE.Color();
@@ -132,6 +142,19 @@ export class Effects {
       this.group.add(sprite);
       this.rings.push({ sprite, active: false, age: 0, dur: 0.4, r0: 0, r1: 2, alpha: 1 });
     }
+    // Pool of straight beams (Tesla Elixir chains, arcs).
+    const beamGeo = new THREE.PlaneGeometry(1, 1);
+    for (let i = 0; i < 10; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#ffffff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+        depthWrite: false, depthTest: false, toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(beamGeo, mat);
+      mesh.visible = false;
+      mesh.renderOrder = 19;
+      this.group.add(mesh);
+      this.beams.push({ mesh, mat, active: false, age: 0, dur: 0.18, width: 0.1 });
+    }
     scene.add(this.group);
   }
 
@@ -193,6 +216,26 @@ export class Effects {
     slot.sprite.position.set(x, y, 1.9);
     slot.sprite.visible = true;
     (slot.sprite.material as THREE.SpriteMaterial).color.set(color);
+  }
+
+  // A straight glowing line between two world points, fading out over `dur` seconds.
+  beam(x0: number, y0: number, x1: number, y1: number, color: string, dur = 0.18, width = 0.11): void {
+    let slot = this.beams.find((b) => !b.active);
+    if (!slot) slot = this.beams[0];
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.01) return;
+    slot.active = true;
+    slot.age = 0;
+    slot.dur = dur;
+    slot.width = width;
+    slot.mesh.position.set((x0 + x1) / 2, (y0 + y1) / 2, 2.0);
+    slot.mesh.rotation.z = Math.atan2(dy, dx);
+    slot.mesh.scale.set(len, width, 1);
+    slot.mesh.visible = true;
+    slot.mat.color.set(color);
+    slot.mat.opacity = 1;
   }
 
   number(x: number, y: number, text: string, color = '#ffffff', size = 0.55, crit = false): void {
@@ -288,6 +331,20 @@ export class Effects {
       (r.sprite.material as THREE.SpriteMaterial).opacity = r.alpha * (1 - t) * (1 - t * 0.3);
     }
 
+    // Beams
+    for (const b of this.beams) {
+      if (!b.active) continue;
+      b.age += dt;
+      const t = b.age / b.dur;
+      if (t >= 1) {
+        b.active = false;
+        b.mesh.visible = false;
+        continue;
+      }
+      b.mat.opacity = (1 - t) * (0.75 + 0.25 * Math.sin(t * 40));
+      b.mesh.scale.y = b.width * (1 - t * 0.55);
+    }
+
     // Floating numbers
     for (const n of this.numbers) {
       if (!n.active) continue;
@@ -313,6 +370,7 @@ export class Effects {
   clear(): void {
     this.particles.length = 0;
     for (const r of this.rings) { r.active = false; r.sprite.visible = false; }
+    for (const b of this.beams) { b.active = false; b.mesh.visible = false; }
     for (const n of this.numbers) {
       if (n.active) { n.active = false; n.sprite.visible = false; this.group.remove(n.sprite); n.mat.dispose(); n.tex.dispose(); }
     }

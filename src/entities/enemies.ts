@@ -9,7 +9,7 @@ import {
 import { stepBody } from '../world/physics';
 import { getShadowTexture, getGlowTexture } from '../world/textures';
 
-export type EnemyKind = 'mossling' | 'bloomling' | 'drone';
+export type EnemyKind = 'mossling' | 'bloomling' | 'drone' | 'thornspitter' | 'wisp' | 'brambleback';
 
 export interface EnemyContext {
   world: World;
@@ -17,11 +17,39 @@ export interface EnemyContext {
   audio: AudioEngine;
   player: Player;
   onEnemyKilled(kind: EnemyKind, x: number, y: number, crit: boolean): void;
+  spawnProjectile(kind: 'thorn' | 'wispbolt', x: number, y: number, vx: number, vy: number): void;
 }
+
+const STATS: Record<EnemyKind, { hp: number; contact: number }> = {
+  mossling: { hp: 65, contact: 8 },
+  bloomling: { hp: 95, contact: 11 },
+  drone: { hp: 55, contact: 9 },
+  thornspitter: { hp: 70, contact: 8 },
+  wisp: { hp: 50, contact: 7 },
+  brambleback: { hp: 130, contact: 13 },
+};
+
+const DEATH: Record<EnemyKind, { colors: string[]; ring: string }> = {
+  mossling: { colors: ['#65de9c', '#b7ffd2', '#ffffff'], ring: '#7ff4b5' },
+  bloomling: { colors: ['#ff8fd6', '#ffe38c', '#c07aff'], ring: '#ff8fd6' },
+  drone: { colors: ['#9dffad', '#ffe38c', '#ffffff'], ring: '#7ff4b5' },
+  thornspitter: { colors: ['#9bd46a', '#ffd36b', '#ffffff'], ring: '#9bd46a' },
+  wisp: { colors: ['#c3a4ff', '#8ff7ff', '#ffffff'], ring: '#b28cff' },
+  brambleback: { colors: ['#b0764a', '#9bd46a', '#e0b48a', '#ffffff'], ring: '#c98a5a' },
+};
 
 function moveToward(v: number, target: number, maxDelta: number): number {
   if (Math.abs(target - v) <= maxDelta) return target;
   return v + Math.sign(target - v) * maxDelta;
+}
+
+// Ranged creatures only cast when no solid tile blocks the line to the player.
+function hasLineOfSight(ctx: EnemyContext, x0: number, y0: number, x1: number, y1: number): boolean {
+  for (let i = 1; i < 7; i++) {
+    const t = i / 7;
+    if (ctx.world.solidAtWorld(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)) return false;
+  }
+  return true;
 }
 
 export class Enemy {
@@ -60,6 +88,17 @@ export class Enemy {
   private visualTime = 0;
   private bodyBaseZ = 0.42;
 
+  // Ranged enemies (thornspitter, wisp)
+  private attackTimer: number;
+  private windup = 0;
+  private baseEyeIntensity = 2.4;
+
+  // Brambleback charge
+  private chargeState: 0 | 1 | 2 | 3 = 0;
+  private chargeTimer = 0;
+  private chargeCooldown = 0;
+  private chargeDir = 1;
+
   constructor(scene: THREE.Scene, kind: EnemyKind, x: number, y: number) {
     this.kind = kind;
     this.x = x;
@@ -68,14 +107,27 @@ export class Enemy {
     this.phase = Math.random() * Math.PI * 2;
     this.hopTimer = 0.5 + Math.random() * 0.9;
     this.patrolDir = Math.random() < 0.5 ? 1 : -1;
-    this.contactDamage = kind === 'bloomling' ? 11 : kind === 'drone' ? 9 : 8;
-    this.maxHp = kind === 'bloomling' ? 95 : kind === 'drone' ? 55 : 65;
+    this.attackTimer = 1.1 + Math.random() * 1.3;
+    this.contactDamage = STATS[kind].contact;
+    this.maxHp = STATS[kind].hp;
     this.hp = this.maxHp;
 
-    if (kind === 'drone') {
-      this.buildDrone();
-    } else {
-      this.buildCrawler(kind);
+    switch (kind) {
+      case 'drone':
+        this.buildDrone();
+        break;
+      case 'wisp':
+        this.buildWisp();
+        break;
+      case 'thornspitter':
+        this.buildSpitter();
+        break;
+      case 'brambleback':
+        this.buildBramble();
+        break;
+      default:
+        this.buildCrawler(kind);
+        break;
     }
     scene.add(this.group);
   }
@@ -214,14 +266,205 @@ export class Enemy {
     this.group.add(this.glow);
   }
 
+  // Thornspitter: a rooted, snapping plant that lobs thorns from range.
+  private buildSpitter(): void {
+    this.hw = 0.4; this.h = 0.64;
+    this.bodyBaseZ = 0.4;
+    this.group.add(this.bodyGroup);
+
+    this.shadowMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.2, 0.38),
+      new THREE.MeshBasicMaterial({ map: getShadowTexture(), transparent: true, opacity: 0.65, depthWrite: false, toneMapped: false }),
+    );
+    this.shadowMesh.position.set(0, 0.04, -0.48);
+    this.group.add(this.shadowMesh);
+
+    const legMat = new THREE.MeshStandardMaterial({ color: '#2c3a2a', roughness: 0.9 });
+    for (const sx of [-0.26, 0.26]) {
+      for (const sz of [-0.12, 0.14]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.26, 0.18), legMat);
+        leg.position.set(sx, 0.13, sz);
+        leg.rotation.z = sx > 0 ? 0.22 : -0.22;
+        this.group.add(leg);
+      }
+    }
+
+    this.bodyMat = new THREE.MeshStandardMaterial({
+      color: '#5d7d3f', roughness: 0.82, flatShading: true, emissive: '#243a12', emissiveIntensity: 0.5,
+    });
+    this.baseEmissive = this.bodyMat.emissive.clone();
+    this.baseIntensity = 0.5;
+    this.accentMat = new THREE.MeshStandardMaterial({
+      color: '#d9a04a', roughness: 0.7, flatShading: true, emissive: '#6a4310', emissiveIntensity: 0.5,
+    });
+    this.eyeMat = new THREE.MeshStandardMaterial({
+      color: '#eaffb0', emissive: '#a6ff3f', emissiveIntensity: 2.4, roughness: 0.3, toneMapped: false,
+    });
+    this.baseEyeIntensity = 2.4;
+
+    const body = new THREE.Mesh(new THREE.IcosahedronGeometry(0.4, 1), this.bodyMat);
+    body.scale.set(1.06, 0.9, 1);
+    body.position.z = 0.02;
+    this.bodyGroup.add(body);
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), this.accentMat);
+    belly.position.set(0, -0.16, 0.22);
+    belly.scale.set(1, 0.6, 0.7);
+    this.bodyGroup.add(belly);
+    // Snout aims forward (+z)
+    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.48, 6), this.accentMat);
+    snout.rotation.x = Math.PI / 2;
+    snout.position.set(0, 0.02, 0.52);
+    this.bodyGroup.add(snout);
+    const maw = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 6), this.eyeMat);
+    maw.position.set(0, 0.02, 0.62);
+    this.bodyGroup.add(maw);
+    for (const ex of [-0.16, 0.16]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), this.eyeMat);
+      eye.position.set(ex, 0.17, 0.33);
+      this.bodyGroup.add(eye);
+    }
+    // Thorns along the back
+    for (let i = 0; i < 5; i++) {
+      const thorn = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.34, 4), i % 2 ? this.accentMat : this.bodyMat);
+      thorn.position.set((i - 2) * 0.14, 0.38, -0.08 - (i % 2) * 0.1);
+      thorn.rotation.z = (i - 2) * -0.22;
+      thorn.rotation.x = -0.5;
+      this.bodyGroup.add(thorn);
+    }
+  }
+
+  // Wisp: a floating arcane mote that keeps its distance and casts slow bolts.
+  private buildWisp(): void {
+    this.hw = 0.3; this.h = 0.6;
+    this.group.add(this.bodyGroup);
+    this.bodyMat = new THREE.MeshStandardMaterial({
+      color: '#4a3a8f', roughness: 0.35, metalness: 0.2, flatShading: true, emissive: '#5a36c9', emissiveIntensity: 1.2,
+    });
+    this.baseEmissive = this.bodyMat.emissive.clone();
+    this.baseIntensity = 1.2;
+    this.accentMat = new THREE.MeshStandardMaterial({
+      color: '#7ff7ff', emissive: '#36c9ea', emissiveIntensity: 1.8, roughness: 0.3, flatShading: true,
+    });
+    this.eyeMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff', emissive: '#c4f6ff', emissiveIntensity: 2.8, roughness: 0.2, toneMapped: false,
+    });
+    this.baseEyeIntensity = 2.8;
+
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 1), this.bodyMat);
+    this.bodyGroup.add(core);
+    const cage = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.37, 0),
+      new THREE.MeshBasicMaterial({ color: '#9f8cff', wireframe: true, transparent: true, opacity: 0.55, toneMapped: false }),
+    );
+    this.bodyGroup.add(cage);
+    for (const ex of [-0.1, 0.1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), this.eyeMat);
+      eye.position.set(ex, 0.05, 0.26);
+      eye.scale.z = 0.6;
+      this.bodyGroup.add(eye);
+    }
+    this.rotor = new THREE.Group();
+    for (let i = 0; i < 3; i++) {
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), this.accentMat);
+      shard.position.x = 0.56;
+      const holder = new THREE.Group();
+      holder.rotation.z = (i / 3) * Math.PI * 2;
+      holder.add(shard);
+      this.rotor.add(holder);
+    }
+    this.rotor.rotation.x = 0.35;
+    this.bodyGroup.add(this.rotor);
+
+    this.glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: getGlowTexture(), color: '#8f7bff', transparent: true, opacity: 0.45,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+    }));
+    this.glow.scale.set(2.4, 2.4, 1);
+    this.glow.position.z = -0.25;
+    this.group.add(this.glow);
+  }
+
+  // Brambleback: an armored brute that braces, then charges in a straight line.
+  private buildBramble(): void {
+    this.hw = 0.48; this.h = 0.78;
+    this.bodyBaseZ = 0.36;
+    this.group.add(this.bodyGroup);
+
+    this.shadowMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.55, 0.42),
+      new THREE.MeshBasicMaterial({ map: getShadowTexture(), transparent: true, opacity: 0.7, depthWrite: false, toneMapped: false }),
+    );
+    this.shadowMesh.position.set(0, 0.04, -0.48);
+    this.group.add(this.shadowMesh);
+
+    const legMat = new THREE.MeshStandardMaterial({ color: '#2a231d', roughness: 0.9 });
+    for (const sx of [-0.3, 0.3]) {
+      for (const sz of [-0.16, 0.16]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.22), legMat);
+        leg.position.set(sx, 0.15, sz);
+        leg.rotation.z = sx > 0 ? 0.14 : -0.14;
+        this.group.add(leg);
+      }
+    }
+
+    this.bodyMat = new THREE.MeshStandardMaterial({
+      color: '#6b4d38', roughness: 0.85, flatShading: true, emissive: '#2c1c10', emissiveIntensity: 0.5,
+    });
+    this.baseEmissive = this.bodyMat.emissive.clone();
+    this.baseIntensity = 0.5;
+    this.accentMat = new THREE.MeshStandardMaterial({
+      color: '#4d8c4c', roughness: 0.8, flatShading: true, emissive: '#173d1b', emissiveIntensity: 0.55,
+    });
+    this.eyeMat = new THREE.MeshStandardMaterial({
+      color: '#ffe2a0', emissive: '#ff9d2e', emissiveIntensity: 2.5, roughness: 0.3, toneMapped: false,
+    });
+    this.baseEyeIntensity = 2.5;
+
+    const body = new THREE.Mesh(new THREE.IcosahedronGeometry(0.5, 1), this.bodyMat);
+    body.scale.set(1.2, 0.86, 1.0);
+    body.position.y = 0.06;
+    this.bodyGroup.add(body);
+    for (let i = 0; i < 4; i++) {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.46), this.accentMat);
+      plate.position.set((i - 1.5) * 0.22, 0.43 - Math.abs(i - 1.5) * 0.045, -0.02);
+      plate.rotation.z = (i - 1.5) * -0.16;
+      this.bodyGroup.add(plate);
+    }
+    const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.27, 0), this.bodyMat);
+    head.position.set(0, 0.02, 0.42);
+    this.bodyGroup.add(head);
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.44, 5), this.accentMat);
+    horn.rotation.x = Math.PI / 2;
+    horn.position.set(0, 0.1, 0.74);
+    this.bodyGroup.add(horn);
+    for (const ex of [-0.12, 0.12]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), this.eyeMat);
+      eye.position.set(ex, 0.11, 0.63);
+      this.bodyGroup.add(eye);
+    }
+    for (let i = 0; i < 3; i++) {
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.32, 4), this.accentMat);
+      spike.position.set((i - 1) * 0.24, 0.58, -0.12);
+      spike.rotation.x = -0.3;
+      this.bodyGroup.add(spike);
+    }
+  }
+
   takeDamage(amount: number, dir: number, crit: boolean, ctx: EnemyContext): boolean {
     if (!this.alive) return false;
     const dmg = Math.round(amount * (crit ? 1.6 : 1));
     this.hp -= dmg;
     this.flash = 0.14;
-    if (this.kind === 'drone') {
+    if (this.kind === 'drone' || this.kind === 'wisp') {
       this.vx += dir * 3.4;
       this.vy += 1.4;
+    } else if (this.kind === 'brambleback') {
+      this.vx += dir * 2.2;
+      if (this.chargeState === 0) this.vy = Math.max(this.vy, 2.4);
+    } else if (this.kind === 'thornspitter') {
+      this.vx = dir * 3.2;
+      this.vy = Math.max(this.vy, 2.6);
+      this.grounded = false;
     } else {
       this.vx = dir * 6.4;
       this.vy = Math.max(this.vy, crit ? 6.6 : 4.8);
@@ -230,10 +473,14 @@ export class Enemy {
     if (this.hp <= 0) {
       this.alive = false;
       this.group.visible = false;
-      const colors = this.kind === 'drone' ? ['#9dffad', '#ffe38c', '#ffffff']
-        : this.kind === 'bloomling' ? ['#ff8fd6', '#ffe38c', '#c07aff'] : ['#65de9c', '#b7ffd2', '#ffffff'];
-      ctx.fx.burst(this.x, this.y + (this.kind === 'drone' ? 0 : 0.45), { count: 20, colors, speed: 6, life: 0.55, size: 0.2, gravity: 7 });
-      ctx.fx.ring(this.x, this.y + (this.kind === 'drone' ? 0 : 0.45), this.kind === 'bloomling' ? '#ff8fd6' : '#7ff4b5', 2.0, 0.4, 0.75);
+      const death = DEATH[this.kind];
+      const floating = this.kind === 'drone' || this.kind === 'wisp';
+      const fy = floating ? 0 : this.kind === 'brambleback' ? 0.42 : 0.45;
+      ctx.fx.burst(this.x, this.y + fy, {
+        count: this.kind === 'brambleback' ? 28 : 20, colors: death.colors, speed: 6, life: 0.55, size: 0.2,
+        gravity: this.kind === 'wisp' ? 1.5 : 7,
+      });
+      ctx.fx.ring(this.x, this.y + fy, death.ring, this.kind === 'brambleback' ? 2.6 : 2.0, 0.4, 0.75);
       this.onEnemyKilledLoot(ctx, crit);
       return true;
     }
@@ -262,10 +509,22 @@ export class Enemy {
       this.bodyMat.emissiveIntensity = this.baseIntensity;
     }
 
-    if (this.kind === 'drone') {
-      this.updateDrone(dt, time, ctx);
-    } else {
-      this.updateCrawler(dt, time, ctx);
+    switch (this.kind) {
+      case 'drone':
+        this.updateDrone(dt, time, ctx);
+        break;
+      case 'wisp':
+        this.updateWisp(dt, time, ctx);
+        break;
+      case 'thornspitter':
+        this.updateSpitter(dt, time, ctx);
+        break;
+      case 'brambleback':
+        this.updateBramble(dt, time, ctx);
+        break;
+      default:
+        this.updateCrawler(dt, time, ctx);
+        break;
     }
   }
 
@@ -319,6 +578,254 @@ export class Enemy {
     this.bodyGroup.rotation.y = lerp(this.bodyGroup.rotation.y, targetRotY, 1 - Math.exp(-dt * 9));
     if (this.shadowMesh) {
       (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = this.grounded ? 0.65 : 0.3;
+    }
+  }
+
+  private updateSpitter(dt: number, time: number, ctx: EnemyContext): void {
+    const player = ctx.player;
+    const world = ctx.world;
+    const dx = player.centerX - this.x;
+    const dy = player.centerY - (this.y + 0.36);
+    const distX = Math.abs(dx);
+    const inRange = !player.dead && distX < 12.5 && Math.abs(dy) < 6.5
+      && hasLineOfSight(ctx, this.x, this.y + 0.36, player.centerX, player.centerY);
+
+    if (this.windup > 0) {
+      this.windup -= dt;
+      this.vx = moveToward(this.vx, 0, 24 * dt);
+      if (this.windup <= 0) {
+        this.windup = 0;
+        const sx = this.x + this.facing * 0.55;
+        const sy = this.y + 0.42;
+        const tx = player.centerX - sx;
+        const ty = player.centerY - sy;
+        const len = Math.hypot(tx, ty) || 1;
+        const speed = 8.4;
+        ctx.spawnProjectile('thorn', sx, sy, (tx / len) * speed, (ty / len) * speed);
+        ctx.audio.sfx('shoot');
+        ctx.fx.burst(sx, sy, { count: 5, colors: ['#d8ff8a', '#ffffff'], speed: 2.4, life: 0.2, size: 0.14 });
+        this.flash = 0.08;
+      }
+    } else if (this.grounded) {
+      this.hopTimer -= dt;
+      if (inRange) {
+        this.facing = dx >= 0 ? 1 : -1;
+        this.vx = moveToward(this.vx, 0, 22 * dt);
+        this.attackTimer -= dt;
+        if (this.attackTimer <= 0) {
+          this.attackTimer = 2.5 + Math.random() * 0.6;
+          this.windup = 0.5;
+          ctx.fx.ring(this.x + this.facing * 0.55, this.y + 0.42, '#c9f26a', 1.0, 0.35, 0.8);
+        }
+      } else {
+        if (this.attackTimer > 0) this.attackTimer = Math.max(0.6, this.attackTimer - dt);
+        if (Math.abs(this.x - this.homeX) > 2.4) this.patrolDir = this.homeX > this.x ? 1 : -1;
+        if (this.hopTimer <= 0) {
+          this.hopTimer = 1.9 + Math.random() * 0.8;
+          this.facing = this.patrolDir;
+          this.vx = this.patrolDir * 1.5;
+          this.vy = 6.4;
+          this.grounded = false;
+          this.squash = 0.7;
+        } else {
+          this.vx = moveToward(this.vx, 0, 16 * dt);
+        }
+      }
+    }
+    this.vy = Math.max(-22, this.vy - 30 * dt);
+    stepBody(world, this, dt, { usePlatforms: false, minX: 2.2, maxX: WORLD_W - 2.2 });
+
+    if (!player.dead && Math.abs(player.x - this.x) < 0.8 && Math.abs(player.centerY - (this.y + 0.36)) < 0.8) {
+      player.takeDamage(this.contactDamage, this.x);
+    }
+
+    // Visuals
+    this.squash = Math.max(0, this.squash - dt * 5);
+    this.group.position.set(this.x, this.y, 0.94);
+    const bob = this.grounded ? Math.abs(Math.sin(time * 3.0 + this.phase)) * 0.02 : 0.05;
+    this.bodyGroup.position.y = this.bodyBaseZ + bob;
+    const wind = this.windup > 0 ? clamp((0.5 - this.windup) / 0.5, 0, 1) : 0;
+    this.bodyGroup.scale.set(1 + this.squash * 0.12, 1 - this.squash * 0.16 + wind * 0.05, 1 - wind * 0.14);
+    const targetRotY = this.facing > 0 ? 0.24 : -0.24;
+    this.bodyGroup.rotation.y = lerp(this.bodyGroup.rotation.y, targetRotY, 1 - Math.exp(-dt * 9));
+    this.eyeMat.emissiveIntensity = this.windup > 0 ? this.baseEyeIntensity + 1.2 + Math.sin(time * 34) * 1.3 : this.baseEyeIntensity;
+    if (this.shadowMesh) {
+      (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = this.grounded ? 0.65 : 0.3;
+    }
+  }
+
+  private updateWisp(dt: number, time: number, ctx: EnemyContext): void {
+    const player = ctx.player;
+    const dx = player.centerX - this.x;
+    const dy = player.centerY - this.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const minX = Math.max(2.6, this.homeX - 5.5);
+    const maxX = Math.min(ARENA_LEFT - 0.6, this.homeX + 5.5);
+    const floor = ctx.world.floorBelow(this.x, this.y + 0.5, 14) ?? this.y - 1.6;
+    const hoverY = floor + 2.15 + Math.sin(time * 1.6 + this.phase) * 0.35;
+
+    let tx = 0;
+    let ty = (hoverY - this.y) * 1.5;
+    if (!player.dead && dist < 13) {
+      const prefer = 5.2;
+      if (dist < prefer - 1.2) { tx = (-dx / dist) * 2.2; ty += (-dy / dist) * 1.0; }
+      else if (dist > prefer + 1.6) { tx = (dx / dist) * 2.3; ty += (dy / dist) * 1.0; }
+      tx += Math.cos(time * 0.9 + this.phase) * 0.7;
+      this.facing = dx >= 0 ? 1 : -1;
+    } else {
+      tx = clamp((this.homeX - this.x) * 0.9, -1.3, 1.3);
+    }
+    this.vx += (tx - this.vx) * Math.min(1, dt * 2.2);
+    this.vy += (ty - this.vy) * Math.min(1, dt * 2.4);
+    const sp = Math.hypot(this.vx, this.vy);
+    if (sp > 3.4) { this.vx = (this.vx / sp) * 3.4; this.vy = (this.vy / sp) * 3.4; }
+    this.x = clamp(this.x + this.vx * dt, minX, maxX);
+    this.y = clamp(this.y + this.vy * dt, 6, 40);
+    this.grounded = false;
+
+    // Casting
+    if (this.windup > 0) {
+      this.windup -= dt;
+      if (this.windup <= 0) {
+        this.windup = 0;
+        const sx = this.x + this.facing * 0.34;
+        const sy = this.y + 0.05;
+        const ax = player.centerX - sx;
+        const ay = player.centerY - sy;
+        const len = Math.hypot(ax, ay) || 1;
+        const speed = 5.4;
+        ctx.spawnProjectile('wispbolt', sx, sy, (ax / len) * speed, (ay / len) * speed);
+        ctx.audio.sfx('shoot');
+        ctx.fx.ring(sx, sy, '#b79cff', 0.9, 0.3, 0.8);
+        this.flash = 0.08;
+      }
+    } else if (!player.dead && dist < 11.5 && hasLineOfSight(ctx, this.x, this.y, player.centerX, player.centerY)) {
+      this.attackTimer -= dt;
+      if (this.attackTimer <= 0) {
+        this.attackTimer = 3.1 + Math.random() * 0.5;
+        this.windup = 0.55;
+        ctx.fx.ring(this.x, this.y, '#b79cff', 1.15, 0.35, 0.7);
+      }
+    } else if (this.attackTimer > 0) {
+      this.attackTimer = Math.max(0.7, this.attackTimer - dt);
+    }
+
+    if (!player.dead && Math.hypot(player.centerX - this.x, player.centerY - this.y) < 0.74) {
+      player.takeDamage(this.contactDamage, this.x);
+    }
+
+    this.trailTimer -= dt;
+    if (this.trailTimer <= 0) {
+      this.trailTimer = 0.09;
+      ctx.fx.trail(this.x + (Math.random() - 0.5) * 0.35, this.y - 0.15 + (Math.random() - 0.5) * 0.3, '#9c7dff', 0.2, 0.35);
+    }
+
+    this.group.position.set(this.x, this.y, 1.06);
+    this.bodyGroup.position.y = Math.sin(time * 2.4 + this.phase) * 0.08;
+    this.bodyGroup.rotation.z = Math.sin(time * 1.9 + this.phase) * 0.08;
+    if (this.rotor) this.rotor.rotation.y += dt * 2.6;
+    if (this.glow) {
+      (this.glow.material as THREE.SpriteMaterial).opacity = 0.38 + 0.14 * Math.sin(time * 5 + this.phase) + (this.windup > 0 ? 0.28 : 0);
+    }
+    this.eyeMat.emissiveIntensity = this.baseEyeIntensity + (this.windup > 0 ? 1.0 + Math.sin(time * 30) * 0.9 : 0);
+  }
+
+  private updateBramble(dt: number, time: number, ctx: EnemyContext): void {
+    const player = ctx.player;
+    const world = ctx.world;
+    const dx = player.centerX - this.x;
+    const dy = player.centerY - (this.y + 0.38);
+    const distX = Math.abs(dx);
+    if (this.chargeCooldown > 0) this.chargeCooldown = Math.max(0, this.chargeCooldown - dt);
+
+    let charging = false;
+    if (this.chargeState === 1) {
+      // Wind-up: brace, flash, then launch.
+      this.chargeTimer -= dt;
+      this.vx = moveToward(this.vx, 0, 30 * dt);
+      if (this.chargeTimer <= 0) {
+        this.chargeState = 2;
+        this.chargeTimer = 0.85;
+        this.facing = this.chargeDir;
+        this.vx = this.chargeDir * 10.6;
+        ctx.fx.ring(this.x, this.y + 0.35, '#ffb14a', 1.8, 0.3, 0.85);
+        ctx.audio.sfx('dash');
+      }
+    } else if (this.chargeState === 2) {
+      charging = true;
+      this.chargeTimer -= dt;
+      this.vx = this.chargeDir * 10.6;
+      this.trailTimer -= dt;
+      if (this.trailTimer <= 0) {
+        this.trailTimer = 0.05;
+        ctx.fx.trail(this.x - this.chargeDir * 0.4, this.y + 0.18, '#d9a25c', 0.26, 0.32);
+      }
+      if (this.chargeTimer <= 0) {
+        this.chargeState = 3;
+        this.chargeTimer = 0.7;
+      }
+    } else if (this.chargeState === 3) {
+      this.chargeTimer -= dt;
+      this.vx = moveToward(this.vx, 0, 26 * dt);
+      if (this.chargeTimer <= 0) {
+        this.chargeState = 0;
+        this.chargeCooldown = 1.1;
+      }
+    } else if (this.grounded) {
+      const seesPlayer = !player.dead && distX < 11 && Math.abs(dy) < 3.6;
+      if (seesPlayer && this.chargeCooldown <= 0) {
+        this.chargeState = 1;
+        this.chargeDir = dx >= 0 ? 1 : -1;
+        this.facing = this.chargeDir;
+        this.chargeTimer = 0.62;
+        this.vx = 0;
+        ctx.fx.ring(this.x, this.y + 0.35, '#ffb14a', 1.6, 0.5, 0.85);
+        ctx.fx.number(this.x, this.y + 1.35, '!', '#ffb14a', 0.62);
+        ctx.audio.sfx('click');
+      } else if (seesPlayer) {
+        this.facing = dx >= 0 ? 1 : -1;
+        this.vx = moveToward(this.vx, this.facing * 1.8, 14 * dt);
+      } else {
+        if (Math.abs(this.x - this.homeX) > 2.6) this.patrolDir = this.homeX > this.x ? 1 : -1;
+        if (world.solidRect(this.x + this.patrolDir * 0.7 - 0.4, this.y + 0.12, 0.8, 0.5)) this.patrolDir *= -1;
+        this.vx = moveToward(this.vx, this.patrolDir * 0.9, 10 * dt);
+        this.facing = this.patrolDir >= 0 ? 1 : -1;
+      }
+    }
+
+    this.vy = Math.max(-22, this.vy - 30 * dt);
+    const blocked = stepBody(world, this, dt, { usePlatforms: false, minX: 2.2, maxX: WORLD_W - 2.2 });
+
+    // A charge ends early against a wall or tree.
+    if (charging && blocked) {
+      this.chargeState = 3;
+      this.chargeTimer = 1.0;
+      this.vx = -this.chargeDir * 2.4;
+      const ix = this.x + this.chargeDir * this.hw;
+      ctx.fx.burst(ix, this.y + 0.45, { count: 10, colors: ['#d9b68c', '#8a6a4a', '#ffffff'], speed: 4, life: 0.35, size: 0.18, gravity: 5 });
+      ctx.audio.sfx('land');
+    }
+
+    if (!player.dead && Math.abs(player.x - this.x) < 0.9 && Math.abs(player.centerY - (this.y + 0.4)) < 0.88) {
+      player.takeDamage(this.contactDamage, this.x);
+    }
+
+    // Visuals
+    if (this.chargeState === 1 && Math.floor(this.chargeTimer * 12) % 2 === 0) this.flash = Math.max(this.flash, 0.03);
+    this.squash = Math.max(0, this.squash - dt * 5);
+    this.group.position.set(this.x, this.y, 0.9);
+    const bob = this.grounded ? Math.abs(Math.sin(time * 2.6 + this.phase)) * 0.02 : 0.06;
+    this.bodyGroup.position.y = this.bodyBaseZ + bob;
+    this.bodyGroup.scale.set(1 + this.squash * 0.12, 1 - this.squash * 0.14, 1);
+    const lean = this.chargeState === 2 ? 0.16 * this.chargeDir : this.chargeState === 1 ? -0.1 * this.chargeDir : 0;
+    this.bodyGroup.rotation.z = lerp(this.bodyGroup.rotation.z, lean, 1 - Math.exp(-dt * 10));
+    const targetRotY = this.facing > 0 ? 0.18 : -0.18;
+    this.bodyGroup.rotation.y = lerp(this.bodyGroup.rotation.y, targetRotY, 1 - Math.exp(-dt * 8));
+    this.eyeMat.emissiveIntensity = this.chargeState === 1
+      ? this.baseEyeIntensity + 0.9 + Math.sin(time * 36) * 1.5
+      : this.baseEyeIntensity;
+    if (this.shadowMesh) {
+      (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = this.grounded ? 0.7 : 0.35;
     }
   }
 
