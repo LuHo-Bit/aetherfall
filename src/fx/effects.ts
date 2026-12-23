@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getSoftTexture, getRingTexture, makeCanvas, texFromCanvas } from '../world/textures';
+import { getSoftTexture, getRingTexture, getWellTexture, makeCanvas, texFromCanvas } from '../world/textures';
 
 interface Particle {
   x: number; y: number; z: number;
@@ -77,6 +77,12 @@ export class Effects {
   private numbers: NumberEffect[] = [];
   private pxPerUnit = 50;
   private tmpColor = new THREE.Color();
+  private wellGroup = new THREE.Group();
+  private wellCore!: THREE.Sprite;
+  private wellRingOuter!: THREE.Sprite;
+  private wellRingInner!: THREE.Sprite;
+  private wellTime = 0;
+  private wellMoteTimer = 0;
 
   constructor(scene: THREE.Scene) {
     const geo = new THREE.BufferGeometry();
@@ -155,7 +161,65 @@ export class Effects {
       this.group.add(mesh);
       this.beams.push({ mesh, mat, active: false, age: 0, dur: 0.18, width: 0.1 });
     }
+    // Gravity Well hazard (Astral Scar): a dark orb with two pulsing magenta rings.
+    // The orb sits just behind the player (z 1.05) and the rings in front, so a dragged player
+    // reads as a silhouette against the well.
+    const wellCoreMat = new THREE.SpriteMaterial({
+      map: getWellTexture(), transparent: true, depthWrite: false, depthTest: true, toneMapped: false,
+    });
+    this.wellCore = new THREE.Sprite(wellCoreMat);
+    this.wellCore.position.z = 0.9;
+    this.wellGroup.add(this.wellCore);
+    const makeWellRing = (color: string, opacity: number, z: number): THREE.Sprite => {
+      const mat = new THREE.SpriteMaterial({
+        map: ringTex, color, transparent: true, opacity,
+        blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, toneMapped: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.z = z;
+      this.wellGroup.add(sprite);
+      return sprite;
+    };
+    this.wellRingOuter = makeWellRing('#ff8cec', 0.6, 1.8);
+    this.wellRingInner = makeWellRing('#ffc4f6', 0.7, 2.0);
+    this.wellGroup.visible = false;
+    scene.add(this.wellGroup);
     scene.add(this.group);
+  }
+
+  // Shows and animates the gravity well while the Astral Scar hazard is open.
+  showGravityWell(x: number, y: number, dt: number): void {
+    if (!this.wellGroup.visible) {
+      this.wellGroup.visible = true;
+      this.wellTime = 0;
+      this.wellMoteTimer = 0;
+    }
+    this.wellTime += dt;
+    const t = this.wellTime;
+    this.wellGroup.position.set(x, y, 0);
+    const core = 2.15 + Math.sin(t * 6.0) * 0.12;
+    this.wellCore.scale.set(core, core, 1);
+    const outer = 2.9 + Math.sin(t * 3.3) * 0.4;
+    this.wellRingOuter.scale.set(outer, outer, 1);
+    this.wellRingOuter.material.opacity = 0.55 + Math.sin(t * 3.3 + 0.8) * 0.2;
+    const inner = 1.55 + Math.sin(t * 4.6 + 1.3) * 0.22;
+    this.wellRingInner.scale.set(inner, inner, 1);
+    this.wellRingInner.material.opacity = 0.62 + Math.sin(t * 4.6) * 0.2;
+    // Motes spiral inward so the pull has a visible direction.
+    this.wellMoteTimer -= dt;
+    if (this.wellMoteTimer <= 0) {
+      this.wellMoteTimer = 0.06;
+      const a = Math.random() * Math.PI * 2;
+      const r = 2.4 + Math.random() * 1.4;
+      this.burst(x + Math.cos(a) * r, y + Math.sin(a) * r, {
+        count: 1, colors: ['#ff8cec', '#ffd0f6', '#b06aff'], speed: 2.4, speedMin: 1.8,
+        angle: a + Math.PI, spread: 0.3, life: 0.7, size: 0.2, drag: 0.15, z: 1.85,
+      });
+    }
+  }
+
+  hideGravityWell(): void {
+    if (this.wellGroup.visible) this.wellGroup.visible = false;
   }
 
   setPxPerUnit(px: number): void {
@@ -368,6 +432,7 @@ export class Effects {
   }
 
   clear(): void {
+    this.hideGravityWell();
     this.particles.length = 0;
     for (const r of this.rings) { r.active = false; r.sprite.visible = false; }
     for (const b of this.beams) { b.active = false; b.mesh.visible = false; }

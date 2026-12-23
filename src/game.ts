@@ -1546,6 +1546,7 @@ export class Game {
     this.hazardDamageTimer = 0;
     this.hazardFxTimer = 0;
     this.gravityWell = null;
+    this.fx.hideGravityWell();
   }
 
   // Teleports between a surface Sky Gate and its Zenith landing island (Descent Rune returns).
@@ -1584,6 +1585,8 @@ export class Game {
   // and the Astral Scar opens a Gravity Well that drags the player toward it.
   private updateHazards(dt: number, control: boolean): void {
     const p = this.player;
+    // Hidden by default; the gravity branch below shows it again for as long as the well is open.
+    this.fx.hideGravityWell();
     const area = this.computeArea(p.x, p.y);
     const b = biomeById(area.biome);
     const eligible = area.band === 'surface' && b.hazard !== null && control && !p.dead && !this.boss.isFightActive();
@@ -1638,7 +1641,8 @@ export class Game {
     const row = yToRow(p.y + 0.9);
     const sheltered = this.world.hasRoof(col, row, 6);
     this.hazardFxTimer -= dt;
-    const emit = this.hazardFxTimer <= 0;
+    // The gravity well animates itself; only the particle hazards use this emit timer.
+    const emit = kind !== 'gravity' && this.hazardFxTimer <= 0;
     if (emit) this.hazardFxTimer = kind === 'blizzard' ? 0.05 : 0.09;
     if (kind === 'sandstorm') {
       if (emit) this.fx.trail(p.x - this.hazardWindDir * (1.5 + Math.random() * 3), p.y + Math.random() * 1.8, '#ffc46b', 0.2, 0.45);
@@ -1675,6 +1679,7 @@ export class Game {
       if (emit) this.fx.trail(p.x - this.hazardWindDir * (2 + Math.random() * 3), p.y + Math.random() * 2, '#dff2ff', 0.18, 0.4);
     } else if (kind === 'gravity' && this.gravityWell) {
       const g = this.gravityWell;
+      this.fx.showGravityWell(g.x, g.y, dt);
       const dx = g.x - p.x;
       const dy = g.y - p.centerY;
       const d = Math.hypot(dx, dy);
@@ -1685,7 +1690,6 @@ export class Game {
         p.vx = clamp(p.vx + (dx / d) * 190 * pull * dt, -13, 13);
         p.vy = clamp(p.vy + (dy / d) * 110 * pull * dt, -14, 11);
       }
-      if (emit) this.fx.trail(g.x + (Math.random() - 0.5) * 2.2, g.y + (Math.random() - 0.5) * 2.2, '#ff8cec', 0.24, 0.45);
     }
   }
 

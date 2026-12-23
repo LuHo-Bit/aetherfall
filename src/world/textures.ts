@@ -1148,6 +1148,24 @@ export function getRingTexture(): THREE.CanvasTexture {
   return ringTex;
 }
 
+// Soft dark orb with a magenta rim for the Astral Scar gravity well.
+let wellTex: THREE.CanvasTexture | null = null;
+export function getWellTexture(): THREE.CanvasTexture {
+  if (wellTex) return wellTex;
+  const { canvas, ctx } = makeCanvas(128, 128);
+  const g = ctx.createRadialGradient(64, 64, 3, 64, 64, 64);
+  g.addColorStop(0, 'rgba(5, 2, 14, 1)');
+  g.addColorStop(0.36, 'rgba(16, 6, 40, 0.98)');
+  g.addColorStop(0.5, 'rgba(74, 26, 128, 0.88)');
+  g.addColorStop(0.62, 'rgba(255, 120, 232, 0.62)');
+  g.addColorStop(0.8, 'rgba(255, 150, 240, 0.2)');
+  g.addColorStop(1, 'rgba(255, 150, 240, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  wellTex = texFromCanvas(canvas, { mipmaps: false });
+  return wellTex;
+}
+
 let crackTex: THREE.CanvasTexture | null = null;
 export function getCrackTexture(): THREE.CanvasTexture {
   if (crackTex) return crackTex;
