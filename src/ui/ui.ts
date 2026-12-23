@@ -65,7 +65,7 @@ const HELP_HTML = `
       <div class="help-section">
         <h4>Controls</h4>
         <div class="help-row"><span>Move</span><span class="keys"><span class="key">A</span><span class="key">D</span><span>or</span><span class="key">←</span><span class="key">→</span></span></div>
-        <div class="help-row"><span>Jump / Double Jump</span><span class="keys"><span class="key">Space</span><span class="key">W</span><span class="key">↑</span></span></div>
+        <div class="help-row"><span>Jump / Double Jump (hold for a higher jump)</span><span class="keys"><span class="key">Space</span><span class="key">W</span><span class="key">↑</span></span></div>
         <div class="help-row"><span>Drop through platforms</span><span class="keys"><span class="key">S</span><span>+</span><span class="key">Space</span></span></div>
         <div class="help-row"><span>Aether Dash (i-frames)</span><span class="keys"><span class="key">Shift</span></span></div>
         <div class="help-row"><span>Use held item / attack</span><span class="keys"><span class="key">LMB</span></span></div>

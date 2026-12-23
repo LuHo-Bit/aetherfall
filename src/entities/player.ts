@@ -18,6 +18,10 @@ const RUN_SPEED = 6.4;
 const GRAVITY = 34;
 const JUMP_VEL = 15.2;
 const DOUBLE_JUMP_VEL = 14.4;
+// Releasing jump early cuts the rise to JUMP_CUT_VEL, so a short tap jumps lower than a held jump.
+const JUMP_CUT_VEL = 5.4;
+// Hold time that reaches full height on the ground; the cut follows gravity so it feels the same in low gravity.
+const JUMP_FULL_HOLD = (JUMP_VEL - JUMP_CUT_VEL) / GRAVITY;
 const MAX_FALL = 24;
 const DASH_SPEED = 21;
 const DASH_TIME = 0.16;
@@ -672,7 +676,6 @@ export class Player {
     else this.coyote = Math.max(0, this.coyote - dt);
     if (jumpPressed) this.jumpBuffer = 0.12;
     else this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
-    if (!jumpHeld) this.jumpCutArmed = false;
 
     if (canControl && this.jumpBuffer > 0 && this.dashTimer <= 0) {
       if (jumpPressed && downHeld && this.grounded && this.onPlatform) {
@@ -689,7 +692,9 @@ export class Player {
         this.coyote = 0;
         this.jumpBuffer = 0;
         this.jumpsUsed = 1;
-        this.jumpCutArmed = true;
+        // Only a dry jump that is still held when it fires can be cut short. A buffered or coyote
+        // jump whose key was already released keeps its full height.
+        this.jumpCutArmed = jumpHeld && !inWater && !inMagma;
         this.dropTimer = 0;
         this.audio.sfx('jump');
         this.fx.burst(this.x, this.y + 0.05, { count: 5, colors: ['#a9fbff', '#ffffff'], speed: 2.4, life: 0.32, size: 0.14, angle: Math.PI / 2, spread: 2.6, gravity: 2 });
@@ -697,29 +702,32 @@ export class Player {
         // One heavy kick out of the magma pool: about one tile above the surface.
         this.vy = 17;
         this.jumpBuffer = 0;
-        this.jumpCutArmed = true;
+        this.jumpCutArmed = false;
         this.audio.sfx('jump');
       } else if (inWater) {
         // Hop out of the water: enough lift to clear a one-tile bank.
         this.vy = 12.5;
         this.jumpBuffer = 0;
-        this.jumpCutArmed = true;
+        this.jumpCutArmed = false;
         this.audio.sfx('jump');
       } else if (hasDoubleJump && this.jumpsUsed < 2) {
         this.vy = DOUBLE_JUMP_VEL;
         this.jumpsUsed = 2;
         this.jumpBuffer = 0;
-        this.jumpCutArmed = true;
+        this.jumpCutArmed = jumpHeld;
         this.audio.sfx('doubleJump');
         this.fx.ring(this.x, this.y + 0.2, '#ffcf6b', 1.3, 0.38, 0.8);
         this.fx.burst(this.x, this.y + 0.1, { count: 12, colors: ['#ffcf6b', '#7ff7ff', '#ffffff'], speed: 4.2, life: 0.4, size: 0.17, angle: -Math.PI / 2, spread: 2.2, gravity: 3 });
       }
     }
 
-    // Variable jump height: release early to cut the jump short.
-    if (this.jumpCutArmed && !jumpHeld && this.vy > 5.4) {
-      this.vy = 5.4;
+    // Variable jump height: releasing jump early cuts the rise, so a short tap jumps lower. The cut
+    // speed follows gravity, so a held jump reaches full height after the same ~0.3 s in the low
+    // gravity Zenith as on the ground.
+    if (this.jumpCutArmed && !jumpHeld) {
       this.jumpCutArmed = false;
+      const cut = Math.max(0, JUMP_VEL - JUMP_FULL_HOLD * (lowGrav ? GRAVITY * 0.45 : GRAVITY));
+      if (this.vy > cut) this.vy = cut;
     }
 
     // Dash start

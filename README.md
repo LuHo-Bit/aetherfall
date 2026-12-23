@@ -43,7 +43,7 @@ A playable vertical-slice prototype of **Aetherfall**, built with **Three.js**, 
 | Action | Input |
 | --- | --- |
 | Move | `A` / `D` or `←` / `→` |
-| Jump (double jump after Thrusters) | `Space`, `W` or `↑` |
+| Jump (hold for a higher jump; double jump after Thrusters) | `Space`, `W` or `↑` |
 | Drop through a platform | `S` + `Space` |
 | Aether Dash (0.24 s invulnerability) | `Shift` |
 | Attack / use the held item | Left mouse button |
