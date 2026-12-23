@@ -1367,7 +1367,7 @@ export class Game {
     }
 
     // Magma burns on contact (i-frames set the rate); surface hazards run on their own timers.
-    if (!p.dead && control && (this.world.isMagmaAt(p.x, p.y + 0.3) || this.world.isMagmaAt(p.x, p.centerY))) {
+    if (!p.dead && control && (this.world.isMagmaAt(p.x, p.y + 0.12) || this.world.isMagmaAt(p.x, p.centerY))) {
       const res = p.takeDamage(hasRelic(state.relics, 'cinderBand') ? 5 : 10, p.x);
       if (res === 'hit' || res === 'dead') {
         this.fx.burst(p.x, p.y + 0.4, { count: 10, colors: ['#ffb14a', '#ff6a2a', '#ffffff'], speed: 5, life: 0.5, size: 0.18, gravity: -2 });

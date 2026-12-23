@@ -401,6 +401,14 @@ export class AudioEngine {
       case 'land':
         this.noise(0.08, 0.08, 'lowpass', 360, { to: 120 });
         break;
+      case 'splash':
+        this.noise(0.26, 0.16, 'bandpass', 1100, { to: 360, q: 0.7 });
+        this.tone(210, 0.18, 'sine', 0.07, { to: 80 });
+        break;
+      case 'sizzle':
+        this.noise(0.34, 0.13, 'highpass', 2600, { to: 900, attack: 0.02 });
+        this.tone(110, 0.22, 'sawtooth', 0.05, { to: 55, cutoff: 420 });
+        break;
       case 'swing':
         this.noise(0.15, 0.13, 'bandpass', 1500, { to: 420, q: 0.9 });
         this.tone(330, 0.1, 'triangle', 0.035, { to: 190 });

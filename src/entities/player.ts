@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Input } from '../core/input';
 import type { AudioEngine } from '../core/audio';
 import type { Effects } from '../fx/effects';
-import type { World } from '../world/world';
+import type { LiquidInfo, World } from '../world/world';
 import {
   WORLD_W, clamp, lerp, easeOutCubic, easeInOutQuad,
 } from '../core/types';
@@ -22,6 +22,12 @@ const MAX_FALL = 24;
 const DASH_SPEED = 21;
 const DASH_TIME = 0.16;
 const DASH_COOLDOWN = 0.72;
+// Water buoyancy (tiles/s²) at full submersion. Gravity in water is 0.3 × GRAVITY, so the body
+// floats with its feet about 0.37 tiles under the surface.
+const BUOYANCY = 24;
+// The feet may rise this far above a liquid surface and still count as inside it. Without this band,
+// treading at the surface flips between wet and dry every few frames (splash and sound spam).
+const LIQUID_EXIT_BAND = 0.45;
 const ATTACK_DUR = 0.4;
 const HURT_INVULN = 0.85;
 const SWORD_REST = -2.25;
@@ -70,6 +76,10 @@ export class Player {
   private jumpCutArmed = false;
   private jumpHeldPrev = false;
   private wasGroundedPrev = false;
+  // Liquid feedback: the liquid the body was last in, and the ripple/ember emit timer.
+  private liquidKind: 'water' | 'magma' | null = null;
+  private liquidSurfaceY: number | null = null;
+  private liquidFxTimer = 0;
 
   // Combat / tools
   private attackTimer = 0;
@@ -390,6 +400,7 @@ export class Player {
     this.blinkTimer = 0;
     this.dashTimer = 0; this.dashIFrames = 0; this.dashCooldown = 0;
     this.dropTimer = 0; this.coyote = 0; this.jumpBuffer = 0; this.jumpsUsed = 0;
+    this.liquidKind = null; this.liquidSurfaceY = null; this.liquidFxTimer = 0;
     this.attackTimer = 0; this.attackCooldown = 0; this.swingHitDone = true; this.swingReady = false;
     this.toolSwingT = 1;
     this.grounded = false; this.onPlatform = false;
@@ -583,8 +594,18 @@ export class Player {
     const wasGrounded = this.grounded;
     const fallSpeed = this.vy;
     const speed = RUN_SPEED * speedMult;
-    // Environmental movement: water slows and buoys the player, ice is slick, the Zenith has low gravity.
-    const inWater = world.isWaterAt(this.x, this.y + 0.34) || world.isWaterAt(this.x, this.centerY);
+    // Environmental movement: water floats and slows the player, magma is thick, ice is slick and the
+    // Zenith has low gravity. Both liquids are sampled at the feet, then at the body centre. Once wet,
+    // the feet may rise a little above the surface and still count as inside (no surface chatter).
+    let liquid = world.liquidInfo(this.x, this.y + 0.12) ?? world.liquidInfo(this.x, this.centerY);
+    if (!liquid && this.liquidKind && this.liquidSurfaceY !== null && this.y <= this.liquidSurfaceY + LIQUID_EXIT_BAND) {
+      const column = world.liquidInfo(this.x, this.liquidSurfaceY - 0.05);
+      if (column && column.kind === this.liquidKind) liquid = column;
+    }
+    const inWater = liquid?.kind === 'water';
+    const inMagma = liquid?.kind === 'magma';
+    // How much of the body sits under the liquid surface (0 = at the surface, 1 = fully under).
+    const sub = liquid ? clamp((liquid.surfaceY - this.y) / this.h, 0, 1) : 0;
     const lowGrav = isZenithPosition(this.x, this.y);
     // The Rimeglass Charm relic keeps the player's boots from slipping on ice.
     const slippery = !noSlip && this.grounded && world.isSlipperyAt(this.x, this.y);
@@ -625,13 +646,16 @@ export class Player {
         this.vx = this.dashDir * speed * 0.7;
       }
     } else {
-      const targetSpeed = axis * speed * (inWater ? 0.72 : 1);
-      const accel = inWater ? 40 : slippery ? 22 : 78;
-      const decel = inWater ? 28 : slippery ? 9 : 70;
+      // Liquids drag sideways too: water slows the body, thick magma slows it more.
+      const targetSpeed = axis * speed * (inMagma ? 0.5 : inWater ? 0.72 : 1);
+      const accel = inMagma ? 30 : inWater ? 46 : slippery ? 22 : 78;
+      const decel = inMagma ? 40 : inWater ? 34 : slippery ? 9 : 70;
+      const airAccel = inMagma ? 18 : inWater ? 36 : 46;
+      const airDecel = inMagma ? 24 : inWater ? 22 : 18;
       if (axis !== 0) {
-        this.vx = moveToward(this.vx, targetSpeed, (this.grounded ? accel : 46) * dt);
+        this.vx = moveToward(this.vx, targetSpeed, (this.grounded ? accel : airAccel) * dt);
       } else {
-        this.vx = moveToward(this.vx, 0, (this.grounded ? decel : 18) * dt);
+        this.vx = moveToward(this.vx, 0, (this.grounded ? decel : airDecel) * dt);
       }
     }
 
@@ -658,8 +682,8 @@ export class Player {
         this.onPlatform = false;
         this.jumpBuffer = 0;
       } else if (this.grounded || this.coyote > 0) {
-        // A jump out of water is capped; holding jump in water rises steadily instead.
-        this.vy = inWater ? 6.2 : JUMP_VEL;
+        // Liquid jumps are weak; holding jump in water rises steadily instead.
+        this.vy = inMagma ? 17 : inWater ? 8 : JUMP_VEL;
         this.grounded = false;
         this.onPlatform = false;
         this.coyote = 0;
@@ -669,9 +693,15 @@ export class Player {
         this.dropTimer = 0;
         this.audio.sfx('jump');
         this.fx.burst(this.x, this.y + 0.05, { count: 5, colors: ['#a9fbff', '#ffffff'], speed: 2.4, life: 0.32, size: 0.14, angle: Math.PI / 2, spread: 2.6, gravity: 2 });
+      } else if (inMagma) {
+        // One heavy kick out of the magma pool: about one tile above the surface.
+        this.vy = 17;
+        this.jumpBuffer = 0;
+        this.jumpCutArmed = true;
+        this.audio.sfx('jump');
       } else if (inWater) {
         // Hop out of the water: enough lift to clear a one-tile bank.
-        this.vy = 9.6;
+        this.vy = 12.5;
         this.jumpBuffer = 0;
         this.jumpCutArmed = true;
         this.audio.sfx('jump');
@@ -707,13 +737,34 @@ export class Player {
       this.fx.burst(this.x, this.y + 0.45, { count: 10, colors: ['#7ff7ff', '#c7ffff', '#ffffff'], speed: 4, life: 0.35, size: 0.2, angle: this.dashDir > 0 ? Math.PI : 0, spread: 1.4 });
     }
 
-    // Gravity (suspended during dash). Water buoys, the Zenith lowers gravity.
+    // Gravity (suspended during dash). Water is buoyant: the deeper the body sits, the harder the
+    // water pushes it back to the surface, and it bobs there. Hold S to dive, hold jump to swim up.
+    // Magma is thick: heavy drag and a slow sink, with only a weak stroke from holding jump.
     if (this.dashTimer <= 0) {
-      const grav = inWater ? GRAVITY * 0.3 : lowGrav ? GRAVITY * 0.45 : GRAVITY;
-      const maxFall = inWater ? 4.5 : lowGrav ? 14 : MAX_FALL;
-      this.vy = Math.max(-maxFall, this.vy - grav * dt);
-      if (inWater && jumpHeld && canControl && this.vy < 3.6) {
-        this.vy = Math.min(3.6, this.vy + 30 * dt);
+      if (inMagma) {
+        this.vy = Math.max(-3.2, this.vy - GRAVITY * 0.5 * dt);
+        this.vy *= Math.exp(-2.2 * dt);
+        if (canControl && jumpHeld && sub > 0 && this.vy < 2.4) {
+          this.vy = Math.min(2.4, this.vy + 26 * dt);
+        }
+      } else if (inWater) {
+        this.vy = Math.max(-4.5, this.vy - GRAVITY * 0.3 * dt);
+        if (canControl && sub > 0 && downHeld) {
+          // Dive: push down against the buoyancy.
+          this.vy = Math.max(-5.2, this.vy - 34 * dt);
+        } else if (sub > 0 && this.vy < 4.6) {
+          // Only push up to the float speed: a hop or a hurt launch keeps its own speed.
+          this.vy = Math.min(4.6, this.vy + BUOYANCY * sub * dt);
+        }
+        this.vy *= Math.exp(-4.2 * dt);
+        // Swimmers hold jump to rise while under the surface; it gives no lift once they break it.
+        if (jumpHeld && canControl && sub > 0 && this.vy < 3.6) {
+          this.vy = Math.min(3.6, this.vy + 30 * dt);
+        }
+      } else {
+        const grav = lowGrav ? GRAVITY * 0.45 : GRAVITY;
+        const maxFall = lowGrav ? 14 : MAX_FALL;
+        this.vy = Math.max(-maxFall, this.vy - grav * dt);
       }
     }
 
@@ -725,10 +776,13 @@ export class Player {
     });
 
     // Landing feedback
-    if (!wasGrounded && this.grounded && fallSpeed < -8.5 && !inWater) {
+    if (!wasGrounded && this.grounded && fallSpeed < -8.5 && !inWater && !inMagma) {
       this.audio.sfx('land');
       this.fx.burst(this.x, this.y + 0.04, { count: 7, colors: ['#b5d8d8', '#7bd6cb', '#ffffff'], speed: 2.6, life: 0.32, size: 0.17, angle: Math.PI, spread: Math.PI, gravity: 4 });
     }
+
+    // Liquid feedback: splashes on entry and exit, bubbles while swimming and embers in magma.
+    this.updateLiquidFx(dt, liquid, fallSpeed);
 
     // Run phase drives leg and cape motion.
     if (this.grounded && Math.abs(this.vx) > 0.4) {
@@ -742,6 +796,55 @@ export class Player {
     void this.wasGroundedPrev;
     void this.wasGroundedPrev;
     this.updateVisual(dt);
+  }
+
+  // Splashes, ripples, bubbles and embers for the liquids the body moves through.
+  private updateLiquidFx(dt: number, now: LiquidInfo | null, fallSpeed: number): void {
+    const kind = now ? now.kind : null;
+    // On the way out, drop the splash at the surface the body just left.
+    const surf = now ? now.surfaceY : (this.liquidSurfaceY ?? this.y);
+    const was = this.liquidKind;
+    this.liquidFxTimer -= dt;
+    if (kind !== was) {
+      if (kind === 'water') {
+        const power = clamp(-fallSpeed / 14, 0.25, 1);
+        this.fx.ring(this.x, surf, '#bfeaff', 0.7 + power * 0.9, 0.38, 0.75);
+        this.fx.burst(this.x, surf, { count: 8 + Math.round(power * 10), colors: ['#bfeaff', '#ffffff', '#5fb8e8'], speed: 2.6 + power * 3.4, life: 0.45, size: 0.16, angle: Math.PI / 2, spread: 2.1, gravity: 14 });
+        this.audio.sfx('splash');
+        this.liquidFxTimer = 0.2;
+      } else if (kind === 'magma') {
+        this.fx.ring(this.x, surf, '#ff9a4a', 1.1, 0.35, 0.8);
+        this.fx.burst(this.x, surf, { count: 12, colors: ['#ffb14a', '#ff6a2a', '#fff0b0'], speed: 4, life: 0.5, size: 0.18, angle: Math.PI / 2, spread: 2.2, gravity: -3 });
+        this.audio.sfx('sizzle');
+        this.liquidFxTimer = 0.2;
+      } else if (was === 'water') {
+        if (this.vy > 1.5) {
+          this.fx.burst(this.x, surf, { count: 7, colors: ['#bfeaff', '#ffffff', '#5fb8e8'], speed: 2.6, life: 0.35, size: 0.15, angle: Math.PI / 2, spread: 2, gravity: 14 });
+          this.audio.sfx('splash');
+        }
+      } else if (was === 'magma') {
+        this.fx.burst(this.x, surf, { count: 6, colors: ['#ffb14a', '#ffe08a'], speed: 2.4, life: 0.4, size: 0.15, angle: Math.PI / 2, spread: 1.8, gravity: -2 });
+      }
+      this.liquidKind = kind;
+    }
+    if (now) this.liquidSurfaceY = now.surfaceY;
+    if (this.liquidFxTimer > 0) return;
+    if (kind === 'water') {
+      this.liquidFxTimer = 0.22;
+      const moving = Math.abs(this.vx) > 1.2 || Math.abs(this.vy) > 1.2;
+      if (moving) {
+        // Bubbles trail the body while it swims or bobs.
+        this.fx.burst(this.x + (Math.random() - 0.5) * 0.4, this.y + 0.15, { count: 1, colors: ['#dff6ff', '#9fe4ff'], speed: 1.4, life: 0.5, size: 0.1, gravity: -2.5 });
+      }
+      if (Math.abs(this.vx) > 1.5) {
+        // A small ring at the surface marks the wake of a swimmer.
+        this.fx.ring(this.x - Math.sign(this.vx) * 0.25, surf, '#bfeaff', 0.55, 0.32, 0.4);
+      }
+    } else if (kind === 'magma') {
+      this.liquidFxTimer = 0.18;
+      // Embers drift up from the surface while the body is in the pool.
+      this.fx.burst(this.x + (Math.random() - 0.5) * 0.5, surf, { count: 1, colors: ['#ffb14a', '#ffe08a', '#ff6a2a'], speed: 1.6 + Math.random(), life: 0.55, size: 0.12, gravity: -2.6 });
+    }
   }
 
   private updateVisual(dt: number): void {

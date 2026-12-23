@@ -186,6 +186,8 @@ interface CampfireFlicker {
   phase: number;
 }
 
+export type LiquidInfo = { kind: 'water' | 'magma'; surfaceY: number };
+
 export class World {
   readonly group = new THREE.Group();
   // Background layer (trees): drawn behind the foreground tiles and never collides.
@@ -856,6 +858,17 @@ export class World {
 
   isMagmaAt(x: number, y: number): boolean {
     return this.tileAtPoint(x, y) === Tile.Magma;
+  }
+
+  // The liquid at a point, with the Y of the top surface of its column (null when the point is dry).
+  liquidInfo(x: number, y: number): LiquidInfo | null {
+    const col = Math.floor(x);
+    let row = yToRow(y);
+    if (!this.isInside(col, row)) return null;
+    const t = this.tiles[tileKey(col, row)] as Tile;
+    if (t !== Tile.Water && t !== Tile.Magma) return null;
+    while (row > 0 && this.tiles[tileKey(col, row - 1)] === t) row--;
+    return { kind: t === Tile.Water ? 'water' : 'magma', surfaceY: rowTopY(row) };
   }
 
   // ---------- Rendering ----------
