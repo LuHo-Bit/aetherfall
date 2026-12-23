@@ -2986,17 +2986,14 @@ export class Game {
     this.aegisCooldown = 0;
   }
 
-  questAction(): void {
+  // The World Thread button asks the UI which Forge tab fits the current step.
+  questAction(tab: WorkshopTab = 'refine'): void {
     if (this.mode !== 'playing' || this.pendingVictory) return;
     if (this.boss.isFightActive()) {
       this.ui.toast('No time to forge — survive the Warden first!', 'danger', 2200);
       return;
     }
-    const s = this.state;
-    const r = s.resources;
-    const canForge = r.gears >= RECIPE.gears && r.wood >= RECIPE.wood && r.fallenStars >= RECIPE.fallenStars;
-    if (!s.hasAwakening && !s.flags.wardenDefeated && canForge) this.openWorkshop('craft', 'sword');
-    else this.openWorkshop('refine', 'sword');
+    this.openWorkshop(tab, 'sword');
   }
 
   handleUIAction(action: string): void {

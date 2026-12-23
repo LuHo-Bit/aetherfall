@@ -7,6 +7,8 @@ import {
   computeSwordStats, computePickaxeStats, sumAffix,
 } from '../systems/items';
 import type { ConsumableKey, HomeRecipeId } from '../systems/provisions';
+import { OUTER_RELICS, RELICS, hasRelic } from '../systems/relics';
+import { DEEPSTONE_VAULT_CHEST } from '../world/world';
 import { ICONS } from './icons';
 import {
   renderWorkshopHTML, type WorkshopTab, type WorkshopResult, type WorkshopViewState,
@@ -76,7 +78,7 @@ const HELP_HTML = `
         <p><b>2. Forge.</b> Press <b>B</b> anywhere to open the Sanctuary Forge. Refine gear from +0 to +9: +1→+5 are safe, +6→+9 can downgrade to +5, and +9 awakens the item. Elara can rewrite weapon affixes with orbs.</p>
         <p><b>3. Awaken the Warden.</b> Forge <b>Warden's Awakening</b> (10 gears, 50 wood, 1 Fallen Star) and offer it at the eastern altar.</p>
         <p><b>4. Read the fight.</b> Every attack is telegraphed: red pillar = Root Slam, red lane = dash, red sightline = laser lock. <b>Shift-dash through bullets and beams</b> — you are invulnerable for 0.24s. Hit the glowing eye for double damage.</p>
-        <p><b>5. The Bloom.</b> Victory reshapes the Verdant Expanse and grants the Overgrown Thrusters (double jump). Bloomlings now drop Refinement Stones for the optional +9 chase.</p>
+        <p><b>5. The Bloom.</b> Victory reshapes the Verdant Expanse and grants the Overgrown Thrusters (double jump). Bloomlings now drop Refinement Stones for the optional +9 chase. The World Thread card then points to the Deepstone Golem, the outer-biome relics and the next boss.</p>
       </div>
       <div class="help-section">
         <h4>Survival Notes</h4>
@@ -133,6 +135,10 @@ function setText(el: HTMLElement | null, text: string): void {
   if (el && el.textContent !== text) el.textContent = text;
 }
 
+// World Thread step labels: stepLabel(1) → 'I / VI', …, stepLabel(6) → 'VI / VI'.
+const JOURNEY_STEPS = ['I', 'II', 'III', 'IV', 'V', 'VI'];
+const stepLabel = (n: number): string => `${JOURNEY_STEPS[n - 1]} / ${JOURNEY_STEPS[JOURNEY_STEPS.length - 1]}`;
+
 export class UI {
   private game: Game;
   private els: Record<string, HTMLElement> = {};
@@ -157,6 +163,8 @@ export class UI {
   private hoverSlot: number | null = null;
   private view: WorkshopViewState = { tab: 'refine', item: 'sword', result: null };
   private workshopScrollKey = '';
+  // The Forge tab the World Thread button opens for the step currently shown.
+  private questTab: WorkshopTab = 'refine';
   private storageView: StorageView = { kind: 'bag', key: -1, note: '', tone: '' };
   private dragPayload: DragPayload | null = null;
   private mapLastDraw = 0;
@@ -216,7 +224,7 @@ export class UI {
     this.els['btn-help'].addEventListener('click', () => { g.openHelp(); });
     this.els['btn-sound'].addEventListener('click', () => { g.toggleSound(); });
     this.els['btn-menu'].addEventListener('click', () => { g.openPause(); });
-    this.els['quest-btn'].addEventListener('click', () => { g.questAction(); });
+    this.els['quest-btn'].addEventListener('click', () => { g.questAction(this.questTab); });
 
     this.hotbarEl.addEventListener('click', (e) => {
       const slot = (e.target as Element).closest('.slot') as HTMLElement | null;
@@ -446,8 +454,9 @@ export class UI {
       this.refreshTooltip();
     }
 
-    // Quest card
-    this.updateQuest();
+    // Quest card (the engaged cave mini-boss also feeds the mini-boss bar below)
+    const mini = g.getEngagedMiniboss();
+    this.updateQuest(mini !== null);
 
     // Boss bar
     const bossBar = this.els['boss-bar'];
@@ -473,7 +482,6 @@ export class UI {
 
     // Cave mini-boss bar
     const miniBar = this.els['miniboss-bar'];
-    const mini = g.getEngagedMiniboss();
     const miniShown = !miniBar.classList.contains('hidden');
     if (!!mini !== miniShown) miniBar.classList.toggle('hidden', !mini);
     if (mini) {
@@ -586,56 +594,113 @@ export class UI {
     this.tooltipEl.classList.add('show');
   }
 
-  private updateQuest(): void {
+  private updateQuest(engagedMiniboss: boolean): void {
     const g = this.game;
     const state = g.state;
     const r = state.resources;
     const flags = state.flags;
-    let step = 'I / III';
-    let title = 'Awaken the Warden';
-    let items: { text: string; done: boolean; ready?: boolean }[] = [];
-    let footer = '';
-    let btn = 'Open Forge';
+    const swordLvl = state.sword.upgradeLevel;
+    const optionalAwakened = (stonesHint: boolean) => ({
+      text: `Optional: reforge your blade to +9 Awakened <span class="q-count">+${swordLvl}/+9</span>${stonesHint ? ' — Bloomlings drop Refinement Stones' : ''}`,
+      done: swordLvl >= 9,
+      ready: swordLvl < 9,
+    });
+    let step: string;
+    let title: string;
+    let items: { text: string; done: boolean; ready?: boolean; soon?: boolean }[];
+    let footer: string;
+    let btn: string;
+    let tab: WorkshopTab;
 
-    if (!state.hasAwakening && !flags.wardenDefeated) {
-      const gOk = r.gears >= 10;
-      const wOk = r.wood >= 50;
-      const sOk = r.fallenStars >= 1;
-      const all = gOk && wOk && sOk;
-      step = 'I / III';
-      title = 'Awaken the Warden';
+    if (!flags.wardenDefeated) {
+      if (!state.hasAwakening) {
+        const gOk = r.gears >= 10;
+        const wOk = r.wood >= 50;
+        const sOk = r.fallenStars >= 1;
+        const all = gOk && wOk && sOk;
+        step = stepLabel(1);
+        title = 'Awaken the Warden';
+        items = [
+          { text: `<span class="q-count">${r.gears}/10</span> Ancient Gears — strike the gold-veined nodes`, done: gOk },
+          { text: `<span class="q-count">${r.wood}/50</span> Wood — fell trees in the wilds`, done: wOk },
+          { text: `<span class="q-count">${r.fallenStars}/1</span> Fallen Star — collect a golden star on the surface`, done: sOk },
+        ];
+        footer = all
+          ? 'Everything is ready. Open the Forge to craft the Warden\'s Awakening.'
+          : 'Press B anywhere to open the Forge — refine gear while you gather.';
+        btn = all ? 'Craft Awakening' : 'Open Forge';
+        tab = all ? 'craft' : 'refine';
+      } else {
+        step = stepLabel(2);
+        title = 'The Overgrown Warden';
+        items = [
+          { text: 'Travel east to the arena and offer the Awakening at the altar', done: false, ready: g.boss.isFightActive() },
+          { text: 'Optional: refine gear toward +9 and attune affixes', done: swordLvl >= 9, ready: false },
+          { text: 'Set platforms and campfires before the ritual', done: false, ready: false },
+        ];
+        footer = 'The altar lies at the far eastern end of the arena. There are three rows of platforms — use them.';
+        btn = 'Refine Gear';
+        tab = 'refine';
+      }
+    } else if (!flags.bloom) {
+      // The Warden is down. The Bloom itself opens from the victory screen.
+      step = stepLabel(3);
+      title = 'Witness the Bloom';
       items = [
-        { text: `<span class="q-count">${r.gears}/10</span> Ancient Gears — strike the gold-veined nodes`, done: gOk },
-        { text: `<span class="q-count">${r.wood}/50</span> Wood — fell trees in the wilds`, done: wOk },
-        { text: `<span class="q-count">${r.fallenStars}/1</span> Fallen Star — collect a golden star on the surface`, done: sOk },
-      ];
-      footer = all
-        ? 'Everything is ready. Open the Forge to craft the Warden\'s Awakening.'
-        : 'Press B anywhere to open the Forge — refine gear while you gather.';
-      btn = all ? 'Craft Awakening' : 'Open Forge';
-    } else if (state.hasAwakening && !flags.wardenDefeated) {
-      step = 'II / III';
-      title = 'The Overgrown Warden';
-      items = [
-        { text: 'Travel east to the arena and offer the Awakening at the altar', done: false, ready: g.boss.isFightActive() },
-        { text: 'Optional: refine gear toward +9 and attune affixes', done: state.sword.upgradeLevel >= 9, ready: false },
-        { text: 'Set platforms and campfires before the ritual', done: false, ready: false },
-      ];
-      footer = 'The altar lies at the far eastern end of the arena. There are three rows of platforms — use them.';
-      btn = 'Refine Gear';
-    } else {
-      step = 'III / III';
-      title = 'The Bloom Has Begun';
-      items = [
-        { text: 'The Verdant Expanse has mutated — Bloomlings roam the wilds and drop Refinement Stones', done: true },
-        { text: `Optional: reforge your blade to +9 Awakened <span class="q-count">+${state.sword.upgradeLevel}/+9</span>`, done: state.sword.upgradeLevel >= 9, ready: state.sword.upgradeLevel < 9 },
+        { text: 'The Verdant Expanse changes — Bloomlings then roam the wilds and drop Refinement Stones', done: flags.bloom, ready: !flags.bloom },
+        optionalAwakened(false),
         { text: 'Overgrown Thrusters unlocked — press Space in mid-air to double jump', done: state.hasThrusters },
       ];
-      footer = 'The world remembers your victory. Bloomlings respawn over time and drop stones for the optional +9 chase.';
+      footer = 'After the Bloom, the Deepstone Golem waits in the vault below the valley.';
       btn = 'Open Forge';
+      tab = 'refine';
+    } else {
+      // The Deepstone Vault chest is opened when its cell no longer holds the treasure tile.
+      const vaultOpen = g.world.getTile(DEEPSTONE_VAULT_CHEST.col, DEEPSTONE_VAULT_CHEST.row) !== Tile.Treasure;
+      if (!flags.caveBossDefeated || !vaultOpen) {
+        step = stepLabel(4);
+        title = 'The Deepstone Golem';
+        items = [
+          { text: 'Fell the Deepstone Golem in the Deepstone Vault', done: flags.caveBossDefeated, ready: engagedMiniboss },
+          { text: 'Open the vault\'s treasure chest', done: vaultOpen, ready: flags.caveBossDefeated && !vaultOpen },
+          optionalAwakened(true),
+        ];
+        footer = 'Go down the glowing cave mouth in the western wilds to reach the vault. The Survey Map marks the Golem and its chest.';
+        btn = 'Refine Gear';
+        tab = 'refine';
+      } else {
+        const outerForged = OUTER_RELICS.filter((relic) => hasRelic(state.relics, relic.id)).length;
+        if (outerForged < OUTER_RELICS.length) {
+          step = stepLabel(5);
+          title = 'Relics of the Outer Biomes';
+          items = OUTER_RELICS.map((relic) => ({
+            text: `${relic.name} — ${relic.source}`,
+            done: hasRelic(state.relics, relic.id),
+          }));
+          footer = `${outerForged}/${OUTER_RELICS.length} forged. The Forge\'s Crafting tab makes them; three deeper relics wait in the Zenith, the Caverns and the Core.`;
+          btn = 'Forge Relics';
+          tab = 'craft';
+        } else {
+          step = stepLabel(6);
+          title = 'The Next Boss';
+          const relicsForged = RELICS.filter((relic) => hasRelic(state.relics, relic.id)).length;
+          const deepLeft = RELICS.length - relicsForged;
+          items = [
+            { text: 'Deepstone Golem felled and its vault treasure claimed', done: true },
+            { text: `All ${OUTER_RELICS.length} outer-biome relics forged`, done: true },
+            { text: 'The Desert King wakes in Scorched Sands — the next boss, not in the game yet', done: false, soon: true },
+          ];
+          footer = deepLeft > 0
+            ? `All outer-biome goals are done. ${relicsForged}/${RELICS.length} relics forged — the rest wait in the Zenith, the Caverns and the Core.`
+            : 'All outer-biome goals are done. Every relic is forged — your save is ready for the next boss.';
+          btn = 'Open Forge';
+          tab = 'craft';
+        }
+      }
     }
 
-    const sig = `${step}|${title}|${items.map((i) => `${i.text}|${i.done}|${i.ready}`).join(';')}|${footer}|${btn}`;
+    this.questTab = tab;
+    const sig = `${step}|${title}|${items.map((i) => `${i.text}|${i.done}|${i.ready ?? ''}|${i.soon ?? ''}`).join(';')}|${footer}|${btn}`;
     if (this.cache.get('quest') === sig) return;
     this.cache.set('quest', sig);
     setText(this.els['quest-step'], step);
@@ -643,8 +708,10 @@ export class UI {
     setText(this.els['quest-footer'], footer);
     const btnEl = this.els['quest-btn'] as HTMLButtonElement;
     btnEl.innerHTML = `${btn} <span>B</span>`;
-    this.els['quest-list'].innerHTML = items.map((it) =>
-      `<li class="${it.done ? 'done' : ''} ${it.ready && !it.done ? 'ready' : ''}"><span class="tick">${ICONS.check}</span><span>${it.text}</span></li>`).join('');
+    this.els['quest-list'].innerHTML = items.map((it) => {
+      const cls = [it.done ? 'done' : '', it.ready && !it.done ? 'ready' : '', it.soon ? 'soon' : ''].filter(Boolean).join(' ');
+      return `<li class="${cls}"><span class="tick">${ICONS.check}</span><span>${it.text}</span></li>`;
+    }).join('');
   }
 
   // ---------- Minimap ----------

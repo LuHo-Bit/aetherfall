@@ -15,6 +15,8 @@ export interface RelicDef {
   name: string;
   icon: string; // icon key in ui/icons.ts (the ore's icon)
   source: string;
+  // True for the four relics forged from the outer-biome ores (Scorched Sands, Frostbound Peaks, Fungal Mire, Astral Scar).
+  outer?: boolean;
   effect: string;
   flavor: string;
   gold: number;
@@ -29,6 +31,7 @@ export const RELICS: RelicDef[] = [
     name: 'Cinder Band',
     icon: 'fireOre',
     source: 'Scorched Sands',
+    outer: true,
     effect: 'Glass Storms and magma deal half damage. +8% sword damage.',
     flavor: 'Fire Ore hammered thin over an iron core. It stays warm in the coldest cave.',
     gold: 120,
@@ -40,6 +43,7 @@ export const RELICS: RelicDef[] = [
     name: 'Rimeglass Charm',
     icon: 'frostOre',
     source: 'Frostbound Peaks',
+    outer: true,
     effect: 'Ice no longer slips under you, and Blizzards shove you 70% less.',
     flavor: 'Frost Ore set in a toothed gear frame. The cold grips itself.',
     gold: 120,
@@ -50,6 +54,7 @@ export const RELICS: RelicDef[] = [
     name: 'Sporeward Crown',
     icon: 'jungleOre',
     source: 'Fungal Mire',
+    outer: true,
     effect: 'Toxic Spores do no harm. +10 max health and +1 HP/s regeneration.',
     flavor: 'A living ring of Jungle Ore and Glowherb that breathes for you.',
     gold: 120,
@@ -61,6 +66,7 @@ export const RELICS: RelicDef[] = [
     name: 'Voidpulse Lens',
     icon: 'shard',
     source: 'Astral Scar',
+    outer: true,
     effect: 'Gravity Wells pull you 70% less. +8% critical chance.',
     flavor: 'A Corruption Shard polished until it looks back.',
     gold: 120,
@@ -107,6 +113,8 @@ export const RELIC_BY_ID: Record<RelicId, RelicDef> = Object.fromEntries(
 ) as Record<RelicId, RelicDef>;
 
 export const RELIC_IDS: RelicId[] = RELICS.map((r) => r.id);
+// The four outer-biome relics, tracked as a set by the World Thread card after the Bloom.
+export const OUTER_RELICS: RelicDef[] = RELICS.filter((r) => r.outer);
 
 export function hasRelic(owned: readonly RelicId[], id: RelicId): boolean {
   return owned.includes(id);

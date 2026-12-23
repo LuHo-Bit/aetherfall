@@ -22,10 +22,12 @@ export interface TreasureDef {
 }
 export const CORE_HALLS = [56, 162, 262, 362, 462];
 export const CAVERN_VAULTS: [number, number][] = [[56, 80], [276, 80]];
+// The Deepstone Vault chest (vault cols 60-68, floor row 43): the cave mini-boss guards it.
+export const DEEPSTONE_VAULT_CHEST = { col: 68, row: 42 };
 export const TREASURE_SPOTS: TreasureDef[] = [
   { col: 40, row: 41, gold: 140, stones: 1, orbs: { augmentation: 1 }, items: [['glowherb', 2], ['aetherDust', 2]] },
   { col: 51, row: 43, gold: 260, stones: 2, orbs: { transmutation: 1, scouring: 1 }, items: [['astralOre', 4], ['aetherDust', 3], ['flask', 1]] },
-  { col: 68, row: 42, gold: 420, stones: 3, orbs: { augmentation: 1, exalted: 1 }, items: [['astralOre', 6], ['aetherDust', 4], ['stew', 1], ['fallenStars', 1]] },
+  { col: DEEPSTONE_VAULT_CHEST.col, row: DEEPSTONE_VAULT_CHEST.row, gold: 420, stones: 3, orbs: { augmentation: 1, exalted: 1 }, items: [['astralOre', 6], ['aetherDust', 4], ['stew', 1], ['fallenStars', 1]] },
   // Zenith sky islands (the desert and snow gate islands carry a vault)
   { col: 154, row: 8, gold: 520, stones: 3, orbs: { augmentation: 1, exalted: 1 }, items: [['starMetal', 3], ['astralOre', 2], ['stew', 1]] },
   { col: 254, row: 8, gold: 480, stones: 3, orbs: { transmutation: 1, augmentation: 1 }, items: [['starMetal', 3], ['frostOre', 4], ['flask', 1]] },
