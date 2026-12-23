@@ -1,4 +1,4 @@
-// Forge relics: permanent gear forged from the ores of the outer biomes, the Zenith, the Caverns and the Core.
+// Forge relics: permanent gear forged from the ores of the outer biomes, the Zenith, the Caverns, the Core and the Glassified Scorched Sands.
 // A relic is owned once (SaveData.relics) and its bonus is always active. No backpack slot is used.
 import type { ItemKey, RelicId } from '../core/types';
 
@@ -105,6 +105,17 @@ export const RELICS: RelicDef[] = [
     gold: 250,
     cost: [['ignisOre', 6], ['starMetal', 3], ['abyssalOre', 3]],
     bonus: { damagePct: 25, lifeFlat: 30, movePct: 10 },
+  },
+  {
+    id: 'prismaticCrown',
+    name: 'Prismatic Crown',
+    icon: 'prismCrown',
+    source: 'The Glass Court',
+    effect: '+20% sword damage, +12% critical chance and +25 max health. Living Glass shards deal half damage to you.',
+    flavor: 'Living Glass and Prismatic Shards set in a circlet of cooled light. The Glass Court remembers its King.',
+    gold: 300,
+    cost: [['glass', 12], ['prismShards', 6]],
+    bonus: { damagePct: 20, critPct: 12, lifeFlat: 25 },
   },
 ];
 

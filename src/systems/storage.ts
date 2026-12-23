@@ -54,8 +54,8 @@ export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   flask: { name: 'Aegis Flask', icon: 'flask', desc: 'Use from the hotbar: absorbs the next hit, then recharges every 30 seconds. Lasts 120 seconds.', color: '#ffd36b' },
   elixir: { name: 'Tesla Elixir', icon: 'elixir', desc: 'Use from the hotbar: melee hits chain lightning to 3 nearby foes for 60 seconds.', color: '#9fe9ff' },
   cores: { name: "Warden's Core", icon: 'core', desc: 'Trophy of the Overgrown Warden. Proof that the Bloom has begun.', color: '#7ff7ff' },
-  glass: { name: 'Living Glass', icon: 'glass', desc: 'A block of living glass from the Glassified dunes of Scorched Sands.', color: '#9fe9f4' },
-  prismShards: { name: 'Prismatic Shard', icon: 'prism', desc: 'A rainbow crystal that rises from the Glassified Scorched Sands.', color: '#ffd9f2' },
+  glass: { name: 'Living Glass', icon: 'glass', desc: 'A block of living glass from the Glassified dunes of Scorched Sands. Forges the Prismatic Crown relic at the Forge.', color: '#9fe9f4' },
+  prismShards: { name: 'Prismatic Shard', icon: 'prism', desc: 'A rainbow crystal that rises from the Glassified Scorched Sands. Forges the Prismatic Crown relic at the Forge.', color: '#ffd9f2' },
 };
 
 export function bagCapacity(bag: BagState): number {

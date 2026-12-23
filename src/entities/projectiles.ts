@@ -30,6 +30,8 @@ export interface ProjectileHooks {
   onDespairExplode(x: number, y: number): void;
   shake(amount: number): void;
   hitstop(sec: number): void;
+  // True while the Prismatic Crown relic is forged: living glass shards deal half damage.
+  glassWard(): boolean;
 }
 
 const POOL_SIZE = 64;
@@ -202,7 +204,8 @@ export class ProjectileSystem {
         const dy = player.centerY - p.y;
         const rr = p.r + 0.34;
         if (dx * dx + dy * dy < rr * rr) {
-          const res = player.takeDamage(p.damage, p.x);
+          const warded = p.kind === 'glass' && hooks.glassWard();
+          const res = player.takeDamage(warded ? Math.max(1, Math.round(p.damage * 0.5)) : p.damage, p.x);
           if (res === 'dodged') {
             const c = projCore(p.kind);
             fx.burst(p.x, p.y, { count: 10, colors: [c, '#ffffff', '#7ff7ff'], speed: 4.5, life: 0.35, size: 0.16 });
@@ -214,6 +217,10 @@ export class ProjectileSystem {
           } else if (res === 'hit' || res === 'dead') {
             const c = projCore(p.kind);
             fx.burst(p.x, p.y, { count: 8, colors: [c, '#ffffff'], speed: 3.5, life: 0.3, size: 0.16 });
+            if (warded) {
+              fx.number(player.x + 0.5, player.y + 1.7, 'WARDED', '#9ff4ff', 0.34);
+              fx.ring(player.x, player.y + 0.85, '#9ff4ff', 1.3, 0.25, 0.7);
+            }
             hooks.shake(0.28);
             this.kill(p);
             hooks.onPlayerHit(res);

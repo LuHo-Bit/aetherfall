@@ -85,7 +85,7 @@ const HELP_HTML = `
         <p><b>3. Awaken the Warden.</b> Forge <b>Warden's Awakening</b> (10 gears, 50 wood, 1 Fallen Star) and offer it at the eastern altar.</p>
         <p><b>4. Read the fight.</b> Every attack is telegraphed: red pillar = Root Slam, red lane = dash, red sightline = laser lock. <b>Shift-dash through bullets and beams</b> — you are invulnerable for 0.24s. Hit the glowing eye for double damage.</p>
         <p><b>5. The Bloom.</b> Victory reshapes the Verdant Expanse and grants the Overgrown Thrusters (double jump). Bloomlings now drop Refinement Stones for the optional +9 chase. The World Thread card then points to the Deepstone Golem, the outer-biome relics and the Desert King.</p>
-        <p><b>6. The Desert King.</b> Forge all four outer-biome relics, then wake the King at the <b>Sun Throne</b> in the Sunken Court of Scorched Sands (press <b>E</b>). Jump to strike the <b>sun disc</b> on his chest for double damage. Victory brings <b>the Glassification</b>: the desert sand turns to living glass, Prismatic Shards rise from the dunes, and glass-touched creatures answer sword hits with a glass shard.</p>
+        <p><b>6. The Desert King.</b> Forge all four outer-biome relics, then wake the King at the <b>Sun Throne</b> in the Sunken Court of Scorched Sands (press <b>E</b>). Jump to strike the <b>sun disc</b> on his chest for double damage. Victory brings <b>the Glassification</b>: the desert sand turns to living glass, Prismatic Shards rise from the dunes, and glass-touched creatures answer sword hits with a glass shard. Mine the Living Glass and Prismatic Shards to forge the <b>Prismatic Crown</b> at the Forge, a relic that halves glass shard damage.</p>
       </div>
       <div class="help-section">
         <h4>Survival Notes</h4>
@@ -99,7 +99,7 @@ const HELP_HTML = `
           <li><b>Weather:</b> the outer biomes raise hazards on the surface: Glass Storm, Blizzard (shoves you sideways), Toxic Spores and Gravity Wells. Storms and spores do no harm under a solid roof — dig into a hill, stand under a floating rock, or build cover.</li>
           <li><b>Strata:</b> every biome has five layers: the <b>Zenith</b> sky islands, the Surface, the Underground, the <b>Caverns</b> (rows 58-91: lakes, Abyssal Ore and hidden vaults) and the <b>Core</b> (magma pools, Ignis Ore and five Demon Brick halls).</li>
           <li><b>Sky Gates:</b> each biome has one Sky Gate on the surface; press <b>E</b> to rise to its island in the Zenith (low gravity, Star Metal, and a treasure chest on two islands). Stand on the Descent Rune and press <b>E</b> to come back down.</li>
-          <li><b>Forge Relics:</b> Forge → Crafting has seven permanent relics made from the new ores and gold. <b>Cinder Band</b> (Fire Ore): Glass Storms and magma deal half damage, +8% sword damage. <b>Rimeglass Charm</b> (Frost Ore): ice never slips and Blizzards shove 70% less. <b>Sporeward Crown</b> (Jungle Ore): Toxic Spores do no harm, +10 max HP and +1 HP/s regeneration. <b>Voidpulse Lens</b> (Corruption Shards): Gravity Wells pull 70% less, +8% crit. <b>Star-Forged Signet</b> (Star Metal): +12% sword damage, +10% crit. <b>Abyssal Lodestone</b> (Abyssal Ore): +25% mining speed and +1 ore from every ore or shard block. <b>Emberheart</b> (Ignis Ore): +25% sword damage, +30 max HP and +10% move speed. A relic is always active and takes no slot.</li>
+          <li><b>Forge Relics:</b> Forge → Crafting has eight permanent relics made from the new ores, Living Glass and Prismatic Shards. <b>Cinder Band</b> (Fire Ore): Glass Storms and magma deal half damage, +8% sword damage. <b>Rimeglass Charm</b> (Frost Ore): ice never slips and Blizzards shove 70% less. <b>Sporeward Crown</b> (Jungle Ore): Toxic Spores do no harm, +10 max HP and +1 HP/s regeneration. <b>Voidpulse Lens</b> (Corruption Shards): Gravity Wells pull 70% less, +8% crit. <b>Star-Forged Signet</b> (Star Metal): +12% sword damage, +10% crit. <b>Abyssal Lodestone</b> (Abyssal Ore): +25% mining speed and +1 ore from every ore or shard block. <b>Emberheart</b> (Ignis Ore): +25% sword damage, +30 max HP and +10% move speed. <b>Prismatic Crown</b> (Living Glass and Prismatic Shards from the Glassified desert): +20% sword damage, +12% crit, +25 max HP, and living glass shards deal half damage to you. A relic is always active and takes no slot.</li>
           <li><b>Magma:</b> magma in the Core cannot be mined and burns for 10 damage (5 with the Cinder Band). Bridge it with Dirt, or cross on the Demon Brick pillars and ledges.</li>
           <li>Death is forgiving: respawn at camp and recover your dropped gold and orbs from a tombstone where you fell. If you die again first, that pile is lost.</li>
           <li>Progress auto-saves after key moments. <b>Esc</b> opens the menu to save or return to title.</li>
@@ -124,7 +124,7 @@ const HELP_HTML = `
           <li><b>Brambleback</b> — winds up, then charges. Jump over it or dash aside; it hits hard and always drops Aether Dust.</li>
           <li>After the <b>Bloom</b>, Bloomlings join the wilds and drop Refinement Stones.</li>
           <li><b>Deepstone Golem</b> — the cave mini-boss that guards the Deepstone Vault and never leaves it. It raises both arms before a quake slam and lobs crystal shards in an arc. Dash through the shards, punish the slam recovery, and take the treasure chest it guards.</li>
-          <li><b>Glass-touched creatures</b> — after the Glassification, desert creatures in the Scorched Sands reflect a glass shard back at you when your sword hits them (about once every two seconds). Watch for the REFLECT flash and dash aside.</li>
+          <li><b>Glass-touched creatures</b> — after the Glassification, desert creatures in the Scorched Sands reflect a glass shard back at you when your sword hits them (about once every two seconds). Watch for the REFLECT flash and dash aside. The Prismatic Crown relic halves the damage of every glass shard.</li>
         </ul>
       </div>
       <div class="help-section">
@@ -675,13 +675,17 @@ export class UI {
       // The World Thread's ending, shown ahead of any optional step: the King is down and the Glassification remakes Scorched Sands.
       step = stepLabel(6);
       title = flags.glassification ? 'The Glassification' : 'The Desert King Falls';
+      const crownForged = hasRelic(state.relics, 'prismaticCrown');
       items = [
         { text: 'The Desert King is felled in the Sunken Court', done: true },
         { text: 'The Glassification — the sands of Scorched Sands turn to living glass', done: flags.glassification, ready: !flags.glassification },
         { text: 'Prismatic Shards rise from the glass dunes', done: flags.glassification },
+        { text: 'Optional: Forge the Prismatic Crown at the Forge from Living Glass and Prismatic Shards', done: crownForged, ready: flags.glassification && !crownForged },
       ];
       footer = flags.glassification
-        ? 'The World Thread is complete. Roam the glass dunes of Scorched Sands and mine their Prismatic Shards.'
+        ? (crownForged
+          ? 'The World Thread is complete. The Prismatic Crown is forged — the Glass Court has a new sovereign.'
+          : 'The World Thread is complete. Optional hunt: forge the Prismatic Crown at the Forge.')
         : 'Claim your victory at the court — the Glassification is about to begin.';
       btn = 'Open Forge';
       tab = 'craft';

@@ -227,7 +227,7 @@ export interface ItemInstance {
 export type OrbType = 'transmutation' | 'augmentation' | 'scouring' | 'exalted';
 
 // Forge relics: permanent gear crafted from the new ores (see systems/relics.ts).
-export type RelicId = 'cinderBand' | 'rimeglassCharm' | 'sporewardCrown' | 'voidpulseLens' | 'starforgedSignet' | 'abyssalLodestone' | 'emberheart';
+export type RelicId = 'cinderBand' | 'rimeglassCharm' | 'sporewardCrown' | 'voidpulseLens' | 'starforgedSignet' | 'abyssalLodestone' | 'emberheart' | 'prismaticCrown';
 
 export type OrbCounts = Record<OrbType, number>;
 

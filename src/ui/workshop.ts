@@ -371,7 +371,7 @@ function craftTab(game: Game, view: WorkshopViewState): string {
           <div class="box-title">${ICONS.crest} World Thread</div>
           <div class="box-sub" style="margin-bottom:6px"><b style="color:${flags.glassification ? '#9ff4ff' : flags.bloom ? '#ff9be0' : '#ffe2a0'}">${flags.glassification ? 'The Glassification' : flags.bloom ? 'The Bloom' : 'The Slumber'}</b></div>
           <div class="box-sub" style="margin-bottom:0">${flags.glassification
-            ? 'Scorched Sands has turned to living glass. Prismatic Shards rise from the dunes, sandstone veins shine under the surface, and glass-touched creatures answer sword hits with a glass shard. The World Thread is complete.'
+            ? 'Scorched Sands has turned to living glass. Prismatic Shards rise from the dunes, sandstone veins shine under the surface, and glass-touched creatures answer sword hits with a glass shard. Forge the Prismatic Crown from Living Glass and Prismatic Shards — the World Thread is complete.'
             : flags.bloom
               ? 'The Verdant Expanse has mutated. Blossoms glow on every hill, new Bloomling creatures roam the wilds, and the sky is warmer. Forge the four outer-biome relics, then wake the Desert King at the Sun Throne in Scorched Sands.'
               : 'The Overgrown Warden sleeps above the eastern altar, sealing something old beneath the roots. Waking it will change the forest forever.'}</div>
@@ -381,7 +381,7 @@ function craftTab(game: Game, view: WorkshopViewState): string {
 
     <div class="card-box relic-box">
       <div class="box-title">${ICONS.starMetal} Forge Relics <span class="station-tag">${state.relics.length}/${RELICS.length} forged</span></div>
-      <div class="box-sub">Permanent gear forged from the ores of the four outer biomes, the Zenith, the Caverns and the Core. A forged relic is always active and uses no hotbar or backpack slot.</div>
+      <div class="box-sub">Permanent gear forged from the ores of the four outer biomes, the Zenith, the Caverns, the Core and the Glassified Scorched Sands. A forged relic is always active and uses no hotbar or backpack slot.</div>
       ${banner(view.relicResult ?? null)}
       <div class="relic-list">${relicCards}</div>
     </div>`;

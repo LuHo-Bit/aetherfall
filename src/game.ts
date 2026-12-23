@@ -292,6 +292,7 @@ export class Game {
       onDespairExplode: () => this.addShake(0.32),
       shake: (amount) => this.addShake(amount),
       hitstop: (sec) => this.addHitstop(sec),
+      glassWard: () => hasRelic(this.state.relics, 'prismaticCrown'),
     };
 
     this.ui = new UI(this);
@@ -2631,7 +2632,7 @@ export class Game {
       this.ui.toast('The Bloom sweeps the Verdant Expanse. Blossoms rise, and Bloomlings stir in the wilds.', 'bloom', 5200);
       this.ui.showAreaBanner('THE BLOOM', 'THE EXPANSE REMEMBERS', 'Blossoms glow, Bloomlings roam, the sky turns warm', true);
     } else if (freshGlass) {
-      this.ui.toast('The Glassification sweeps the Scorched Sands. The dunes turn to living glass, Prismatic Shards rise, and glass-touched creatures answer sword hits with shards.', 'bloom', 5600);
+      this.ui.toast('The Glassification sweeps the Scorched Sands. The dunes turn to living glass, Prismatic Shards rise, and glass-touched creatures answer sword hits with shards. Forge the Prismatic Crown at the Forge.', 'bloom', 6000);
       this.ui.showAreaBanner('THE GLASSIFICATION', 'SCORCHED SANDS REMEMBERS', 'The dunes turn to living glass — Prismatic Shards rise from the shine', true);
     }
   }
