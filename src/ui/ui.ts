@@ -1,7 +1,7 @@
 import type { Game } from '../game';
 import {
-  HOTBAR, WORLD_W, WORLD_H, Tile, ALTAR_X, SANCTUARY_X, ARENA_GROUND_Y, SPAWN_Y,
-  formatNumber, clamp, type ItemKey,
+  HOTBAR_SIZE, WORLD_W, WORLD_H, Tile, ALTAR_X, SANCTUARY_X, ARENA_GROUND_Y, SPAWN_Y,
+  formatNumber, clamp, hotbarKeyLabel, type ItemKey,
 } from '../core/types';
 import {
   computeSwordStats, computePickaxeStats, sumAffix,
@@ -11,7 +11,7 @@ import { ICONS } from './icons';
 import {
   renderWorkshopHTML, type WorkshopTab, type WorkshopResult, type WorkshopViewState,
 } from './workshop';
-import { renderStorageHTML, type StorageView, type StorageNote } from './storage';
+import { renderStorageHTML, hotbarSlotMeta, type StorageView, type StorageNote } from './storage';
 
 export interface VictoryData {
   timeText: string;
@@ -21,6 +21,11 @@ export interface VictoryData {
   deaths: number;
   bloomPending: boolean;
 }
+
+type DragPayload =
+  | { kind: 'bag'; key: ItemKey; count: number; slotIndex: number }
+  | { kind: 'hotbar'; index: number }
+  | { kind: 'chest'; slot: number };
 
 interface BuffChip { id: string; label: string; timeText: string; kind: 'warm' | 'food' | 'ward' | 'elixir'; }
 interface PromptInfo { key?: string; text: string; locked?: boolean; }
@@ -51,6 +56,7 @@ const HELP_HTML = `
         <div class="help-row"><span>Swap pickaxe / sword</span><span class="keys"><span class="key">Q</span></span></div>
         <div class="help-row"><span>Pick a hotbar slot</span><span class="keys"><span class="key">1</span>–<span class="key">9</span><span class="key">0</span><span>or wheel</span></span></div>
         <div class="help-row"><span>Open backpack</span><span class="keys"><span class="key">I</span><span>or</span><span class="key">Tab</span></span></div>
+        <div class="help-row"><span>Move items in pack &amp; hotbar</span><span class="keys"><span>Drag</span><span>in the backpack</span></span></div>
         <div class="help-row"><span>Interact / chests / treasure / stations / rest</span><span class="keys"><span class="key">E</span></span></div>
         <div class="help-row"><span>Sanctuary Forge &amp; Provisions</span><span class="keys"><span class="key">B</span></span></div>
         <div class="help-row"><span>Pause / mute</span><span class="keys"><span class="key">Esc</span><span class="key">M</span></span></div>
@@ -78,10 +84,11 @@ const HELP_HTML = `
       <div class="help-section">
         <h4>Provisions &amp; Pack</h4>
         <ul>
-          <li><b>Backpack:</b> press <b>I</b> or <b>Tab</b> to see every stack (99 items per slot). The base pack holds 20 stacks; craft a <b>Leather Satchel</b> (30) and <b>Aether-Weave Backpack</b> (50) in Forge → Provisions.</li>
-          <li><b>Storage Chests:</b> place one from hotbar slot 6, then press <b>E</b> to store 24 stacks. Breaking a chest returns its contents. Gold, stones and orbs sit in your wallet and never take slots.</li>
+          <li><b>Backpack:</b> press <b>I</b> or <b>Tab</b> to see every stack (99 items per slot). The base pack holds 20 stacks; craft a <b>Leather Satchel</b> (30) and <b>Aether-Weave Backpack</b> (50) in Forge → Provisions. Drag stacks to reorder the pack, and drag them onto the hotbar strip to equip them there.</li>
+          <li><b>Hotbar:</b> 10 positions, and only filled positions show in the HUD. Drag items between the backpack and the hotbar or swap positions in the backpack view. Drag a hotbar item off the strip to return it to the pack; the pickaxe and sword always stay. A stack that runs out leaves the hotbar, and newly gained items join the first empty position.</li>
+          <li><b>Storage Chests:</b> drag a Storage Chest onto the hotbar, select it, right-click to place it, then press <b>E</b> to store 24 stacks. Breaking a chest returns its contents. Gold, stones and orbs sit in your wallet and never take slots.</li>
           <li><b>Cooking Pot &amp; Alchemy Table</b> at the sanctuary (or Forge → Provisions): <b>Swiftness Soup</b> (+15% speed, 60s), <b>Hearty Stew</b> (+30 max HP and +1.5 HP/s, 120s), <b>Aegis Flask</b> (absorbs the next hit, then recharges every 30s, 120s), <b>Tesla Elixir</b> (melee hits chain lightning to 3 nearby foes, 60s).</li>
-          <li><b>Ingredients:</b> Glowherb and Ember Cap regrow in the wilds and on cave floors under the valley; Aether Dust drops from creatures. Use meals from hotbar slots 7, 8, 9 and 0 with <b>LMB</b>.</li>
+          <li><b>Ingredients:</b> Glowherb and Ember Cap regrow in the wilds and on cave floors under the valley; Aether Dust drops from creatures. Drag meals and elixirs onto the hotbar, then use them with <b>LMB</b>.</li>
         </ul>
       </div>
       <div class="help-section">
@@ -133,6 +140,7 @@ export class UI {
   private view: WorkshopViewState = { tab: 'refine', item: 'sword', result: null };
   private workshopScrollKey = '';
   private storageView: StorageView = { kind: 'bag', key: -1, note: '', tone: '' };
+  private dragPayload: DragPayload | null = null;
   private mapLastDraw = 0;
   private toastTimers: number[] = [];
   private bannerTimer = 0;
@@ -224,6 +232,53 @@ export class UI {
       if (!btn || (btn as HTMLButtonElement).disabled) return;
       this.onStorageAction(btn);
     });
+    this.storageEl.addEventListener('dragstart', (e) => {
+      const src = (e.target as Element).closest('[data-drag-kind]') as HTMLElement | null;
+      if (!src) return;
+      const kind = src.dataset.dragKind;
+      if (kind === 'bag') {
+        this.dragPayload = {
+          kind: 'bag', key: src.dataset.item as ItemKey, count: Number(src.dataset.count) || 1,
+          slotIndex: Number(src.dataset.index),
+        };
+      } else if (kind === 'hotbar') {
+        this.dragPayload = { kind: 'hotbar', index: Number(src.dataset.index) };
+      } else if (kind === 'chest') {
+        this.dragPayload = { kind: 'chest', slot: Number(src.dataset.slot) };
+      } else {
+        return;
+      }
+      src.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', kind); } catch { /* Some browsers restrict drag data. */ }
+      }
+    });
+    this.storageEl.addEventListener('dragover', (e) => {
+      const payload = this.dragPayload;
+      if (!payload) return;
+      const over = this.storageDropTarget(e.target);
+      // Hotbar items can be dropped anywhere in the panel to return them to the backpack.
+      if (!over && payload.kind !== 'hotbar') return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      this.clearDropHighlight();
+      if (over) over.classList.add('drag-over');
+    });
+    this.storageEl.addEventListener('drop', (e) => {
+      const payload = this.dragPayload;
+      if (!payload) return;
+      e.preventDefault();
+      const over = this.storageDropTarget(e.target);
+      this.dragPayload = null;
+      this.clearDropHighlight();
+      this.handleStorageDrop(payload, over);
+    });
+    this.storageEl.addEventListener('dragend', () => {
+      this.dragPayload = null;
+      this.clearDropHighlight();
+      this.storageEl.querySelectorAll('.dragging').forEach((el) => el.classList.remove('dragging'));
+    });
     const overlayDelegate = (root: HTMLElement) => {
       root.addEventListener('click', (e) => {
         const btn = (e.target as Element).closest('[data-action]') as HTMLElement | null;
@@ -237,8 +292,7 @@ export class UI {
     window.addEventListener('wheel', (e) => {
       if (g.mode !== 'playing' || document.activeElement?.closest('.overlay')) return;
       if (Math.abs(e.deltaY) < 8) return;
-      const cur = g.state.selectedSlot;
-      g.selectSlot((cur + (e.deltaY > 0 ? 1 : -1) + HOTBAR.length) % HOTBAR.length);
+      g.cycleSlot(e.deltaY > 0 ? 1 : -1);
     }, { passive: true });
   }
 
@@ -364,7 +418,7 @@ export class UI {
     const pick = state.pickaxe;
     const affixSig = `${sword.affixes.prefix?.id ?? ''}${sword.affixes.prefix?.value ?? ''}${sword.affixes.suffix?.id ?? ''}${sword.affixes.suffix?.value ?? ''}`;
     const hotSig = [
-      state.selectedSlot, sword.upgradeLevel, pick.upgradeLevel, state.mastery.level, affixSig,
+      state.selectedSlot, state.hotbar.map((s) => s ?? '-').join(','), sword.upgradeLevel, pick.upgradeLevel, state.mastery.level, affixSig,
       r.dirt, r.planks, r.campfires, r.chests, r.soup, r.stew, r.flask, r.elixir,
       g.boss.isFightActive() ? 1 : 0,
     ].join('|');
@@ -457,74 +511,15 @@ export class UI {
   }
 
   private renderHotbar(): void {
-    const g = this.game;
-    const state = g.state;
-    const r = state.resources;
-    const swordStats = computeSwordStats(state.sword, state.mastery);
-    const pickStats = computePickaxeStats(state.pickaxe);
-    const html = HOTBAR.map((slot, i) => {
-      let icon = ICONS[slot] ?? ICONS.orb;
-      let count = '';
-      let badge = '';
-      let dim = false;
-      let title = '';
-      switch (slot) {
-        case 'pickaxe':
-          badge = `+${state.pickaxe.upgradeLevel}`;
-          title = `Astral Pickaxe +${state.pickaxe.upgradeLevel}${pickStats.isAwakened ? ' · Awakened' : ''}`;
-          break;
-        case 'sword':
-          badge = `+${state.sword.upgradeLevel}`;
-          title = `Astral Greatsword +${state.sword.upgradeLevel}${swordStats.isAwakened ? ' · Awakened' : ''}`;
-          break;
-        case 'dirt':
-          count = `${r.dirt}`;
-          dim = r.dirt <= 0;
-          title = 'Dirt Block';
-          break;
-        case 'plank':
-          count = `${r.planks}`;
-          dim = r.planks <= 0;
-          title = 'Wooden Platform';
-          break;
-        case 'campfire':
-          count = `${r.campfires}`;
-          dim = r.campfires <= 0;
-          title = 'Campfire';
-          break;
-        case 'chest':
-          count = `${r.chests}`;
-          dim = r.chests <= 0;
-          title = 'Storage Chest';
-          break;
-        case 'soup':
-          count = `${r.soup}`;
-          dim = r.soup <= 0;
-          title = 'Swiftness Soup';
-          break;
-        case 'stew':
-          count = `${r.stew}`;
-          dim = r.stew <= 0;
-          title = 'Hearty Stew';
-          break;
-        case 'flask':
-          count = `${r.flask}`;
-          dim = r.flask <= 0;
-          title = 'Aegis Flask';
-          break;
-        case 'elixir':
-          count = `${r.elixir}`;
-          dim = r.elixir <= 0;
-          title = 'Tesla Elixir';
-          break;
-      }
-      const awake = (slot === 'sword' && swordStats.isAwakened) || (slot === 'pickaxe' && pickStats.isAwakened);
-      const badgeHtml = badge
-        ? `<span class="slot-badge ${awake ? 'awake' : ''}">${awake ? '✦' : ''}${badge}</span>`
+    const state = this.game.state;
+    const html = state.hotbar.map((slot, i) => {
+      if (!slot) return '';
+      const meta = hotbarSlotMeta(state, slot);
+      const badgeHtml = meta.badge
+        ? `<span class="slot-badge ${meta.awake ? 'awake' : ''}">${meta.awake ? '✦' : ''}${meta.badge}</span>`
         : '';
-      void icon;
-      return `<button class="slot ${i === state.selectedSlot ? 'selected' : ''} ${dim ? 'dim' : ''}" type="button" data-index="${i}" title="${title}" aria-label="${title}">
-        <span class="slot-key">${i === 9 ? 0 : i + 1}</span>${ICONS[slot] ?? ICONS.orb}${badgeHtml}${count ? `<span class="slot-count">${count}</span>` : ''}
+      return `<button class="slot ${i === state.selectedSlot ? 'selected' : ''} ${meta.dim ? 'dim' : ''}" type="button" data-index="${i}" title="${meta.title}" aria-label="${meta.title}">
+        <span class="slot-key">${hotbarKeyLabel(i)}</span>${meta.icon}${badgeHtml}${meta.count ? `<span class="slot-count">${meta.count}</span>` : ''}
       </button>`;
     }).join('');
     this.hotbarEl.innerHTML = html;
@@ -534,8 +529,12 @@ export class UI {
     const g = this.game;
     const state = g.state;
     const r = state.resources;
-    const idx = clamp(slotOverride ?? state.selectedSlot, 0, HOTBAR.length - 1);
-    const slot = HOTBAR[idx];
+    const idx = clamp(slotOverride ?? state.selectedSlot, 0, HOTBAR_SIZE - 1);
+    const slot = state.hotbar[idx] ?? null;
+    if (!slot) {
+      this.tooltipEl.classList.remove('show');
+      return;
+    }
     let html = '';
     if (slot === 'pickaxe') {
       const pick = state.pickaxe;
@@ -1044,6 +1043,7 @@ export class UI {
 
   openStorage(view: StorageView): void {
     this.storageView = { ...view };
+    this.dragPayload = null;
     this.storageEl.classList.remove('hidden');
     this.renderStorage();
   }
@@ -1051,16 +1051,58 @@ export class UI {
   closeStorage(): void {
     this.storageEl.classList.add('hidden');
     this.storageEl.innerHTML = '';
+    this.dragPayload = null;
     this.storageView = { kind: 'bag', key: -1, note: '', tone: '' };
+  }
+
+  private storageDropTarget(target: EventTarget | null): HTMLElement | null {
+    return target instanceof Element ? target.closest('[data-drop]') as HTMLElement | null : null;
+  }
+
+  private clearDropHighlight(): void {
+    this.storageEl.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'));
+  }
+
+  private handleStorageDrop(payload: DragPayload, over: HTMLElement | null): void {
+    const g = this.game;
+    const drop = over?.dataset.drop ?? '';
+    const targetIndex = over && over.dataset.index !== undefined ? Number(over.dataset.index) : NaN;
+    let note: StorageNote | null = null;
+    if (payload.kind === 'bag') {
+      if (drop === 'hotbar' && !Number.isNaN(targetIndex)) note = g.storageBagToHotbar(payload.key, targetIndex);
+      else if (drop === 'bag-slot' && !Number.isNaN(targetIndex)) note = g.storageMoveBagStack(payload.slotIndex, targetIndex);
+      else if (drop === 'chest' && over?.dataset.slot !== undefined) note = g.storageBagToChest(payload.key, payload.count, Number(over.dataset.slot));
+      else if (drop === 'chest-area') note = g.storageBagToChest(payload.key, payload.count);
+    } else if (payload.kind === 'hotbar') {
+      if (drop === 'hotbar' && !Number.isNaN(targetIndex)) note = g.storageHotbarSwap(payload.index, targetIndex);
+      else if (drop !== 'hotbar-area') note = g.storageHotbarToBag(payload.index);
+    } else if (payload.kind === 'chest') {
+      if (drop === 'bag-slot' && !Number.isNaN(targetIndex)) note = g.storageChestToBag(payload.slot, targetIndex);
+      else if (drop === 'bag-area') note = g.storageChestToBag(payload.slot);
+      else if (drop === 'chest' && over?.dataset.slot !== undefined) note = g.storageSwapChestSlots(payload.slot, Number(over.dataset.slot));
+    }
+    if (!note || !note.text) return;
+    this.storageView = { ...this.storageView, note: note.text, tone: note.tone };
+    this.renderStorage(true);
   }
 
   private renderStorage(keepScroll = false): void {
     const oldBody = this.storageEl.querySelector('.storage-body');
     const prevTop = keepScroll && oldBody ? oldBody.scrollTop : 0;
+    // The chest and backpack grids scroll inside their columns; keep their place too when the panel re-renders.
+    const prevGrids = keepScroll
+      ? Array.from(this.storageEl.querySelectorAll<HTMLElement>('.chest-grid, .bag-grid')).map((el) => el.scrollTop)
+      : [];
     this.storageEl.innerHTML = renderStorageHTML(this.game, this.storageView);
     if (keepScroll) {
       const body = this.storageEl.querySelector('.storage-body');
       if (body) body.scrollTop = prevTop;
+      this.storageEl.querySelectorAll<HTMLElement>('.chest-grid, .bag-grid').forEach((el, i) => {
+        if (prevGrids[i] !== undefined) el.scrollTop = prevGrids[i];
+      });
+      // Re-renders after a drop or click must not replay the panel entrance animation.
+      const panel = this.storageEl.querySelector<HTMLElement>('.overlay-panel');
+      if (panel) panel.style.animation = 'none';
     }
   }
 
@@ -1076,7 +1118,7 @@ export class UI {
     else if (action === 'chest-to-bag') note = g.storageChestToBag(Number(btn.dataset.slot));
     else if (action === 'deposit-all') note = g.storageDepositAll();
     else if (action === 'take-all') note = g.storageTakeAll();
-    if (!note) return;
+    if (!note || !note.text) return;
     this.storageView = { ...this.storageView, note: note.text, tone: note.tone };
     this.renderStorage(true);
   }

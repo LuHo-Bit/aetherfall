@@ -1,8 +1,11 @@
 import type {
-  Affix, BagState, ChestSave, ItemInstance, ItemKey, ItemStack, MasteryState, OrbCounts, OrbType, PickaxeStats,
+  Affix, BagState, ChestSave, HotbarSlot, ItemInstance, ItemKey, ItemStack, MasteryState, OrbCounts, OrbType, PickaxeStats,
   Resources, SaveData, StatKey, SwordStats, WorldFlags, PlayerSave, TombstoneSave,
 } from '../core/types';
-import { SAVE_VERSION, WORLD_H, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR } from '../core/types';
+import {
+  SAVE_VERSION, WORLD_H, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR_TOOLS,
+  HOTBAR_RESOURCE, HOTBAR_SIZE, HOTBAR_SLOTS, createDefaultHotbar,
+} from '../core/types';
 import { CHEST_SLOTS, ITEM_ORDER, STACK_MAX } from './storage';
 
 // Metin2-style refinement curve: cumulative bonus over +0.
@@ -162,6 +165,8 @@ export function createDefaultSave(): SaveData {
     enemiesKilled: 0,
     playTime: 0,
     selectedSlot: 1,
+    hotbar: createDefaultHotbar(),
+    bagLayout: [],
     tombstone: null,
     bag: createDefaultBag(),
     chests: [],
@@ -408,6 +413,37 @@ function cleanChests(raw: unknown): ChestSave[] {
   return out;
 }
 
+// Rebuilds the 10 hotbar positions from a save: only known entries, no duplicates, no empty item
+// stacks, and both tools always present. Saves without a hotbar keep items at the old fixed slots.
+function cleanHotbar(raw: unknown, resources: Resources, legacyOrder: boolean): (HotbarSlot | null)[] {
+  const out: (HotbarSlot | null)[] = new Array(HOTBAR_SIZE).fill(null);
+  const seen = new Set<HotbarSlot>();
+  const place = (value: unknown, index: number): void => {
+    if (index < 0 || index >= HOTBAR_SIZE || typeof value !== 'string') return;
+    const slot = value as HotbarSlot;
+    if (!HOTBAR_SLOTS.includes(slot) || seen.has(slot)) return;
+    const resKey = HOTBAR_RESOURCE[slot];
+    if (resKey && resources[resKey] <= 0) return;
+    seen.add(slot);
+    out[index] = slot;
+  };
+  if (legacyOrder) {
+    for (let i = 0; i < HOTBAR_SIZE; i++) place(HOTBAR_SLOTS[i], i);
+  } else {
+    const list = Array.isArray(raw) ? raw : [];
+    for (let i = 0; i < HOTBAR_SIZE; i++) place(list[i], i);
+  }
+  for (const tool of HOTBAR_TOOLS) {
+    if (seen.has(tool)) continue;
+    const free = out.indexOf(null);
+    if (free >= 0) {
+      out[free] = tool;
+      seen.add(tool);
+    }
+  }
+  return out;
+}
+
 // Rebuilds a save from known-good fields so missing, NaN or out-of-range values from older
 // or hand-edited saves cannot lock gold, health, upgrade levels or the world.
 export function normalizeLoadedSave(raw: unknown): SaveData {
@@ -470,6 +506,23 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
       .map((e) => [e[0], e[1]] as [number, number])
     : [];
 
+  const rawHotbar = raw.hotbar;
+  const hotbar = cleanHotbar(rawHotbar, resources, rawHotbar === undefined);
+  // Backpack layout: one valid item key per placed stack, null for a gap. Unknown entries become gaps.
+  const bagLayout: (ItemKey | null)[] = Array.isArray(raw.bagLayout)
+    ? raw.bagLayout.slice(0, 120).map((k) => (typeof k === 'string' && ITEM_ORDER.includes(k as ItemKey) ? (k as ItemKey) : null))
+    : [];
+  while (bagLayout.length > 0 && bagLayout[bagLayout.length - 1] === null) bagLayout.pop();
+  // Saves written before the 10-slot hotbar stored the Awakening at slot 5; point those at the sword.
+  let selectedSlot = rawBag || raw.chests !== undefined
+    ? cleanInt(raw.selectedSlot, base.selectedSlot, 0, HOTBAR_SIZE - 1)
+    : (raw.selectedSlot === 5 ? 1 : cleanInt(raw.selectedSlot, base.selectedSlot, 0, HOTBAR_SIZE - 1));
+  if (!hotbar[selectedSlot]) {
+    const toolIdx = hotbar.indexOf('pickaxe');
+    const first = hotbar.findIndex((s) => s !== null);
+    selectedSlot = toolIdx >= 0 ? toolIdx : Math.max(0, first);
+  }
+
   const rawHp = cleanInt(rawPlayer.hp, base.player.hp, 0, 100_000);
   const player: PlayerSave = {
     x: cleanNum(rawPlayer.x, base.player.x, 1.5, WORLD_W - 1.5),
@@ -496,10 +549,9 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     tileDiff,
     enemiesKilled: cleanInt(raw.enemiesKilled, 0),
     playTime: cleanNum(raw.playTime, 0, 0, 1_000_000_000),
-    // Saves written before the 10-slot hotbar stored the Awakening at slot 5; point those at the sword.
-    selectedSlot: rawBag || raw.chests !== undefined
-      ? cleanInt(raw.selectedSlot, base.selectedSlot, 0, HOTBAR.length - 1)
-      : (raw.selectedSlot === 5 ? 1 : cleanInt(raw.selectedSlot, base.selectedSlot, 0, HOTBAR.length - 1)),
+    selectedSlot,
+    hotbar,
+    bagLayout,
     tombstone: cleanTombstone(raw.tombstone),
     bag,
     chests: cleanChests(raw.chests),

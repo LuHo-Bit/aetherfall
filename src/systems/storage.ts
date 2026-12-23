@@ -33,7 +33,7 @@ export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   ironOre: { name: 'Iron Ore', icon: 'iron', desc: 'Mined from iron veins in the hills. Used for storage chests.', color: '#ffd0bb' },
   astralOre: { name: 'Astral Ore', icon: 'astral', desc: 'Glowing cyan ore deep in the hills. Used for the Aether-Weave Backpack.', color: '#8ff7ff' },
   stoneBlocks: { name: 'Stone', icon: 'stoneBlock', desc: 'Broken from stone and deepstone.', color: '#c6d2e3' },
-  dirt: { name: 'Dirt', icon: 'dirt', desc: 'Dig ground and place it again with the Dirt slot (right-click).', color: '#e0b48a' },
+  dirt: { name: 'Dirt', icon: 'dirt', desc: 'Dig ground and place it again from the hotbar with right-click.', color: '#e0b48a' },
   planks: { name: 'Wooden Platform', icon: 'plank', desc: 'One-way platforms. Place with right-click, drop through with S + Space.', color: '#ffe0b4' },
   campfires: { name: 'Campfire', icon: 'campfire', desc: 'Warmth regeneration aura. Rest with E for a full heal, Well Fed and a save.', color: '#ffcf6b' },
   chests: { name: 'Storage Chest', icon: 'chest', desc: 'Place with right-click, then press E to store or take items. Holds 24 stacks.', color: '#f0b56a' },
@@ -88,21 +88,32 @@ export function addItem(res: Resources, capacity: number, key: ItemKey, n: numbe
   return added;
 }
 
-// Backpack slots in display order: one entry per stack, padded with null up to capacity.
+// Backpack slots in display order. `layout` holds one entry per placed stack (null marks a gap);
+// stacks that are not listed yet (new pickups or extra stacks) append after the arranged area.
 // When the bag overflows (guaranteed rewards), the extra stacks are appended after the grid.
-export function bagSlots(res: Resources, capacity: number): (ItemStack | null)[] {
+export function bagSlots(res: Resources, capacity: number, layout: (ItemKey | null)[] = []): (ItemStack | null)[] {
+  const left: Partial<Record<ItemKey, number>> = {};
+  for (const key of ITEM_ORDER) left[key] = res[key];
+  const takeStack = (key: ItemKey): ItemStack | null => {
+    const remaining = left[key] ?? 0;
+    if (remaining <= 0) return null;
+    const take = Math.min(STACK_MAX, remaining);
+    left[key] = remaining - take;
+    return { key, count: take };
+  };
   const out: (ItemStack | null)[] = [];
+  for (let i = 0; i < layout.length; i++) {
+    const key = layout[i];
+    out.push(key && ITEM_ORDER.includes(key) ? takeStack(key) : null);
+  }
   for (const key of ITEM_ORDER) {
-    let left = res[key];
-    while (left > 0) {
-      const take = Math.min(STACK_MAX, left);
-      out.push({ key, count: take });
-      left -= take;
+    let stack = takeStack(key);
+    while (stack) {
+      out.push(stack);
+      stack = takeStack(key);
     }
   }
-  const used = out.length;
-  const total = Math.max(capacity, used);
-  while (out.length < total) out.push(null);
+  while (out.length < capacity) out.push(null);
   return out;
 }
 
@@ -137,6 +148,23 @@ export function chestAdd(slots: (ItemStack | null)[], key: ItemKey, n: number): 
     }
   }
   return n - left;
+}
+
+// Adds into one chosen chest slot first (empty slot, or a partial stack of the same item).
+export function chestAddToSlot(slots: (ItemStack | null)[], index: number, key: ItemKey, n: number): number {
+  if (n <= 0 || index < 0 || index >= slots.length) return 0;
+  const target = slots[index];
+  if (!target) {
+    const take = Math.min(STACK_MAX, n);
+    slots[index] = { key, count: take };
+    return take;
+  }
+  if (target.key === key && target.count < STACK_MAX) {
+    const take = Math.min(STACK_MAX - target.count, n);
+    target.count += take;
+    return take;
+  }
+  return 0;
 }
 
 export function chestTotals(slots: (ItemStack | null)[]): [ItemKey, number][] {

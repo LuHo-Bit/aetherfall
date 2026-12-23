@@ -708,7 +708,11 @@ button { font-family: inherit; color: inherit; }
 .storage-body::-webkit-scrollbar { width: 6px; height: 6px; }
 .storage-body::-webkit-scrollbar-track { background: transparent; }
 .storage-body::-webkit-scrollbar-thumb { background: rgba(127, 247, 255, 0.24); border-radius: 4px; }
-.storage-note { margin-bottom: 12px; }
+.storage-note { position: absolute; left: 24px; right: 24px; bottom: 12px; z-index: 4; pointer-events: none; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5); }
+/* Opaque tinted backing, so slots, wallet chips or hints never show through the note pinned over the panel bottom. */
+.storage-note.success { background: linear-gradient(rgba(54, 190, 147, 0.18), rgba(54, 190, 147, 0.18)), #0a1d22; }
+.storage-note.fail { background: linear-gradient(rgba(220, 70, 86, 0.2), rgba(220, 70, 86, 0.2)), #1c121a; }
+.storage-note.info { background: linear-gradient(rgba(100, 170, 255, 0.16), rgba(100, 170, 255, 0.16)), #0b1826; }
 .pack-summary { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .pack-meter { min-width: 220px; flex: 1 1 240px; max-width: 360px; }
 .pack-meter-head { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); font-weight: 700; letter-spacing: 0.04em; margin-bottom: 5px; }
@@ -738,10 +742,13 @@ button { font-family: inherit; color: inherit; }
 .pack-upgrade b { color: #ffe3a6; }
 .storage-hint { margin-top: 11px; font-size: 11.5px; color: var(--muted); line-height: 1.55; }
 .chest-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.chest-layout .bag-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); max-height: min(44vh, 396px); overflow-y: auto; padding-right: 2px; scrollbar-width: thin; scrollbar-color: rgba(127, 247, 255, 0.26) transparent; }
-.chest-layout .bag-grid::-webkit-scrollbar { width: 6px; }
-.chest-layout .bag-grid::-webkit-scrollbar-track { background: transparent; }
-.chest-layout .bag-grid::-webkit-scrollbar-thumb { background: rgba(127, 247, 255, 0.24); border-radius: 4px; }
+.chest-layout .chest-grid, .chest-layout .bag-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr)); max-height: min(44vh, 396px); overflow-y: auto; padding-right: 2px;
+  scrollbar-width: thin; scrollbar-color: rgba(127, 247, 255, 0.26) transparent;
+}
+.chest-layout .chest-grid::-webkit-scrollbar, .chest-layout .bag-grid::-webkit-scrollbar { width: 6px; }
+.chest-layout .chest-grid::-webkit-scrollbar-track, .chest-layout .bag-grid::-webkit-scrollbar-track { background: transparent; }
+.chest-layout .chest-grid::-webkit-scrollbar-thumb, .chest-layout .bag-grid::-webkit-scrollbar-thumb { background: rgba(127, 247, 255, 0.24); border-radius: 4px; }
 .chest-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 16px; align-items: start; }
 .storage-col { border-radius: 15px; border: 1px solid rgba(255, 255, 255, 0.075); background: rgba(4, 10, 18, 0.42); padding: 12px 13px 13px; }
 .storage-col-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
@@ -750,6 +757,36 @@ button { font-family: inherit; color: inherit; }
 .storage-col-head small { font-size: 11px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
 .storage-actions { display: flex; gap: 8px; margin-top: 11px; }
 .storage-actions .btn { flex: 1; justify-content: center; }
+.inv-slot.draggable { cursor: grab; user-select: none; -webkit-user-select: none; }
+.inv-slot.dragging, .hs-slot.dragging { opacity: 0.4; }
+.inv-slot.drag-over, .hs-slot.drag-over {
+  border-color: rgba(127, 247, 255, 0.78);
+  box-shadow: 0 0 0 1px rgba(127, 247, 255, 0.35), 0 0 18px rgba(127, 247, 255, 0.25);
+  transform: translateY(-2px);
+}
+.storage-col.drag-over { border-color: rgba(127, 247, 255, 0.55); }
+.hotbar-panel { margin-bottom: 14px; }
+.hotbar-panel .storage-col-head { margin-bottom: 8px; }
+.hotbar-strip { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; max-width: 640px; }
+.hs-slot {
+  position: relative; aspect-ratio: 1 / 1; min-height: 44px; border-radius: 11px; display: grid; place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.085); background: linear-gradient(160deg, rgba(26, 48, 66, 0.65), rgba(8, 18, 30, 0.82));
+  padding: 0; color: #eaf6f6; font-family: inherit;
+  transition: transform 0.12s ease, border-color 0.12s, background 0.12s, box-shadow 0.12s;
+}
+.hs-slot svg { width: 26px; height: 26px; pointer-events: none; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.45)); }
+.hs-slot.empty { background: rgba(255, 255, 255, 0.018); border: 1px dashed rgba(255, 255, 255, 0.12); }
+.hs-slot.filled { cursor: grab; user-select: none; -webkit-user-select: none; }
+.hs-slot.filled:hover { border-color: rgba(127, 247, 255, 0.45); }
+.hs-slot.selected { border-color: rgba(246, 207, 122, 0.86); box-shadow: 0 0 0 1px rgba(246, 207, 122, 0.22), inset 0 0 16px rgba(246, 207, 122, 0.13); }
+.hs-key { position: absolute; top: 3px; left: 5px; font-size: 9px; font-weight: 800; color: rgba(207, 231, 234, 0.62); pointer-events: none; }
+.hs-plus { font-size: 14px; font-weight: 700; color: rgba(207, 231, 234, 0.22); pointer-events: none; }
+.hs-count { position: absolute; right: 4px; bottom: 3px; font-size: 10px; font-weight: 800; color: #f4fbfb; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95); font-variant-numeric: tabular-nums; pointer-events: none; }
+.hs-badge { position: absolute; top: 2px; right: 4px; font-size: 9px; font-weight: 800; color: #ffe19a; text-shadow: 0 0 8px rgba(255, 190, 80, 0.65); pointer-events: none; }
+.hotbar-hint { margin-top: 8px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+.hotbar-mini { margin-top: 11px; }
+.hotbar-mini .storage-col-head { margin-bottom: 7px; }
+.chest-layout .hs-slot { min-height: 0; }
 
 /* ---------- Provisions (Cooking Pot & Alchemy Table) ---------- */
 
@@ -802,9 +839,9 @@ button { font-family: inherit; color: inherit; }
   .item-pick { flex-direction: row; flex-wrap: wrap; }
   .pick-card { flex: 1; min-width: 180px; }
   .quote-card { display: none; }
-  .attune-grid, .craft-grid, .provisions-grid, .chest-layout { grid-template-columns: 1fr; }
-  .chest-grid { grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); }
-  .chest-layout .bag-grid { grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); max-height: none; overflow: visible; padding-right: 0; }
+  .attune-grid, .craft-grid, .provisions-grid { grid-template-columns: 1fr; }
+  .chest-layout { gap: 12px; }
+  .chest-layout .chest-grid, .chest-layout .bag-grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); max-height: min(42vh, 360px); }
   .loot-grid { grid-template-columns: repeat(3, 1fr); }
   .help-body { grid-template-columns: 1fr; }
   .title-features { grid-template-columns: repeat(2, 1fr); }
@@ -835,10 +872,14 @@ button { font-family: inherit; color: inherit; }
   .title-features, .title-footer { display: none; }
   .title-copy { font-size: 13.5px; }
   .title-actions .btn-lg { min-width: 150px; padding: 12px 18px; font-size: 13.5px; }
-  .hotbar-wrap { bottom: 10px; }
-  .slot { width: 45px; height: 45px; border-radius: 10px; }
-  .slot svg { width: 27px; height: 27px; }
-  #hotbar { gap: 4px; padding: 6px; }
+  .hotbar-wrap { bottom: 10px; max-width: calc(100vw - 8px); }
+  .slot { width: clamp(26px, calc((100vw - 64px) / 10), 45px); height: clamp(26px, calc((100vw - 64px) / 10), 45px); border-radius: 10px; }
+  .slot svg { width: 60%; height: 60%; }
+  .slot-key { top: 2px; left: 4px; font-size: 8.5px; }
+  .slot-count { right: 3px; bottom: 2px; font-size: 9.5px; }
+  .slot-badge { top: 1px; right: 3px; font-size: 8.5px; }
+  #hotbar { gap: 4px; padding: 6px; max-width: 100%; }
+  .hotbar-strip { grid-template-columns: repeat(5, minmax(0, 1fr)); max-width: 320px; }
   .boss-bar { top: 148px; left: 18px; transform: none; width: calc(100vw - 36px); text-align: left; }
   .toasts { top: 240px; }
   .world-prompt { bottom: 102px; }
@@ -854,4 +895,43 @@ button { font-family: inherit; color: inherit; }
   .hud-top-right .resource-row .res-chip[data-res="flask"],
   .hud-top-right .resource-row .res-chip[data-res="elixir"],
   .hud-top-right .resource-row .res-chip[data-res="core"] { display: none; }
+}
+@media (max-width: 600px) {
+  /* Pin the hotbar above the scrolling backpack so any stack, however deep, can be dragged onto it. */
+  .hotbar-panel { position: sticky; top: -16px; z-index: 3; background: linear-gradient(155deg, #101f30, #091320); box-shadow: 0 10px 20px rgba(0, 0, 0, 0.45); }
+  .hotbar-panel .storage-col-head { margin-bottom: 7px; }
+  .hotbar-panel .storage-col-head small, .hotbar-panel .hotbar-hint { display: none; }
+  .hotbar-panel .hotbar-strip { grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; max-width: 100%; }
+  .hotbar-panel .hs-slot { min-height: 38px; border-radius: 9px; }
+  .hotbar-panel .hs-slot svg { width: 22px; height: 22px; }
+  .hotbar-panel .hs-key { top: 2px; left: 3px; font-size: 8px; }
+  .hotbar-panel .hs-count { right: 3px; bottom: 2px; font-size: 9px; }
+  .hotbar-panel .hs-badge { top: 1px; right: 3px; font-size: 8px; }
+  /* Chest and backpack stay side by side: each grid scrolls on its own so a drag always sees its source and target. */
+  .chest-layout { gap: 8px; }
+  .chest-layout .storage-col { padding: 9px 8px 10px; border-radius: 13px; }
+  .chest-layout .storage-col-head { gap: 4px; margin-bottom: 7px; flex-wrap: wrap; }
+  .chest-layout .storage-col-head span { font-size: 12px; gap: 5px; }
+  .chest-layout .storage-col-head span svg { width: 16px; height: 16px; }
+  .chest-layout .storage-col-head small { font-size: 9.5px; }
+  .chest-layout .chest-grid, .chest-layout .bag-grid { grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); gap: 5px; max-height: min(40vh, 330px); }
+  .chest-layout .inv-slot { min-height: 54px; border-radius: 9px; padding: 4px 3px 3px; gap: 1px; }
+  .chest-layout .inv-slot.filled svg { width: 23px; height: 23px; }
+  .chest-layout .inv-name { font-size: 8px; line-height: 1.05; }
+  .chest-layout .inv-count { font-size: 9px; padding: 0 4px; top: 2px; right: 3px; }
+  .chest-layout .storage-actions { margin-top: 8px; gap: 6px; }
+  .chest-layout .storage-actions .btn { padding: 7px 6px; font-size: 11px; }
+  .chest-layout .hotbar-mini { margin-top: 9px; }
+  .chest-layout .hotbar-mini .storage-col-head { margin-bottom: 5px; }
+  .chest-layout .hotbar-mini .storage-col-head small { display: none; }
+  .chest-layout .hs-slot { min-height: 34px; border-radius: 8px; }
+  .chest-layout .hs-slot svg { width: 19px; height: 19px; }
+  .chest-layout .hs-key { top: 2px; left: 3px; font-size: 8px; }
+  .chest-layout .hs-count { right: 3px; bottom: 2px; font-size: 8.5px; }
+  .chest-layout .hs-badge { top: 1px; right: 3px; font-size: 8px; }
+  .chest-layout .wallet-row { gap: 4px; }
+  .chest-layout .wallet-chip { padding: 3px 6px 3px 4px; font-size: 10.5px; gap: 4px; }
+  .chest-layout .wallet-chip svg { width: 14px; height: 14px; }
+  .chest-layout .wallet-chip small { font-size: 9px; }
+  .chest-layout .wallet-note { display: none; }
 }

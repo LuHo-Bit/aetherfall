@@ -418,7 +418,7 @@ function provisionsTab(game: Game, view: WorkshopViewState): string {
       <div class="provisions-grid">
         <div class="card-box">
           <div class="box-title">${ICONS.pot} Cooking Pot <span class="station-tag">Cook</span></div>
-          <div class="box-sub">Glowherb and Ember Cap regrow in the wilds; Aether Dust drops from creatures. Use meals from hotbar slots 7, 8, 9 and 0.</div>
+          <div class="box-sub">Glowherb and Ember Cap regrow in the wilds; Aether Dust drops from creatures. Drag meals and elixirs onto the hotbar from your backpack (I), then use them with LMB.</div>
           <div class="recipe-list">${cook}</div>
         </div>
         <div class="card-box">

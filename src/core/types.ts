@@ -197,6 +197,8 @@ export interface SaveData {
   enemiesKilled: number;
   playTime: number;
   selectedSlot: number;
+  hotbar: (HotbarSlot | null)[];
+  bagLayout: (ItemKey | null)[];
   tombstone: TombstoneSave | null;
   bag: BagState;
   chests: ChestSave[];
@@ -204,7 +206,33 @@ export interface SaveData {
 
 export type HotbarSlot = 'pickaxe' | 'sword' | 'dirt' | 'plank' | 'campfire' | 'chest' | 'soup' | 'stew' | 'flask' | 'elixir';
 
-export const HOTBAR: HotbarSlot[] = ['pickaxe', 'sword', 'dirt', 'plank', 'campfire', 'chest', 'soup', 'stew', 'flask', 'elixir'];
+// The hotbar has 10 positions; an empty position is null and is hidden in the HUD.
+export const HOTBAR_SIZE = 10;
+export const HOTBAR_TOOLS: HotbarSlot[] = ['pickaxe', 'sword'];
+// Backpack items that can sit in a hotbar position, mapped to their resource count.
+export const HOTBAR_RESOURCE: Partial<Record<HotbarSlot, ItemKey>> = {
+  dirt: 'dirt', plank: 'planks', campfire: 'campfires', chest: 'chests',
+  soup: 'soup', stew: 'stew', flask: 'flask', elixir: 'elixir',
+};
+export const HOTBAR_ITEMS: HotbarSlot[] = Object.keys(HOTBAR_RESOURCE) as HotbarSlot[];
+// The original fixed layout; saves written before the hotbar could be arranged are read in this order.
+export const HOTBAR_SLOTS: HotbarSlot[] = [...HOTBAR_TOOLS, ...HOTBAR_ITEMS];
+export const RESOURCE_HOTBAR: Partial<Record<ItemKey, HotbarSlot>> = Object.fromEntries(
+  HOTBAR_ITEMS.map((slot) => [HOTBAR_RESOURCE[slot] as ItemKey, slot]),
+) as Partial<Record<ItemKey, HotbarSlot>>;
+
+// Key label for a hotbar position: the tenth position is key 0.
+export function hotbarKeyLabel(index: number): string {
+  return index === 9 ? '0' : `${index + 1}`;
+}
+
+// New journeys start with the tools and the starting supplies on the hotbar; empty positions are hidden.
+export function createDefaultHotbar(): (HotbarSlot | null)[] {
+  const out: (HotbarSlot | null)[] = new Array(HOTBAR_SIZE).fill(null);
+  const start: HotbarSlot[] = ['pickaxe', 'sword', 'dirt', 'plank', 'campfire', 'chest', 'soup'];
+  for (let i = 0; i < start.length; i++) out[i] = start[i];
+  return out;
+}
 
 export interface SwordStats {
   damage: number;

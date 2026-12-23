@@ -5,7 +5,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Tile, TILE_NAMES, TILE_HARDNESS, WORLD_W, WORLD_H,
-  SPAWN_X, SPAWN_Y, ALTAR_X, ARENA_GROUND_Y, ARENA_LEFT, ARENA_RIGHT, RECIPE, HOTBAR,
+  SPAWN_X, SPAWN_Y, ALTAR_X, ARENA_GROUND_Y, ARENA_LEFT, ARENA_RIGHT, RECIPE,
+  HOTBAR_SIZE, HOTBAR_ITEMS, HOTBAR_TOOLS, HOTBAR_RESOURCE, RESOURCE_HOTBAR, createDefaultHotbar, hotbarKeyLabel,
   POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber,
   type SaveData, type HotbarSlot, type OrbCounts, type ItemKey, type ChestSave,
@@ -37,8 +38,8 @@ import type { WorkshopTab, WorkshopResult } from './ui/workshop';
 import type { StorageNote } from './ui/storage';
 import type { SwordStats, PickaxeStats, OrbType } from './core/types';
 import {
-  ITEM_DEFS, ITEM_ORDER, createChestSlots, findChest, chestAdd, chestTotals, chestUsed,
-  fitsAll, addItem as addBagItem, bagCapacity as computeBagCapacity, bagSlotsUsed,
+  ITEM_DEFS, ITEM_ORDER, STACK_MAX, createChestSlots, findChest, chestAdd, chestAddToSlot, chestTotals, chestUsed,
+  fitsAll, addItem as addBagItem, bagCapacity as computeBagCapacity, bagSlots, bagSlotsUsed,
 } from './systems/storage';
 import {
   PROVISION_BY_ID, HOME_BY_ID, CONSUMABLE_META, type ConsumableKey, type HomeRecipeId,
@@ -139,6 +140,7 @@ export class Game {
   private workstations: Workstations;
   private storageDirty = false;
   private storageChestKey = -1;
+  private hotPrevCounts: Record<string, number> = {};
   private respawnTimer = 0;
   private respawnQueued = false;
   private pendingVictory = false;
@@ -402,7 +404,10 @@ export class Game {
     this.helpReturnMode = 'playing';
     this.workshopDirty = false;
 
-    state.selectedSlot = clamp(state.selectedSlot ?? 1, 0, HOTBAR.length - 1);
+    if (!Array.isArray(state.hotbar) || state.hotbar.length !== HOTBAR_SIZE) state.hotbar = createDefaultHotbar();
+    state.bagLayout = Array.isArray(state.bagLayout) ? state.bagLayout : [];
+    this.ensureSelectedSlot();
+    this.hotPrevCounts = this.snapshotHotCounts();
     state.collectedStars = Array.isArray(state.collectedStars) ? state.collectedStars : [];
 
     this.world.reset(state.tileDiff, state.flags.bloom);
@@ -929,22 +934,92 @@ export class Game {
   }
 
   private syncHeldVisual(): void {
-    const slot = HOTBAR[clamp(this.state.selectedSlot, 0, HOTBAR.length - 1)];
+    const slot = this.heldSlot;
     const kind = slot === 'pickaxe' ? 'pickaxe' : slot === 'sword' ? 'sword' : 'other';
     this.player.setHeldKind(kind);
   }
 
+  // Keeps the selected position on a filled hotbar slot (prefers the pickaxe if the old slot is empty).
+  private ensureSelectedSlot(): void {
+    const hb = this.state.hotbar;
+    const cur = clamp(Math.round(this.state.selectedSlot ?? 0), 0, HOTBAR_SIZE - 1);
+    if (hb[cur]) {
+      this.state.selectedSlot = cur;
+      return;
+    }
+    const pick = hb.indexOf('pickaxe');
+    const first = hb.findIndex((s) => s !== null);
+    this.state.selectedSlot = pick >= 0 ? pick : Math.max(0, first);
+  }
+
   selectSlot(index: number): void {
     if (this.mode !== 'playing' || this.pendingVictory) return;
-    const i = clamp(Math.round(index), 0, HOTBAR.length - 1);
-    if (i === this.state.selectedSlot) return;
+    const i = clamp(Math.round(index), 0, HOTBAR_SIZE - 1);
+    if (!this.state.hotbar[i] || i === this.state.selectedSlot) return;
     this.state.selectedSlot = i;
     this.syncHeldVisual();
     this.audio.sfx('click');
   }
 
-  private get heldSlot(): HotbarSlot {
-    return HOTBAR[clamp(this.state.selectedSlot, 0, HOTBAR.length - 1)];
+  // Wheel cycling: steps in `dir` until the next filled hotbar position.
+  cycleSlot(dir: 1 | -1): void {
+    if (this.mode !== 'playing' || this.pendingVictory) return;
+    const hb = this.state.hotbar;
+    for (let step = 1; step <= HOTBAR_SIZE; step++) {
+      const i = (this.state.selectedSlot + dir * step + HOTBAR_SIZE * 2) % HOTBAR_SIZE;
+      if (hb[i]) {
+        this.selectSlot(i);
+        return;
+      }
+    }
+  }
+
+  private get heldSlot(): HotbarSlot | null {
+    return this.state.hotbar[clamp(this.state.selectedSlot, 0, HOTBAR_SIZE - 1)] ?? null;
+  }
+
+  private snapshotHotCounts(): Record<string, number> {
+    const res = this.state.resources;
+    const out: Record<string, number> = {};
+    for (const slot of HOTBAR_ITEMS) {
+      const resKey = HOTBAR_RESOURCE[slot];
+      if (resKey) out[resKey] = res[resKey];
+    }
+    return out;
+  }
+
+  // Keeps the hotbar in step with the backpack: empty stacks leave their position, and a stack that
+  // appears (0 -> positive) joins the first empty position unless the player left it in the backpack.
+  private syncHotbar(): void {
+    const hb = this.state.hotbar;
+    const res = this.state.resources;
+    let changed = false;
+    for (let i = 0; i < HOTBAR_SIZE; i++) {
+      const slot = hb[i];
+      if (!slot) continue;
+      const resKey = HOTBAR_RESOURCE[slot];
+      if (resKey && res[resKey] <= 0) {
+        hb[i] = null;
+        changed = true;
+      }
+    }
+    for (const slot of HOTBAR_ITEMS) {
+      const resKey = HOTBAR_RESOURCE[slot];
+      if (!resKey) continue;
+      const prev = this.hotPrevCounts[resKey] ?? 0;
+      if (res[resKey] > 0 && prev <= 0 && !hb.includes(slot)) {
+        const free = hb.indexOf(null);
+        if (free >= 0) {
+          hb[free] = slot;
+          changed = true;
+        }
+      }
+    }
+    this.hotPrevCounts = this.snapshotHotCounts();
+    if (changed) {
+      this.ensureSelectedSlot();
+      this.syncHeldVisual();
+    }
   }
 
   toggleSound(): void {
@@ -968,6 +1043,8 @@ export class Game {
       this.fx.update(dt);
       return;
     }
+
+    this.syncHotbar();
 
     if (this.useCooldown > 0) this.useCooldown = Math.max(0, this.useCooldown - dt);
     if (this.swiftTimer > 0) this.swiftTimer = Math.max(0, this.swiftTimer - dt);
@@ -996,12 +1073,14 @@ export class Game {
 
     if (control) {
       // Hotbar hotkeys (1-9 and 0 for the tenth slot) & quick swap
-      for (let i = 0; i < HOTBAR.length; i++) {
+      for (let i = 0; i < HOTBAR_SIZE; i++) {
         const digit = (i + 1) % 10;
         if (this.input.wasPressed(`Digit${digit}`) || this.input.wasPressed(`Numpad${digit}`)) this.selectSlot(i);
       }
       if (this.input.wasPressed('KeyQ')) {
-        this.selectSlot(this.heldSlot === 'pickaxe' ? 1 : 0);
+        const other = this.heldSlot === 'pickaxe' ? 'sword' : 'pickaxe';
+        const otherIdx = this.state.hotbar.indexOf(other);
+        if (otherIdx >= 0) this.selectSlot(otherIdx);
       }
       if (this.input.wasPressed('KeyE')) this.tryInteract();
     }
@@ -1366,7 +1445,8 @@ export class Game {
   private offerAwakening(): void {
     if (this.boss.state !== 'dormant' || this.state.flags.wardenDefeated) return;
     this.audio.sfx('click');
-    if (this.heldSlot !== 'sword' && this.heldSlot !== 'pickaxe') this.selectSlot(1);
+    const swordIdx = this.state.hotbar.indexOf('sword');
+    if (this.heldSlot !== 'sword' && this.heldSlot !== 'pickaxe' && swordIdx >= 0) this.selectSlot(swordIdx);
     this.input.reset();
     this.useCooldown = 0;
     this.boss.startFight(this.bossHooks);
@@ -1666,7 +1746,7 @@ export class Game {
     return true;
   }
 
-  private buildSlotInfo(slot: HotbarSlot): { tile: Tile; resKey: 'dirt' | 'planks' | 'campfires' | 'chests' } | null {
+  private buildSlotInfo(slot: HotbarSlot | null): { tile: Tile; resKey: 'dirt' | 'planks' | 'campfires' | 'chests' } | null {
     if (slot === 'dirt') return { tile: Tile.Dirt, resKey: 'dirt' };
     if (slot === 'plank') return { tile: Tile.Plank, resKey: 'planks' };
     if (slot === 'campfire') return { tile: Tile.Campfire, resKey: 'campfires' };
@@ -1715,6 +1795,7 @@ export class Game {
     if (info.tile === Tile.Dirt && this.cellBlockedByBody(col, row)) return;
 
     res[info.resKey] -= 1;
+    this.syncHotbar();
     const cellKey = tileKey(col, row);
     this.world.setTile(col, row, info.tile, true);
     this.world.rebuild();
@@ -1750,6 +1831,7 @@ export class Game {
       return;
     }
     res[kind] -= 1;
+    this.syncHotbar();
     const p = this.player;
     if (kind === 'soup') this.swiftTimer = SOUP_DURATION;
     else if (kind === 'stew') {
@@ -2227,6 +2309,8 @@ export class Game {
     this.storageChestKey = -1;
     this.ui.closeStorage();
     this.audio.sfx('close');
+    // Items taken from the chest can join the hotbar, and stored items leave it, before the save.
+    this.syncHotbar();
     if (this.storageDirty) {
       this.storageDirty = false;
       this.saveGame(false);
@@ -2234,13 +2318,16 @@ export class Game {
     this.input.reset();
   }
 
-  storageBagToChest(key: ItemKey): StorageNote {
+  storageBagToChest(key: ItemKey, limit?: number, slotIndex?: number): StorageNote {
     const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
     if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
     const res = this.state.resources;
     const have = res[key];
     if (have <= 0) return { text: 'Nothing to store.', tone: 'fail' };
-    const moved = chestAdd(chest.slots, key, have);
+    const want = limit === undefined ? have : Math.min(have, Math.max(1, Math.round(limit)));
+    // A drop on one chest slot fills that slot first; anything left over goes wherever it fits.
+    let moved = slotIndex === undefined ? 0 : chestAddToSlot(chest.slots, slotIndex, key, want);
+    if (moved < want) moved += chestAdd(chest.slots, key, want - moved);
     if (moved <= 0) {
       this.audio.sfx('click');
       return { text: 'The chest is full.', tone: 'fail' };
@@ -2251,13 +2338,38 @@ export class Game {
     return { text: `Stored ${moved} ${ITEM_DEFS[key].name} in the chest.`, tone: 'ok' };
   }
 
-  storageChestToBag(slot: number): StorageNote {
+  // Puts the stack of `key` that a chest transfer just added to the backpack into a chosen backpack slot.
+  private placeNewBagStack(key: ItemKey, targetSlot: number, beforeCount: number): void {
+    const res = this.state.resources;
+    if (res[key] <= beforeCount) return;
+    const view = bagSlots(res, this.bagCapacity(), this.state.bagLayout);
+    const stacksBefore = beforeCount > 0 ? Math.ceil(beforeCount / STACK_MAX) : 0;
+    let seen = 0;
+    let from = -1;
+    for (let i = 0; i < view.length; i++) {
+      if (view[i]?.key === key) {
+        seen++;
+        if (seen === stacksBefore + 1) from = i;
+      }
+    }
+    const to = Math.max(0, Math.round(targetSlot));
+    if (from < 0 || from === to) return;
+    const next: (ItemKey | null)[] = view.map((s) => (s ? s.key : null));
+    while (next.length <= to) next.push(null);
+    next[from] = next[to];
+    next[to] = key;
+    while (next.length > 0 && next[next.length - 1] === null) next.pop();
+    this.state.bagLayout = next;
+  }
+
+  storageChestToBag(slot: number, bagSlot?: number): StorageNote {
     const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
     if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
     const stack = chest.slots[slot];
     if (!stack || stack.count <= 0) return { text: 'That slot is empty.', tone: 'fail' };
     const def = ITEM_DEFS[stack.key];
     const total = stack.count;
+    const beforeCount = this.state.resources[stack.key];
     const added = this.addItem(stack.key, total);
     if (added <= 0) {
       this.audio.sfx('click');
@@ -2265,6 +2377,7 @@ export class Game {
     }
     stack.count -= added;
     if (stack.count <= 0) chest.slots[slot] = null;
+    if (bagSlot !== undefined) this.placeNewBagStack(stack.key, bagSlot, beforeCount);
     this.storageDirty = true;
     this.audio.sfx('pickup');
     return {
@@ -2323,6 +2436,130 @@ export class Game {
       text: left > 0 ? `Took ${movedAny} items; ${left} stayed in the chest (backpack full).` : `Took all ${movedAny} items from the chest.`,
       tone: 'ok',
     };
+  }
+
+  // ---------- Moving items in the backpack & hotbar overlay ----------
+
+  private hotbarEntryName(slot: HotbarSlot): string {
+    if (slot === 'pickaxe') return 'Astral Pickaxe';
+    if (slot === 'sword') return 'Astral Greatsword';
+    const resKey = HOTBAR_RESOURCE[slot];
+    return resKey ? ITEM_DEFS[resKey].name : slot;
+  }
+
+  private storageOpen(): boolean {
+    return this.mode === 'inventory' || this.mode === 'chest';
+  }
+
+  private afterHotbarChange(): void {
+    this.ensureSelectedSlot();
+    this.syncHeldVisual();
+    this.storageDirty = true;
+    this.hotPrevCounts = this.snapshotHotCounts();
+  }
+
+  // Puts a backpack stack in a hotbar position. The stack moves from its old hotbar position if it
+  // had one; a different item in the target position returns to the backpack (swap if it came from the hotbar).
+  storageBagToHotbar(key: ItemKey, position: number): StorageNote {
+    if (!this.storageOpen()) return { text: 'Open your backpack to move items.', tone: 'fail' };
+    const slot = RESOURCE_HOTBAR[key];
+    if (!slot) return { text: `${ITEM_DEFS[key].name} cannot go on the hotbar.`, tone: 'fail' };
+    if (this.state.resources[key] <= 0) return { text: 'None left in the backpack.', tone: 'fail' };
+    const hb = this.state.hotbar;
+    const to = clamp(Math.round(position), 0, HOTBAR_SIZE - 1);
+    const from = hb.indexOf(slot);
+    if (from === to) return { text: `${ITEM_DEFS[key].name} is already in hotbar slot ${hotbarKeyLabel(to)}.`, tone: '' };
+    const existing = hb[to];
+    // A tool position never takes another item: the pickaxe and sword always stay on the hotbar.
+    if (existing && HOTBAR_TOOLS.includes(existing)) {
+      this.audio.sfx('click');
+      return { text: `${this.hotbarEntryName(existing)} must stay on the hotbar.`, tone: 'fail' };
+    }
+    hb[to] = slot;
+    if (from >= 0) hb[from] = existing;
+    this.afterHotbarChange();
+    this.audio.sfx('place');
+    if (from >= 0 && existing) return { text: `Swapped ${ITEM_DEFS[key].name} and ${this.hotbarEntryName(existing)}.`, tone: 'ok' };
+    if (from >= 0) return { text: `Moved ${ITEM_DEFS[key].name} to hotbar slot ${hotbarKeyLabel(to)}.`, tone: 'ok' };
+    if (existing) return { text: `Put ${ITEM_DEFS[key].name} in hotbar slot ${hotbarKeyLabel(to)}; ${this.hotbarEntryName(existing)} returned to the backpack.`, tone: 'ok' };
+    return { text: `Put ${ITEM_DEFS[key].name} in hotbar slot ${hotbarKeyLabel(to)}.`, tone: 'ok' };
+  }
+
+  // Takes a hotbar item off the hotbar; it stays in the backpack. Tools cannot be removed.
+  storageHotbarToBag(position: number): StorageNote {
+    if (!this.storageOpen()) return { text: 'Open your backpack to move items.', tone: 'fail' };
+    const i = clamp(Math.round(position), 0, HOTBAR_SIZE - 1);
+    const slot = this.state.hotbar[i];
+    if (!slot) return { text: 'That hotbar position is empty.', tone: '' };
+    if (HOTBAR_TOOLS.includes(slot)) {
+      this.audio.sfx('click');
+      return { text: `${this.hotbarEntryName(slot)} must stay on the hotbar.`, tone: 'fail' };
+    }
+    this.state.hotbar[i] = null;
+    this.afterHotbarChange();
+    this.audio.sfx('place');
+    return { text: `Returned ${this.hotbarEntryName(slot)} to the backpack.`, tone: 'ok' };
+  }
+
+  // Swaps two hotbar positions (an empty target moves the item there).
+  storageHotbarSwap(from: number, to: number): StorageNote {
+    if (!this.storageOpen()) return { text: 'Open your backpack to move items.', tone: 'fail' };
+    const a = clamp(Math.round(from), 0, HOTBAR_SIZE - 1);
+    const b = clamp(Math.round(to), 0, HOTBAR_SIZE - 1);
+    if (a === b) return { text: '', tone: '' };
+    const hb = this.state.hotbar;
+    const slotA = hb[a];
+    if (!slotA) return { text: 'That hotbar position is empty.', tone: '' };
+    const slotB = hb[b];
+    hb[a] = slotB;
+    hb[b] = slotA;
+    this.afterHotbarChange();
+    this.audio.sfx('place');
+    if (!slotB) return { text: `Moved ${this.hotbarEntryName(slotA)} to hotbar slot ${hotbarKeyLabel(b)}.`, tone: 'ok' };
+    return { text: `Swapped ${this.hotbarEntryName(slotA)} and ${this.hotbarEntryName(slotB)}.`, tone: 'ok' };
+  }
+
+  // Moves a backpack stack to any backpack position: it swaps with a stack there, or leaves a gap
+  // behind when dropped on an empty position. Same-item stacks move one at a time.
+  storageMoveBagStack(fromSlot: number, toSlot: number): StorageNote {
+    if (!this.storageOpen()) return { text: 'Open your backpack to move items.', tone: 'fail' };
+    const res = this.state.resources;
+    const current = bagSlots(res, this.bagCapacity(), this.state.bagLayout);
+    const a = clamp(Math.round(fromSlot), 0, current.length - 1);
+    const stackA = current[a];
+    if (!stackA) return { text: 'That stack is gone.', tone: '' };
+    const b = Math.max(0, Math.round(toSlot));
+    if (a === b) return { text: '', tone: '' };
+    const stackB = current[b] ?? null;
+    if (stackB && stackB.key === stackA.key) return { text: '', tone: '' };
+    const next: (ItemKey | null)[] = current.map((s) => (s ? s.key : null));
+    while (next.length <= b) next.push(null);
+    next[a] = next[b];
+    next[b] = stackA.key;
+    while (next.length > 0 && next[next.length - 1] === null) next.pop();
+    this.state.bagLayout = next;
+    this.storageDirty = true;
+    this.audio.sfx('place');
+    if (!stackB) return { text: `Moved ${ITEM_DEFS[stackA.key].name} to backpack slot ${b + 1}.`, tone: 'ok' };
+    return { text: `Swapped ${ITEM_DEFS[stackA.key].name} and ${ITEM_DEFS[stackB.key].name}.`, tone: 'ok' };
+  }
+
+  // Swaps two chest slots (an empty target moves the stack there).
+  storageSwapChestSlots(from: number, to: number): StorageNote {
+    const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
+    if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
+    const a = clamp(Math.round(from), 0, chest.slots.length - 1);
+    const b = clamp(Math.round(to), 0, chest.slots.length - 1);
+    if (a === b) return { text: '', tone: '' };
+    const stackA = chest.slots[a];
+    if (!stackA) return { text: 'That slot is empty.', tone: '' };
+    const stackB = chest.slots[b];
+    chest.slots[a] = stackB;
+    chest.slots[b] = stackA;
+    this.storageDirty = true;
+    this.audio.sfx('place');
+    if (!stackB) return { text: `Moved ${ITEM_DEFS[stackA.key].name} to chest slot ${b + 1}.`, tone: 'ok' };
+    return { text: `Swapped ${ITEM_DEFS[stackA.key].name} and ${ITEM_DEFS[stackB.key].name} in the chest.`, tone: 'ok' };
   }
 
   get openChestKey(): number {
@@ -2555,13 +2792,11 @@ export class Game {
     for (const [key, need] of recipe.cost) res[key] -= need;
     res[id] += 1;
     this.audio.sfx('cook');
-    const slotIdx = HOTBAR.indexOf(id);
-    const slotKey = slotIdx === 9 ? '0' : `${slotIdx + 1}`;
     const verb = recipe.kind === 'cook' ? 'Cooked' : 'Brewed';
     this.workshopDirty = true;
     this.saveGame(false);
     this.workshopDirty = false;
-    return { tone: 'success', text: `${verb} <b>${recipe.name}</b> (×${res[id]}). Use it from hotbar slot ${slotKey}: ${recipe.effect}` };
+    return { tone: 'success', text: `${verb} <b>${recipe.name}</b> (×${res[id]}). Use it from your hotbar with LMB: ${recipe.effect}` };
   }
 
   craftHome(id: HomeRecipeId): WorkshopResult {
@@ -2611,7 +2846,7 @@ export class Game {
       this.afterWorkshopChange();
       this.saveGame(false);
       this.workshopDirty = false;
-      return { tone: 'success', text: `<b>Storage Chest crafted</b> (×${res.chests}). Select hotbar slot 6, right-click to place it, then press E to open it.` };
+      return { tone: 'success', text: `<b>Storage Chest crafted</b> (×${res.chests}). It joins your hotbar: select it, right-click to place it, then press E to open it.` };
     }
     if (id === 'satchel') {
       state.bag.satchel = true;
