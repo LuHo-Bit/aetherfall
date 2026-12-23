@@ -349,8 +349,18 @@ export interface GatherNode {
 }
 
 // Open surface columns in the wilds (clear of tree trunks, stars and crystal decor).
-export const HERB_COLS = [31, 39, 51, 57, 64];
+export const HERB_COLS = [31, 40, 51, 57, 64];
 export const CAP_COLS = [35, 42, 53, 59, 66];
+
+// Cave patches under the valley: each sits on the solid floor row of a carved chamber or tunnel.
+export const CAVE_GATHER: { kind: GatherKind; col: number; floorRow: number }[] = [
+  { kind: 'glowherb', col: 38, floorRow: 42 },
+  { kind: 'glowherb', col: 49, floorRow: 44 },
+  { kind: 'glowherb', col: 61, floorRow: 43 },
+  { kind: 'embercap', col: 42, floorRow: 42 },
+  { kind: 'embercap', col: 53, floorRow: 44 },
+  { kind: 'embercap', col: 59, floorRow: 43 },
+];
 
 function buildHerbNode(): { group: THREE.Group; glow: THREE.Sprite; head: THREE.Group } {
   const group = new THREE.Group();
@@ -427,6 +437,18 @@ export function createGatherNodes(scene: THREE.Scene, world: World): GatherNode[
   };
   add('glowherb', HERB_COLS);
   add('embercap', CAP_COLS);
+  // Cave patches sit on chamber floors instead of the surface.
+  CAVE_GATHER.forEach((spot, i) => {
+    const built = spot.kind === 'glowherb' ? buildHerbNode() : buildCapNode();
+    const x = spot.col + 0.5;
+    const baseY = rowTopY(spot.floorRow);
+    built.group.position.set(x, baseY, 0.86);
+    scene.add(built.group);
+    out.push({
+      kind: spot.kind, col: spot.col, x, y: baseY + 0.45, baseY: baseY + 0.45, active: true, respawn: 0,
+      phase: i * 1.9 + (spot.kind === 'glowherb' ? 0.8 : 3.1), group: built.group, glow: built.glow, head: built.head,
+    });
+  });
   return out;
 }
 
@@ -437,6 +459,49 @@ export function updateGatherNodeVisuals(nodes: GatherNode[], time: number): void
     n.glow.position.y = 0.42 + Math.sin(time * 2.6 + n.phase) * 0.04;
     (n.glow.material as THREE.SpriteMaterial).opacity = 0.34 + 0.14 * Math.sin(time * 3.4 + n.phase);
   }
+}
+
+// ---------- Cave treasure chest visual ----------
+
+export function createTreasureProp(): { group: THREE.Group; glow: THREE.Sprite } {
+  const g = new THREE.Group();
+  const wood = mat('#5a3a24', { roughness: 0.8 });
+  const woodDark = mat('#3d2417', { roughness: 0.86 });
+  const gold = mat('#f4c15a', { roughness: 0.3, metalness: 0.7, emissive: '#8a5a12', emissiveIntensity: 0.6 });
+  const gem = new THREE.MeshStandardMaterial({
+    color: '#9ff8ff', emissive: '#35d7ea', emissiveIntensity: 2.4, roughness: 0.25, toneMapped: false,
+  });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.46, 0.6), wood);
+  base.position.y = 0.25;
+  g.add(base);
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.2, 0.66), woodDark);
+  lid.position.y = 0.58;
+  g.add(lid);
+  const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.08, 0.56), gold);
+  ridge.position.y = 0.7;
+  g.add(ridge);
+  for (const sx of [-0.32, 0.32]) {
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.72, 0.64), gold);
+    band.position.set(sx, 0.37, 0);
+    g.add(band);
+  }
+  for (const sx of [-0.46, 0.46]) {
+    for (const sy of [0.12, 0.62]) {
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.66), gold);
+      foot.position.set(sx, sy, 0);
+      g.add(foot);
+    }
+  }
+  const lock = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.22, 0.08), gold);
+  lock.position.set(0, 0.44, 0.34);
+  g.add(lock);
+  const jewel = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), gem);
+  jewel.position.set(0, 0.45, 0.4);
+  g.add(jewel);
+  const glow = makeGlowSprite('#ffd86b', 2.4, 0.36);
+  glow.position.set(0, 0.5, 0.02);
+  g.add(glow);
+  return { group: g, glow };
 }
 
 // ---------- Placeable storage chest visual ----------

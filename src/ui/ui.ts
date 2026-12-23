@@ -26,8 +26,8 @@ interface BuffChip { id: string; label: string; timeText: string; kind: 'warm' |
 interface PromptInfo { key?: string; text: string; locked?: boolean; }
 interface TileTipInfo { x: number; y: number; text: string; hard?: string; blocked?: boolean; }
 
-const TILE_COLORS_NORMAL = ['', '#684a3b', '#2fbf9b', '#414c67', '#262d4a', '#c79681', '#62ecf7', '#eab24e', '#8a5c3d', '#228f73', '#d6a25c', '#ffb055', '#e0a65e'];
-const TILE_COLORS_BLOOM = ['', '#6d4a44', '#3fc191', '#454e6b', '#2a2c50', '#cf9b8e', '#7df0ff', '#f5bd58', '#8f5d45', '#c25a9e', '#e0ab68', '#ffb867', '#f0b56a'];
+const TILE_COLORS_NORMAL = ['', '#684a3b', '#2fbf9b', '#414c67', '#262d4a', '#c79681', '#62ecf7', '#eab24e', '#8a5c3d', '#228f73', '#d6a25c', '#ffb055', '#e0a65e', '#ffcf5c'];
+const TILE_COLORS_BLOOM = ['', '#6d4a44', '#3fc191', '#454e6b', '#2a2c50', '#cf9b8e', '#7df0ff', '#f5bd58', '#8f5d45', '#c25a9e', '#e0ab68', '#ffb867', '#f0b56a', '#ffd97a'];
 
 const HELP_HTML = `
   <div class="overlay-panel help-panel">
@@ -51,7 +51,7 @@ const HELP_HTML = `
         <div class="help-row"><span>Swap pickaxe / sword</span><span class="keys"><span class="key">Q</span></span></div>
         <div class="help-row"><span>Pick a hotbar slot</span><span class="keys"><span class="key">1</span>–<span class="key">9</span><span class="key">0</span><span>or wheel</span></span></div>
         <div class="help-row"><span>Open backpack</span><span class="keys"><span class="key">I</span><span>or</span><span class="key">Tab</span></span></div>
-        <div class="help-row"><span>Interact / chests / stations / rest</span><span class="keys"><span class="key">E</span></span></div>
+        <div class="help-row"><span>Interact / chests / treasure / stations / rest</span><span class="keys"><span class="key">E</span></span></div>
         <div class="help-row"><span>Sanctuary Forge &amp; Provisions</span><span class="keys"><span class="key">B</span></span></div>
         <div class="help-row"><span>Pause / mute</span><span class="keys"><span class="key">Esc</span><span class="key">M</span></span></div>
       </div>
@@ -70,6 +70,7 @@ const HELP_HTML = `
           <li>Meals and elixirs are used from the hotbar with <b>LMB</b>. Active buffs show under your health bar with their timers.</li>
           <li>When your backpack is full, pickups stay in the world and a warning appears. Store items in a chest or upgrade your pack.</li>
           <li>Right-click places the chosen block. Wooden platforms are one-way: jump up through them, hold <b>S + Space</b> to drop.</li>
+          <li><b>Caves under the valley:</b> a glowing cave mouth in the western wilds drops into the Valley Caverns. Climb the zig-zag ledges inside the mouth (or build steps) to get back out. Inside are cave patches of Glowherb and Ember Cap, extra Astral Ore, three treasure chests (press <b>E</b>) and the Deepstone Golem.</li>
           <li>Death is forgiving: respawn at camp and recover your dropped gold and orbs from a tombstone where you fell. If you die again first, that pile is lost.</li>
           <li>Progress auto-saves after key moments. <b>Esc</b> opens the menu to save or return to title.</li>
         </ul>
@@ -80,7 +81,7 @@ const HELP_HTML = `
           <li><b>Backpack:</b> press <b>I</b> or <b>Tab</b> to see every stack (99 items per slot). The base pack holds 20 stacks; craft a <b>Leather Satchel</b> (30) and <b>Aether-Weave Backpack</b> (50) in Forge → Provisions.</li>
           <li><b>Storage Chests:</b> place one from hotbar slot 6, then press <b>E</b> to store 24 stacks. Breaking a chest returns its contents. Gold, stones and orbs sit in your wallet and never take slots.</li>
           <li><b>Cooking Pot &amp; Alchemy Table</b> at the sanctuary (or Forge → Provisions): <b>Swiftness Soup</b> (+15% speed, 60s), <b>Hearty Stew</b> (+30 max HP and +1.5 HP/s, 120s), <b>Aegis Flask</b> (absorbs the next hit, then recharges every 30s, 120s), <b>Tesla Elixir</b> (melee hits chain lightning to 3 nearby foes, 60s).</li>
-          <li><b>Ingredients:</b> Glowherb and Ember Cap regrow in the wilds; Aether Dust drops from creatures. Use meals from hotbar slots 7, 8, 9 and 0 with <b>LMB</b>.</li>
+          <li><b>Ingredients:</b> Glowherb and Ember Cap regrow in the wilds and on cave floors under the valley; Aether Dust drops from creatures. Use meals from hotbar slots 7, 8, 9 and 0 with <b>LMB</b>.</li>
         </ul>
       </div>
       <div class="help-section">
@@ -91,6 +92,7 @@ const HELP_HTML = `
           <li><b>Wisp</b> — floats out of reach and fires slow bolts. Keeps its distance, so dash in and strike.</li>
           <li><b>Brambleback</b> — winds up, then charges. Jump over it or dash aside; it hits hard and always drops Aether Dust.</li>
           <li>After the <b>Bloom</b>, Bloomlings join the wilds and drop Refinement Stones.</li>
+          <li><b>Deepstone Golem</b> — the cave mini-boss that guards the Deepstone Vault and never leaves it. It raises both arms before a quake slam and lobs crystal shards in an arc. Dash through the shards, punish the slam recovery, and take the treasure chest it guards.</li>
         </ul>
       </div>
       <div class="help-section">
@@ -149,6 +151,7 @@ export class UI {
       'hp-fill', 'hp-text', 'dash-fill', 'dash-label', 'buff-tray', 'region-chip',
       'resource-row', 'quest-step', 'quest-title', 'quest-list', 'quest-footer', 'quest-btn',
       'boss-bar', 'boss-fill', 'boss-phase', 'boss-hp-text', 'boss-name', 'toasts',
+      'miniboss-bar', 'miniboss-fill', 'miniboss-hp-text',
       'world-prompt', 'area-banner', 'area-kicker', 'area-title', 'area-sub',
       'minimap-label', 'tile-tip', 'autosave', 'fx-hurt', 'fx-phase', 'fx-chroma',
     ]) {
@@ -393,6 +396,21 @@ export class UI {
         this.cache.set('boss', phaseSig);
         setText(this.els['boss-phase'], phaseText);
         setText(this.els['boss-hp-text'], `${Math.ceil(g.boss.hp)} / ${g.boss.maxHp}`);
+      }
+    }
+
+    // Cave mini-boss bar
+    const miniBar = this.els['miniboss-bar'];
+    const mini = g.getEngagedMiniboss();
+    const miniShown = !miniBar.classList.contains('hidden');
+    if (!!mini !== miniShown) miniBar.classList.toggle('hidden', !mini);
+    if (mini) {
+      const ratio = clamp(mini.hp / mini.maxHp, 0, 1);
+      this.els['miniboss-fill'].style.width = `${(ratio * 100).toFixed(1)}%`;
+      const miniSig = `${Math.ceil(mini.hp)}|${mini.maxHp}`;
+      if (this.cache.get('miniboss') !== miniSig) {
+        this.cache.set('miniboss', miniSig);
+        setText(this.els['miniboss-hp-text'], `${Math.ceil(mini.hp)} / ${mini.maxHp}`);
       }
     }
 
@@ -672,8 +690,31 @@ export class UI {
       drawDiamond(x, y, 4.2 + Math.sin(now * 3 + node.col) * 0.6, '#f6cf7a', '#2b1c08', 8);
     }
 
-    // Uncollected Fallen Stars
+    // Unopened cave treasure chests: a small gold chest box, distinct from the gear diamonds.
     const pulse = 0.5 + 0.5 * Math.sin(now * 4);
+    for (const t of world.remainingTreasureNodes()) {
+      const x = this.mapX(t.col + 0.5, cw);
+      const y = this.mapY(WORLD_H - t.row - 0.5, ch);
+      const w = 7.4 + pulse * 1.0, h = 5.8 + pulse * 0.8;
+      ctx.save();
+      ctx.shadowColor = '#ffd24a';
+      ctx.shadowBlur = 7 + pulse * 5;
+      ctx.fillStyle = '#ffd24a';
+      ctx.strokeStyle = '#3a2008';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.rect(x - w / 2, y - h / 2, w, h);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#7a4a12';
+      ctx.fillRect(x - w / 2 + 0.8, y - 1.0, w - 1.6, 1.3);
+      ctx.fillStyle = '#fff3c4';
+      ctx.fillRect(x - 0.9, y - 1.9, 1.8, 2.6);
+      ctx.restore();
+    }
+
+    // Uncollected Fallen Stars
     for (const s of g.starPickups) {
       if (s.collected) continue;
       const x = this.mapX(s.x, cw);
@@ -714,6 +755,19 @@ export class UI {
       ctx.beginPath(); ctx.arc(bx, by, 5.5 + pulse * 2, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = 'rgba(255, 110, 231, 0.55)';
       ctx.beginPath(); ctx.arc(bx, by, 2.6, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    // Living cave mini-boss
+    const mini = g.getMiniboss();
+    if (mini) {
+      const mx = this.mapX(mini.x, cw);
+      const my = this.mapY(mini.y + 0.8, ch);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 190, 100, 0.6)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(mx, my, 5 + pulse * 2.2, 0, Math.PI * 2); ctx.stroke();
+      drawDiamond(mx, my, 4.2, '#ffb347', '#3a1c08', 10);
       ctx.restore();
     }
 

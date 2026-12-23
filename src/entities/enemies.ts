@@ -9,7 +9,7 @@ import {
 import { stepBody } from '../world/physics';
 import { getShadowTexture, getGlowTexture } from '../world/textures';
 
-export type EnemyKind = 'mossling' | 'bloomling' | 'drone' | 'thornspitter' | 'wisp' | 'brambleback';
+export type EnemyKind = 'mossling' | 'bloomling' | 'drone' | 'thornspitter' | 'wisp' | 'brambleback' | 'golem';
 
 export interface EnemyContext {
   world: World;
@@ -17,7 +17,7 @@ export interface EnemyContext {
   audio: AudioEngine;
   player: Player;
   onEnemyKilled(kind: EnemyKind, x: number, y: number, crit: boolean): void;
-  spawnProjectile(kind: 'thorn' | 'wispbolt', x: number, y: number, vx: number, vy: number): void;
+  spawnProjectile(kind: 'thorn' | 'wispbolt' | 'shard', x: number, y: number, vx: number, vy: number): void;
 }
 
 const STATS: Record<EnemyKind, { hp: number; contact: number }> = {
@@ -27,6 +27,7 @@ const STATS: Record<EnemyKind, { hp: number; contact: number }> = {
   thornspitter: { hp: 70, contact: 8 },
   wisp: { hp: 50, contact: 7 },
   brambleback: { hp: 130, contact: 13 },
+  golem: { hp: 460, contact: 16 },
 };
 
 const DEATH: Record<EnemyKind, { colors: string[]; ring: string }> = {
@@ -36,7 +37,12 @@ const DEATH: Record<EnemyKind, { colors: string[]; ring: string }> = {
   thornspitter: { colors: ['#9bd46a', '#ffd36b', '#ffffff'], ring: '#9bd46a' },
   wisp: { colors: ['#c3a4ff', '#8ff7ff', '#ffffff'], ring: '#b28cff' },
   brambleback: { colors: ['#b0764a', '#9bd46a', '#e0b48a', '#ffffff'], ring: '#c98a5a' },
+  golem: { colors: ['#6d7ca8', '#ffcf6b', '#c8d6ff', '#ffffff'], ring: '#ffcf6b' },
 };
+
+// The Deepstone Golem never leaves its vault (cols 60-68, floor row 43); these bounds keep it on the floor.
+const GOLEM_MIN_X = 60.8;
+const GOLEM_MAX_X = 68.2;
 
 function moveToward(v: number, target: number, maxDelta: number): number {
   if (Math.abs(target - v) <= maxDelta) return target;
@@ -99,6 +105,15 @@ export class Enemy {
   private chargeCooldown = 0;
   private chargeDir = 1;
 
+  // Deepstone Golem cave mini-boss
+  private slamState: 0 | 1 | 2 = 0;
+  private slamTimer = 0;
+  private slamCooldown = 0;
+  private shardWindup = 0;
+  private shardCooldown = 0;
+  private armL: THREE.Group | null = null;
+  private armR: THREE.Group | null = null;
+
   constructor(scene: THREE.Scene, kind: EnemyKind, x: number, y: number) {
     this.kind = kind;
     this.x = x;
@@ -124,6 +139,9 @@ export class Enemy {
         break;
       case 'brambleback':
         this.buildBramble();
+        break;
+      case 'golem':
+        this.buildGolem();
         break;
       default:
         this.buildCrawler(kind);
@@ -450,6 +468,93 @@ export class Enemy {
     }
   }
 
+  // Deepstone Golem: the cave mini-boss. Slow, heavy, and armed with a quake slam and crystal shards.
+  private buildGolem(): void {
+    this.hw = 0.6; this.h = 1.25;
+    this.bodyBaseZ = 0.34;
+    this.group.add(this.bodyGroup);
+
+    this.shadowMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.2, 0.56),
+      new THREE.MeshBasicMaterial({ map: getShadowTexture(), transparent: true, opacity: 0.72, depthWrite: false, toneMapped: false }),
+    );
+    this.shadowMesh.position.set(0, 0.04, -0.48);
+    this.group.add(this.shadowMesh);
+
+    const legMat = new THREE.MeshStandardMaterial({ color: '#242a44', roughness: 0.88, flatShading: true });
+    for (const sx of [-0.3, 0.3]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.4), legMat);
+      leg.position.set(sx, 0.18, 0);
+      this.group.add(leg);
+    }
+
+    this.bodyMat = new THREE.MeshStandardMaterial({
+      color: '#3c476f', roughness: 0.86, flatShading: true, emissive: '#161c38', emissiveIntensity: 0.55,
+    });
+    this.baseEmissive = this.bodyMat.emissive.clone();
+    this.baseIntensity = 0.55;
+    this.accentMat = new THREE.MeshStandardMaterial({
+      color: '#8b7cc9', roughness: 0.7, flatShading: true, emissive: '#30256a', emissiveIntensity: 0.6,
+    });
+    this.eyeMat = new THREE.MeshStandardMaterial({
+      color: '#fff0bd', emissive: '#ffb23e', emissiveIntensity: 2.6, roughness: 0.3, toneMapped: false,
+    });
+    this.baseEyeIntensity = 2.6;
+    const crystalMat = new THREE.MeshStandardMaterial({
+      color: '#9ff8ff', emissive: '#35d7ea', emissiveIntensity: 2.1, roughness: 0.25, flatShading: true,
+    });
+
+    const torso = new THREE.Mesh(new THREE.IcosahedronGeometry(0.62, 0), this.bodyMat);
+    torso.scale.set(1.12, 1.0, 0.9);
+    torso.position.set(0, 0.82, 0.02);
+    this.bodyGroup.add(torso);
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.17, 0), crystalMat);
+    core.position.set(0, 0.86, 0.5);
+    this.bodyGroup.add(core);
+    for (let i = 0; i < 3; i++) {
+      const shard = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.5, 5), crystalMat);
+      shard.position.set((i - 1) * 0.24, 1.38 - Math.abs(i - 1) * 0.08, -0.2);
+      shard.rotation.x = -0.5;
+      shard.rotation.z = (i - 1) * -0.35;
+      this.bodyGroup.add(shard);
+    }
+    const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 0), this.bodyMat);
+    head.position.set(0, 1.44, 0.18);
+    this.bodyGroup.add(head);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.11, 0.3), this.accentMat);
+    brow.position.set(0, 1.6, 0.24);
+    this.bodyGroup.add(brow);
+    for (const ex of [-0.12, 0.12]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), this.eyeMat);
+      eye.position.set(ex, 1.46, 0.43);
+      this.bodyGroup.add(eye);
+    }
+    for (const side of [-1, 1]) {
+      const pauldron = new THREE.Mesh(new THREE.IcosahedronGeometry(0.27, 0), this.accentMat);
+      pauldron.position.set(side * 0.68, 1.12, 0.04);
+      this.bodyGroup.add(pauldron);
+      const arm = new THREE.Group();
+      arm.position.set(side * 0.7, 1.02, 0.06);
+      const limb = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.72, 0.3), this.bodyMat);
+      limb.position.y = -0.36;
+      arm.add(limb);
+      const fist = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 0), this.accentMat);
+      fist.position.y = -0.8;
+      arm.add(fist);
+      arm.rotation.z = side * 0.1;
+      this.bodyGroup.add(arm);
+      if (side < 0) this.armL = arm; else this.armR = arm;
+    }
+
+    this.glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: getGlowTexture(), color: '#ffb347', transparent: true, opacity: 0.34,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+    }));
+    this.glow.scale.set(3.0, 3.0, 1);
+    this.glow.position.set(0, 0.9, -0.25);
+    this.group.add(this.glow);
+  }
+
   takeDamage(amount: number, dir: number, crit: boolean, ctx: EnemyContext): boolean {
     if (!this.alive) return false;
     const dmg = Math.round(amount * (crit ? 1.6 : 1));
@@ -461,6 +566,8 @@ export class Enemy {
     } else if (this.kind === 'brambleback') {
       this.vx += dir * 2.2;
       if (this.chargeState === 0) this.vy = Math.max(this.vy, 2.4);
+    } else if (this.kind === 'golem') {
+      this.vx += dir * 0.9;
     } else if (this.kind === 'thornspitter') {
       this.vx = dir * 3.2;
       this.vy = Math.max(this.vy, 2.6);
@@ -475,12 +582,13 @@ export class Enemy {
       this.group.visible = false;
       const death = DEATH[this.kind];
       const floating = this.kind === 'drone' || this.kind === 'wisp';
-      const fy = floating ? 0 : this.kind === 'brambleback' ? 0.42 : 0.45;
+      const big = this.kind === 'golem';
+      const fy = floating ? 0 : big ? 0.75 : this.kind === 'brambleback' ? 0.42 : 0.45;
       ctx.fx.burst(this.x, this.y + fy, {
-        count: this.kind === 'brambleback' ? 28 : 20, colors: death.colors, speed: 6, life: 0.55, size: 0.2,
-        gravity: this.kind === 'wisp' ? 1.5 : 7,
+        count: big ? 48 : this.kind === 'brambleback' ? 28 : 20, colors: death.colors, speed: big ? 8 : 6, life: big ? 0.75 : 0.55, size: big ? 0.26 : 0.2,
+        gravity: this.kind === 'wisp' ? 1.5 : big ? 6 : 7,
       });
-      ctx.fx.ring(this.x, this.y + fy, death.ring, this.kind === 'brambleback' ? 2.6 : 2.0, 0.4, 0.75);
+      ctx.fx.ring(this.x, this.y + fy, death.ring, big ? 3.8 : this.kind === 'brambleback' ? 2.6 : 2.0, big ? 0.6 : 0.4, 0.8);
       this.onEnemyKilledLoot(ctx, crit);
       return true;
     }
@@ -521,6 +629,9 @@ export class Enemy {
         break;
       case 'brambleback':
         this.updateBramble(dt, time, ctx);
+        break;
+      case 'golem':
+        this.updateGolem(dt, time, ctx);
         break;
       default:
         this.updateCrawler(dt, time, ctx);
@@ -826,6 +937,122 @@ export class Enemy {
       : this.baseEyeIntensity;
     if (this.shadowMesh) {
       (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = this.grounded ? 0.7 : 0.35;
+    }
+  }
+
+  private updateGolem(dt: number, time: number, ctx: EnemyContext): void {
+    const player = ctx.player;
+    const world = ctx.world;
+    const dx = player.centerX - this.x;
+    const dy = player.centerY - (this.y + 0.62);
+    const distX = Math.abs(dx);
+    if (this.slamCooldown > 0) this.slamCooldown = Math.max(0, this.slamCooldown - dt);
+    if (this.shardCooldown > 0) this.shardCooldown = Math.max(0, this.shardCooldown - dt);
+    const playerInLair = player.centerX > 59.0 && player.centerX < 70.0;
+    const engaged = !player.dead && playerInLair && distX < 11 && Math.abs(dy) < 5.5;
+    const hasLos = hasLineOfSight(ctx, this.x, this.y + 0.9, player.centerX, player.centerY);
+
+    if (this.slamState === 1) {
+      // Wind-up: both arms rise, then the fists crash down in a short shockwave.
+      this.slamTimer -= dt;
+      this.vx = moveToward(this.vx, 0, 26 * dt);
+      if (this.slamTimer <= 0) {
+        this.slamState = 2;
+        this.slamTimer = 0.55;
+        this.flash = 0.1;
+        ctx.fx.ring(this.x, this.y + 0.22, '#ffcf6b', 3.6, 0.45, 0.95);
+        ctx.fx.ring(this.x, this.y + 0.22, '#fff6dc', 2.1, 0.32, 0.8);
+        ctx.fx.burst(this.x, this.y + 0.3, { count: 28, colors: ['#6d7ca8', '#ffcf6b', '#c8d6ff', '#ffffff'], speed: 7.5, life: 0.5, size: 0.22, gravity: 6 });
+        ctx.audio.sfx('land');
+        if (!player.dead && Math.hypot(player.centerX - this.x, player.centerY - (this.y + 0.5)) < 2.75) {
+          player.takeDamage(22, this.x);
+        }
+      }
+    } else if (this.slamState === 2) {
+      this.slamTimer -= dt;
+      this.vx = moveToward(this.vx, 0, 28 * dt);
+      if (this.slamTimer <= 0) {
+        this.slamState = 0;
+        this.slamCooldown = 1.2;
+      }
+    } else if (this.shardWindup > 0) {
+      this.shardWindup -= dt;
+      this.vx = moveToward(this.vx, 0, 28 * dt);
+      if (this.shardWindup <= 0) {
+        this.shardWindup = 0;
+        const sx = this.x + this.facing * 0.55;
+        const sy = this.y + 1.0;
+        const tx = player.centerX - sx;
+        const ty = player.centerY - sy;
+        const g = 9;
+        const baseT = clamp(Math.abs(tx) / 8.0, 0.5, 1.25);
+        for (let i = 0; i < 3; i++) {
+          const tt = baseT + (i === 1 ? 0 : 0.2);
+          const off = (i - 1) * 0.85;
+          ctx.spawnProjectile('shard', sx, sy, (tx + off) / tt, ty / tt + 0.5 * g * tt);
+        }
+        ctx.audio.sfx('shoot');
+        ctx.fx.burst(sx, sy, { count: 8, colors: ['#ffd27a', '#ffffff', '#ff9b4a'], speed: 3, life: 0.26, size: 0.16 });
+        this.flash = 0.08;
+      }
+    } else if (this.grounded) {
+      if (engaged) {
+        this.facing = dx >= 0 ? 1 : -1;
+        if (distX < 2.4 && Math.abs(dy) < 2.2 && this.slamCooldown <= 0) {
+          this.slamState = 1;
+          this.slamTimer = 0.66;
+          this.vx = 0;
+          ctx.fx.ring(this.x, this.y + 0.45, '#ffcf6b', 2.7, 0.6, 0.9);
+          ctx.fx.number(this.x, this.y + 2.0, '!', '#ffcf6b', 0.7);
+          ctx.audio.sfx('click');
+        } else if (distX > 3.0 && hasLos && this.shardCooldown <= 0) {
+          this.shardWindup = 0.58;
+          this.shardCooldown = 2.9;
+          ctx.fx.ring(this.x + this.facing * 0.55, this.y + 1.0, '#ffd27a', 1.3, 0.4, 0.85);
+          ctx.audio.sfx('click');
+        } else {
+          this.vx = moveToward(this.vx, this.facing * 1.3, 9 * dt);
+        }
+      } else {
+        if (Math.abs(this.x - this.homeX) > 2.4) this.patrolDir = this.homeX > this.x ? 1 : -1;
+        if (world.solidRect(this.x + this.patrolDir * 0.8 - 0.5, this.y + 0.12, 1.0, 0.6)) this.patrolDir *= -1;
+        this.vx = moveToward(this.vx, this.patrolDir * 0.5, 8 * dt);
+        this.facing = this.patrolDir >= 0 ? 1 : -1;
+      }
+    }
+
+    this.vy = Math.max(-22, this.vy - 30 * dt);
+    stepBody(world, this, dt, { usePlatforms: false, minX: 2.2, maxX: WORLD_W - 2.2 });
+    // Leash: the golem cannot be pulled out of the Deepstone Vault.
+    if (this.x < GOLEM_MIN_X) { this.x = GOLEM_MIN_X; if (this.vx < 0) this.vx = 0; }
+    else if (this.x > GOLEM_MAX_X) { this.x = GOLEM_MAX_X; if (this.vx > 0) this.vx = 0; }
+
+    if (!player.dead && Math.abs(player.x - this.x) < 1.02 && Math.abs(player.centerY - (this.y + 0.62)) < 1.0) {
+      player.takeDamage(this.contactDamage, this.x);
+    }
+
+    // Visuals
+    this.squash = Math.max(0, this.squash - dt * 5);
+    this.group.position.set(this.x, this.y, 0.9);
+    const bob = this.grounded ? Math.abs(Math.sin(time * 1.7 + this.phase)) * 0.015 : 0.04;
+    const wind = this.slamState === 1 ? clamp(1 - this.slamTimer / 0.66, 0, 1) : 0;
+    const cast = this.shardWindup > 0 ? clamp(1 - this.shardWindup / 0.58, 0, 1) : 0;
+    this.bodyGroup.position.y = this.bodyBaseZ + bob + wind * 0.16;
+    this.bodyGroup.scale.set(1 + wind * 0.07, 1 - wind * 0.1 + cast * 0.04, 1);
+    this.bodyGroup.rotation.z = this.slamState === 2 ? Math.sin(time * 42) * 0.018 : 0;
+    const targetRotY = this.facing > 0 ? 0.16 : -0.16;
+    this.bodyGroup.rotation.y = lerp(this.bodyGroup.rotation.y, targetRotY, 1 - Math.exp(-dt * 7));
+    const raise = wind * 2.2 + cast * 1.5;
+    if (this.armL) this.armL.rotation.x = lerp(this.armL.rotation.x, -raise, 1 - Math.exp(-dt * 14));
+    if (this.armR) this.armR.rotation.x = lerp(this.armR.rotation.x, -raise, 1 - Math.exp(-dt * 14));
+    this.eyeMat.emissiveIntensity = this.slamState === 1 || this.shardWindup > 0
+      ? this.baseEyeIntensity + 1.0 + Math.sin(time * 32) * 1.3
+      : this.baseEyeIntensity;
+    if (this.glow) {
+      (this.glow.material as THREE.SpriteMaterial).opacity = 0.3 + 0.1 * Math.sin(time * 3.4 + this.phase) + (wind > 0 ? 0.22 : 0);
+    }
+    if (this.shadowMesh) {
+      (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = this.grounded ? 0.72 : 0.4;
     }
   }
 

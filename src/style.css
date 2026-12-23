@@ -344,6 +344,8 @@ button { font-family: inherit; color: inherit; }
 }
 .boss-fill.phase-2 { background: linear-gradient(90deg, #42c98a, #9dffd0 60%, #e3ffe9); box-shadow: 0 0 22px rgba(130, 255, 190, 0.5); }
 .boss-fill.phase-3 { background: linear-gradient(90deg, #a33fe0, #ff6ee7 58%, #ffb86b); box-shadow: 0 0 24px rgba(255, 100, 230, 0.6); }
+.boss-bar.miniboss-bar .boss-phase { color: #ffcf8a; }
+.boss-fill.miniboss-fill { background: linear-gradient(90deg, #b06a2c, #ffcf6b 60%, #fff0c4); box-shadow: 0 0 22px rgba(255, 190, 100, 0.5); }
 .boss-marker { position: absolute; top: -1px; bottom: -1px; width: 2px; background: rgba(4, 9, 17, 0.9); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12); z-index: 2; }
 .boss-marker.m65 { left: 65%; }
 .boss-marker.m30 { left: 30%; }

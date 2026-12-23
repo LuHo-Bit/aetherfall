@@ -37,9 +37,10 @@ export enum Tile {
   Plank = 10,
   Campfire = 11,
   Chest = 12,
+  Treasure = 13,
 }
 
-export const TILE_COUNT = 13;
+export const TILE_COUNT = 14;
 
 export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Air]: 'Air',
@@ -55,6 +56,7 @@ export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Plank]: 'Wooden Platform',
   [Tile.Campfire]: 'Campfire',
   [Tile.Chest]: 'Storage Chest',
+  [Tile.Treasure]: 'Treasure Chest',
 };
 
 // Minimum pickaxe power needed to break a tile. Pickaxe power = 2 + upgrade level.
@@ -72,15 +74,16 @@ export const TILE_HARDNESS: Record<Tile, number> = {
   [Tile.Plank]: 0,
   [Tile.Campfire]: 0,
   [Tile.Chest]: 0,
+  [Tile.Treasure]: 99,
 };
 
-// Plank is a one-way platform; Campfire and Chest are non-solid objects.
+// Plank is a one-way platform; Campfire, Chest and Treasure are non-solid objects.
 export const SOLID_TILES: boolean[] = [
-  false, true, true, true, true, true, true, true, true, true, false, false, false,
+  false, true, true, true, true, true, true, true, true, true, false, false, false, false,
 ];
 
 export const PLATFORM_TILES: boolean[] = [
-  false, false, false, false, false, false, false, false, false, false, true, false, false,
+  false, false, false, false, false, false, false, false, false, false, true, false, false, false,
 ];
 
 export type StatKey = 'damagePct' | 'speedPct' | 'critPct' | 'movePct' | 'lifeFlat' | 'miningPct';
@@ -156,6 +159,7 @@ export interface ChestSave {
 export interface WorldFlags {
   wardenDefeated: boolean;
   bloom: boolean;
+  caveBossDefeated: boolean;
 }
 
 export interface MasteryState {

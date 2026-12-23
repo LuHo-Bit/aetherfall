@@ -6,7 +6,7 @@ import type { Player } from './player';
 import { ARENA_LEFT, ARENA_RIGHT, ARENA_GROUND_Y, WORLD_W, clamp } from '../core/types';
 import { getGlowTexture } from '../world/textures';
 
-export type ProjectileKind = 'spore' | 'radial' | 'despair' | 'thorn' | 'wispbolt';
+export type ProjectileKind = 'spore' | 'radial' | 'despair' | 'thorn' | 'wispbolt' | 'shard';
 
 interface Proj {
   active: boolean;
@@ -40,6 +40,7 @@ const DEFAULTS: Record<ProjectileKind, { r: number; damage: number; life: number
   despair: { r: 0.42, damage: 16, life: 6.0, fuse: 3.0, gravity: 11, bounces: 3, core: '#ffd28a', glow: '#ff6a4a' },
   thorn: { r: 0.2, damage: 8, life: 4.2, fuse: 0, gravity: 0, bounces: 0, core: '#e4ff9c', glow: '#9cff4a' },
   wispbolt: { r: 0.27, damage: 9, life: 5.0, fuse: 0, gravity: 0, bounces: 0, core: '#d6c6ff', glow: '#8f6bff' },
+  shard: { r: 0.24, damage: 12, life: 4.5, fuse: 0, gravity: 9, bounces: 0, core: '#ffd89a', glow: '#ff9846' },
 };
 
 function projCore(kind: ProjectileKind): string {
@@ -49,6 +50,7 @@ function projCore(kind: ProjectileKind): string {
     case 'despair': return '#ff825c';
     case 'thorn': return '#c9f26a';
     case 'wispbolt': return '#b79cff';
+    case 'shard': return '#ffc46b';
   }
 }
 
@@ -59,6 +61,7 @@ function projTrail(kind: ProjectileKind): string {
     case 'despair': return '#ff7a59';
     case 'thorn': return '#a8e85c';
     case 'wispbolt': return '#9c7dff';
+    case 'shard': return '#ff9b4a';
   }
 }
 

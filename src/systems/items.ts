@@ -141,7 +141,7 @@ export function createDefaultBag(): BagState {
 }
 
 export function createDefaultFlags(): WorldFlags {
-  return { wardenDefeated: false, bloom: false };
+  return { wardenDefeated: false, bloom: false, caveBossDefeated: false };
 }
 
 export function createDefaultSave(): SaveData {
@@ -452,6 +452,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const flags: WorldFlags = {
     wardenDefeated: cleanBool(rawFlags.wardenDefeated, base.flags.wardenDefeated),
     bloom: cleanBool(rawFlags.bloom, base.flags.bloom),
+    caveBossDefeated: cleanBool(rawFlags.caveBossDefeated, base.flags.caveBossDefeated),
   };
 
   const rawMastery = isRecord(raw.mastery) ? raw.mastery : {};

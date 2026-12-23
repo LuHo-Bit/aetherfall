@@ -2,12 +2,37 @@ import * as THREE from 'three';
 import {
   Tile, WORLD_W, WORLD_H, CAMP_SURFACE_ROW, ARENA_SURFACE_ROW, SOLID_TILES, PLATFORM_TILES,
   ALTAR_X, clamp, lerp, rowTopY, rowCenterY, yToRow, tileKey,
+  type ItemKey, type OrbCounts,
 } from '../core/types';
 import { hash2, fbm2, mulberry32 } from './noise';
 import {
   getTileTextureSet, makeCanvas, texFromCanvas, makeGlowSprite,
 } from './textures';
-import { createChestProp } from './props';
+import { createChestProp, createTreasureProp } from './props';
+
+// Cave treasure chests and their loot: West Hollow, Astral Grotto and Deepstone Vault (cell coords).
+export interface TreasureDef {
+  col: number; row: number; gold: number; stones: number; orbs: Partial<OrbCounts>; items: [ItemKey, number][];
+}
+export const TREASURE_SPOTS: TreasureDef[] = [
+  { col: 40, row: 41, gold: 140, stones: 1, orbs: { augmentation: 1 }, items: [['glowherb', 2], ['aetherDust', 2]] },
+  { col: 51, row: 43, gold: 260, stones: 2, orbs: { transmutation: 1, scouring: 1 }, items: [['astralOre', 4], ['aetherDust', 3], ['flask', 1]] },
+  { col: 68, row: 42, gold: 420, stones: 3, orbs: { augmentation: 1, exalted: 1 }, items: [['astralOre', 6], ['aetherDust', 4], ['stew', 1], ['fallenStars', 1]] },
+];
+// Extra Astral Ore grown into the carved cave walls and ceilings.
+const CAVE_ASTRAL: [number, number][] = [
+  [35, 36], [40, 36], [41, 36], [34, 37], [43, 37], [44, 39],
+  [49, 38], [51, 38], [52, 37], [67, 37], [68, 37], [69, 39], [69, 40], [69, 41],
+];
+// The cave mouth shaft (cols 36-39) and its zig-zag ledges, bottom to top.
+// Ledges sit on cols 36 and 39 (two open columns between them) and rise 3 tiles each
+// (a full jump clears 3.39), so a jump toward the next ledge never bumps its underside.
+export const CAVE_SHAFT_COLS = [36, 37, 38, 39];
+const CAVE_SHAFT_LEDGES: [number, number][] = [
+  [36, 40], [39, 37], [36, 34], [39, 31], [36, 28], [39, 25],
+];
+// The cave mini-boss waits on the Deepstone Vault floor (row 43).
+export const CAVE_BOSS_SPAWN = { x: 65.5, floorRow: 43 };
 
 interface TileInstance {
   col: number;
@@ -110,10 +135,12 @@ export class World {
   readonly treeTiles = new Map<number, number>();
   treeCells: number[][] = [];
   readonly gearNodes: { col: number; row: number }[] = [];
+  readonly treasureNodes: { col: number; row: number }[] = [];
   readonly starCols = [46, 68, 98];
   bloomActive = false;
 
   private campfireFlickers: CampfireFlicker[] = [];
+  private treasureFlickers: { glow: THREE.Sprite; phase: number }[] = [];
   private campfireMat: THREE.SpriteMaterial | null = null;
 
   readonly gearDefs: [number, number][] = [[35, 1], [42, 2], [48, 1], [54, 2], [62, 1]];
@@ -130,6 +157,12 @@ export class World {
     for (const [k, v] of diff) this.diff.set(k, v as Tile);
     this.generate();
     for (const [k, v] of this.diff) this.tiles[k] = v;
+    // A save from before the caves can hold an edited (Air) cell where a climb ledge now sits.
+    // Restore that ledge so the shaft stays climbable; a player's non-air build on the cell is kept.
+    for (const [col, row] of CAVE_SHAFT_LEDGES) {
+      const k = tileKey(col, row);
+      if (this.tiles[k] === Tile.Air) { this.tiles[k] = Tile.Deepstone; this.diff.delete(k); }
+    }
     this.rebuild();
     this.rebuildDecor();
   }
@@ -159,6 +192,7 @@ export class World {
     this.treeTiles.clear();
     this.treeCells = [];
     this.gearNodes.length = 0;
+    this.treasureNodes.length = 0;
 
     for (let col = 0; col < WORLD_W; col++) {
       const h = this.surfaceRowFor(col);
@@ -182,6 +216,31 @@ export class World {
         if (n * 0.64 + n2 * 0.36 > 0.605) this.tiles[tileKey(col, row)] = Tile.Air;
       }
     }
+
+    // Carved caves under the valley: an open shaft in the west wilds leads to three worked chambers.
+    // Each chamber gets a flat Deepstone floor so the loot, herbs and mini-boss always have level ground.
+    const carveRoom = (c0: number, c1: number, floorRow: number, height: number) => {
+      for (let c = c0; c <= c1; c++) {
+        for (let r = floorRow - height; r < floorRow; r++) this.tiles[tileKey(c, r)] = Tile.Air;
+        this.tiles[tileKey(c, floorRow)] = Tile.Deepstone;
+      }
+    };
+    // West Hollow: cols 35-42, floor row 42.
+    carveRoom(35, 42, 42, 5);
+    // Cave mouth: a 4-wide shaft at cols 36-39 drops into the West Hollow (the tree at col 38 stands on its lip).
+    // Zig-zag Deepstone ledges on cols 36 and 39 let the player climb back out with jumps, exiting east onto col 40.
+    // The ledges are placed after the ore pass (below) so they stay clean Deepstone.
+    for (let r = this.surfaceRows[CAVE_SHAFT_COLS[0]]; r <= 41; r++) {
+      for (const c of CAVE_SHAFT_COLS) this.tiles[tileKey(c, r)] = Tile.Air;
+    }
+    // Corridor to the Astral Grotto: cols 43-47, floor row 43.
+    carveRoom(43, 47, 43, 3);
+    // Astral Grotto: cols 48-54, floor row 44.
+    carveRoom(48, 54, 44, 5);
+    // Corridor to the Deepstone Vault: cols 55-59, floor row 43.
+    carveRoom(55, 59, 43, 4);
+    // Deepstone Vault: cols 60-68, floor row 43 (the mini-boss lair).
+    carveRoom(60, 68, 43, 5);
 
     // Ore veins.
     for (let col = 2; col < WORLD_W - 2; col++) {
@@ -208,6 +267,17 @@ export class World {
       const row = this.surfaceRows[col] + off;
       this.tiles[tileKey(col, row)] = Tile.AstralOre;
     }
+
+    // Cave treasure chests and extra Astral Ore in the carved cave walls and ceilings.
+    for (const t of TREASURE_SPOTS) {
+      this.tiles[tileKey(t.col, t.row)] = Tile.Treasure;
+      this.treasureNodes.push({ col: t.col, row: t.row });
+    }
+    for (const [col, row] of CAVE_ASTRAL) {
+      this.tiles[tileKey(col, row)] = Tile.AstralOre;
+    }
+    // Shaft ledges are laid after the ore veins so the climb path stays clean Deepstone.
+    for (const [col, row] of CAVE_SHAFT_LEDGES) this.tiles[tileKey(col, row)] = Tile.Deepstone;
 
     // Arena platforms (three staggered rows, 3 tiles apart so each row is jumpable).
     const addPlatform = (x0: number, x1: number, row: number) => {
@@ -396,10 +466,12 @@ export class World {
   rebuild(): void {
     this.tileRoot.clear();
     this.campfireFlickers = [];
+    this.treasureFlickers = [];
     const set = getTileTextureSet(this.bloomActive);
     const buckets = new Map<Tile, TileInstance[]>();
     const campfires: { col: number; row: number }[] = [];
     const chests: { col: number; row: number }[] = [];
+    const treasures: { col: number; row: number }[] = [];
 
     for (let row = 0; row < WORLD_H; row++) {
       for (let col = 0; col < WORLD_W; col++) {
@@ -407,6 +479,7 @@ export class World {
         if (t === Tile.Air) continue;
         if (t === Tile.Campfire) { campfires.push({ col, row }); continue; }
         if (t === Tile.Chest) { chests.push({ col, row }); continue; }
+        if (t === Tile.Treasure) { treasures.push({ col, row }); continue; }
         let bucket = buckets.get(t);
         if (!bucket) { bucket = []; buckets.set(t, bucket); }
         const v = hash2(col, row, 31);
@@ -482,6 +555,12 @@ export class World {
       prop.position.set(c.col + 0.5, rowCenterY(c.row) - 0.5, 0.12);
       this.tileRoot.add(prop);
     }
+    for (const t of treasures) {
+      const prop = createTreasureProp();
+      prop.group.position.set(t.col + 0.5, rowCenterY(t.row) - 0.5, 0.12);
+      this.tileRoot.add(prop.group);
+      this.treasureFlickers.push({ glow: prop.glow, phase: hash2(t.col, t.row, 7) * 6 });
+    }
   }
 
   private rebuildDecor(): void {
@@ -505,7 +584,7 @@ export class World {
       this.decorRoot.add(spr);
     }
 
-    for (const col of [36, 47, 58]) {
+    for (const col of [43, 47, 58]) {
       const row = this.surfaceRows[col];
       if (this.getTile(col, row - 1) !== Tile.Air) continue;
       const group = new THREE.Group();
@@ -524,6 +603,16 @@ export class World {
       this.decorRoot.add(group);
       const glow = makeGlowSprite('#5be7ff', 1.5, 0.35);
       glow.position.copy(group.position).add(new THREE.Vector3(0, 0.4, -0.05));
+      this.decorRoot.add(glow);
+    }
+
+    // Warm glow at the cave mouth in the western wilds so the shaft is easy to spot.
+    const mouthCol = CAVE_SHAFT_COLS[0];
+    const mouthCx = (CAVE_SHAFT_COLS[0] + CAVE_SHAFT_COLS[CAVE_SHAFT_COLS.length - 1] + 1) / 2;
+    const mouthRow = this.surfaceRows[mouthCol];
+    if (this.getTile(mouthCol, mouthRow) === Tile.Air) {
+      const glow = makeGlowSprite('#ffb056', 3.0, 0.42);
+      glow.position.set(mouthCx, rowTopY(mouthRow) + 0.2, 0.32);
       this.decorRoot.add(glow);
     }
 
@@ -594,9 +683,18 @@ export class World {
       f.glow.scale.set(f.baseScale * k, f.baseScale * k * 1.08, 1);
       (f.glow.material as THREE.SpriteMaterial).opacity = 0.3 + 0.1 * Math.sin(time * 11 + f.phase);
     }
+    for (const t of this.treasureFlickers) {
+      const k = 1 + 0.1 * Math.sin(time * 3.2 + t.phase);
+      t.glow.scale.set(2.4 * k, 2.4 * k, 1);
+      (t.glow.material as THREE.SpriteMaterial).opacity = 0.34 + 0.1 * Math.sin(time * 4.1 + t.phase);
+    }
   }
 
   remainingGearNodes(): { col: number; row: number }[] {
     return this.gearNodes.filter((g) => this.getTile(g.col, g.row) === Tile.GearOre);
+  }
+
+  remainingTreasureNodes(): { col: number; row: number }[] {
+    return this.treasureNodes.filter((t) => this.getTile(t.col, t.row) === Tile.Treasure);
   }
 }

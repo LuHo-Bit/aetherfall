@@ -6,7 +6,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Tile, TILE_NAMES, TILE_HARDNESS, WORLD_W, WORLD_H,
   SPAWN_X, SPAWN_Y, ALTAR_X, ARENA_GROUND_Y, ARENA_LEFT, ARENA_RIGHT, RECIPE, HOTBAR,
-  POT_X, ALEMBIC_X, tileKey,
+  POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber,
   type SaveData, type HotbarSlot, type OrbCounts, type ItemKey, type ChestSave,
 } from './core/types';
@@ -17,7 +17,7 @@ import {
   type OrbResult,
 } from './systems/items';
 import { loadSave, writeSave, clearSave } from './systems/save';
-import { World } from './world/world';
+import { World, TREASURE_SPOTS, CAVE_BOSS_SPAWN, CAVE_SHAFT_COLS } from './world/world';
 import { Background } from './world/background';
 import { Effects } from './fx/effects';
 import { AudioEngine } from './core/audio';
@@ -63,7 +63,7 @@ const SOUP_DURATION = 60;
 const TESLA_DURATION = 60;
 const WILD_KINDS: EnemyKind[] = ['mossling', 'bloomling', 'thornspitter', 'wisp', 'brambleback'];
 // Wild columns with open ground, no tree trunk and no low canopy at the surface.
-const WILD_SPAWN_COLS = [31, 34, 35, 36, 37, 39, 40, 41, 47, 50, 51, 52, 53, 56, 57, 63, 67];
+const WILD_SPAWN_COLS = [31, 34, 35, 40, 41, 47, 50, 51, 52, 53, 56, 57, 63, 67];
 const BLOOM_SPAWN_COLS = [34, 40, 50, 56];
 
 function formatTime(sec: number): string {
@@ -311,7 +311,16 @@ export class Game {
   }
 
   getRegionLabel(): string {
-    const z = this.zoneFor(this.player.x);
+    const p = this.player;
+    const col = clamp(Math.floor(p.x), 0, WORLD_W - 1);
+    const surf = this.world.surfaceRows[col] ?? CAMP_SURFACE_ROW;
+    // Inside the open cave mouth, the top ledge already counts as caverns.
+    const inMouth = col >= CAVE_SHAFT_COLS[0] && col <= CAVE_SHAFT_COLS[CAVE_SHAFT_COLS.length - 1];
+    const caveDepth = inMouth ? 1.5 : 4.5;
+    if (p.x > 29.5 && p.x < 69.5 && p.y < rowTopY(surf) - caveDepth) {
+      return this.state.flags.bloom ? 'Glimmering Caverns' : 'Valley Caverns';
+    }
+    const z = this.zoneFor(p.x);
     if (z === 'arena') return 'Warden\'s Arena';
     if (z === 'wilds') return this.state.flags.bloom ? 'Blooming Wilds' : 'Verdant Wilds';
     return 'Sanctuary';
@@ -734,6 +743,10 @@ export class Game {
         this.spawnEnemy('bloomling', col + 0.5, rowTopY(row));
       }
     }
+    // Cave mini-boss: waits in the Deepstone Vault until defeated once.
+    if (!this.state.flags.caveBossDefeated) {
+      this.spawnEnemy('golem', CAVE_BOSS_SPAWN.x, rowTopY(CAVE_BOSS_SPAWN.floorRow));
+    }
   }
 
   // Wild creatures trickle back over time so gold, stones, ingredients and orbs can be farmed.
@@ -1142,6 +1155,22 @@ export class Game {
     return out;
   }
 
+  // Living cave mini-boss (used by the minimap) and the same boss while engaged (used by the HUD bar).
+  getMiniboss(): Enemy | null {
+    for (const e of this.enemies) {
+      if (e.kind === 'golem' && e.alive) return e;
+    }
+    return null;
+  }
+
+  getEngagedMiniboss(): Enemy | null {
+    if (this.mode !== 'playing' || this.player.dead) return null;
+    const m = this.getMiniboss();
+    if (!m) return null;
+    const p = this.player;
+    return p.x > 59 && p.x < 70 && Math.abs(m.x - p.x) < 9.5 && Math.abs(m.y - p.y) < 6 ? m : null;
+  }
+
   get overlayOpen(): boolean {
     return this.mode === 'workshop' || this.mode === 'paused' || this.mode === 'help' || this.mode === 'victory'
       || this.mode === 'inventory' || this.mode === 'chest';
@@ -1186,6 +1215,10 @@ export class Game {
     if (chest) {
       out.push({ d: Math.hypot(p.x - chest.x, p.y + 0.4 - chest.y), prompt: { key: 'E', text: 'Open Storage Chest' }, run: () => this.openChest(chest.key) });
     }
+    const treasure = this.world.nearestTile(p.x, p.y + 0.4, 2.0, Tile.Treasure);
+    if (treasure) {
+      out.push({ d: Math.hypot(p.x - treasure.x, p.y + 0.4 - treasure.y), prompt: { key: 'E', text: 'Open Treasure Chest' }, run: () => this.openTreasure(treasure.col, treasure.row) });
+    }
     out.sort((a, b) => a.d - b.d);
     return out;
   }
@@ -1201,6 +1234,7 @@ export class Game {
     if (slot === 'pickaxe') {
       const tile = this.world.getTile(col, row);
       if (tile === Tile.Air) return null;
+      if (tile === Tile.Treasure) return { x: mx, y: my, text: TILE_NAMES[tile], hard: 'Press E to open', blocked: false };
       const stats = computePickaxeStats(this.state.pickaxe);
       const hard = TILE_HARDNESS[tile] ?? 0;
       const tooHard = stats.power < hard;
@@ -1277,6 +1311,55 @@ export class Game {
     if (healed > 0) this.fx.number(p.x, p.y + 1.4, `+${Math.round(healed)} HP`, '#8df7a5', 0.5);
     this.audio.sfx('rest');
     this.ui.toast('Rested: health restored, Well Fed (+10% speed, regen) for 120s. Progress saved.', 'good', 3200);
+    this.saveGame(false);
+  }
+
+  // Cave treasure chests open once with E; the emptied cell is written to tileDiff so it stays open.
+  private openTreasure(col: number, row: number): void {
+    if (this.world.getTile(col, row) !== Tile.Treasure) return;
+    const cfg = TREASURE_SPOTS.find((t) => t.col === col && t.row === row);
+    if (!cfg) return;
+    const res = this.state.resources;
+    const items = cfg.items;
+    const cx = col + 0.5;
+    const cy = rowCenterY(row);
+    if (!fitsAll(res, this.bagCapacity(), items)) {
+      this.fx.number(cx, cy + 0.5, 'BACKPACK FULL', '#ffb0b8', 0.4);
+      this.notifyBagFull();
+      return;
+    }
+    const gold = cfg.gold;
+    const stones = cfg.stones;
+    const orbs = cfg.orbs;
+    res.gold += gold;
+    res.stones += stones;
+    const orbNames: string[] = [];
+    for (const orb of ORB_ORDER) {
+      const n = orbs[orb] ?? 0;
+      if (n <= 0) continue;
+      this.state.orbs[orb] += n;
+      orbNames.push(n > 1 ? `${n} ${ORB_INFO[orb].name}s` : ORB_INFO[orb].name);
+    }
+    for (const [k, n] of items) res[k] += n;
+
+    this.world.setTile(col, row, Tile.Air, true);
+    this.world.rebuild();
+    this.fx.ring(cx, cy, '#ffd36b', 2.7, 0.55, 0.95);
+    this.fx.ring(cx, cy, '#8ff7ff', 1.7, 0.4, 0.85);
+    this.fx.burst(cx, cy, { count: 28, colors: ['#ffd36b', '#fff3c4', '#8ff7ff', '#ffffff'], speed: 6.5, life: 0.7, size: 0.22, gravity: 3 });
+    this.fx.number(cx, cy + 0.7, `+${formatNumber(gold)} gold`, '#ffd36b', 0.5);
+    const parts = [`${formatNumber(gold)} gold`];
+    if (stones > 0) {
+      this.fx.number(cx, cy + 1.08, `+${stones} Refinement Stone${stones === 1 ? '' : 's'}`, '#bfe9ff', 0.38);
+      parts.push(`${stones} Refinement Stone${stones === 1 ? '' : 's'}`);
+    }
+    for (const name of orbNames) parts.push(name);
+    for (const [k, n] of items) parts.push(`${n} ${ITEM_DEFS[k].name}`);
+    this.audio.sfx('star');
+    if (orbNames.length > 0) this.audio.sfx('orb');
+    this.audio.sfx('pickup');
+    this.addShake(0.18);
+    this.ui.toast(`Treasure chest opened: ${parts.join(', ')}.`, 'gold', 4600);
     this.saveGame(false);
   }
 
@@ -1365,6 +1448,7 @@ export class Game {
       case Tile.Plank: return ['#e0b280', '#b8824f', '#ffe0b4'];
       case Tile.Campfire: return ['#ffb14a', '#ff8533', '#ffe6a6'];
       case Tile.Chest: return ['#f0b56a', '#8a5a38', '#ffe6a6'];
+      case Tile.Treasure: return ['#ffd36b', '#ffb14a', '#fff3c4'];
       default: return ['#ffffff'];
     }
   }
@@ -1413,7 +1497,7 @@ export class Game {
     const canBreak = (c: number, r: number, maxDist: number): Tile | null => {
       if (!this.world.isInside(c, r) || !inReach(c, r, maxDist)) return null;
       const t = this.world.getTile(c, r);
-      if (t === Tile.Air) return null;
+      if (t === Tile.Air || t === Tile.Treasure) return null;
       if (stats.power < (TILE_HARDNESS[t] ?? 0)) return null;
       return t;
     };
@@ -1421,7 +1505,7 @@ export class Game {
     const first = canBreak(col, row, 5.8);
     if (!first) {
       const t = this.world.getTile(col, row);
-      if (t !== Tile.Air && inReach(col, row, 5.8) && stats.power < (TILE_HARDNESS[t] ?? 0)) {
+      if (t !== Tile.Air && t !== Tile.Treasure && inReach(col, row, 5.8) && stats.power < (TILE_HARDNESS[t] ?? 0)) {
         this.fx.number(col + 0.5, rowCenterY(row) + 0.2, 'TOO HARD', '#ffb0b8', 0.38);
       }
       return;
@@ -1486,7 +1570,7 @@ export class Game {
 
   private breakTile(col: number, row: number): boolean {
     const tile = this.world.getTile(col, row);
-    if (tile === Tile.Air) return false;
+    if (tile === Tile.Air || tile === Tile.Treasure) return false;
     const cx = col + 0.5, cy = rowCenterY(row);
     const res = this.state.resources;
     const stats = computePickaxeStats(this.state.pickaxe);
@@ -1722,7 +1806,9 @@ export class Game {
 
   private rollOrbDrop(kind: EnemyKind): OrbType | null {
     const r = Math.random();
-    const rates: [OrbType, number][] = kind === 'bloomling'
+    const rates: [OrbType, number][] = kind === 'golem'
+      ? [['transmutation', 0.2], ['augmentation', 0.12], ['scouring', 0.08], ['exalted', 0.05]]
+      : kind === 'bloomling'
       ? [['transmutation', 0.16], ['augmentation', 0.10], ['scouring', 0.06], ['exalted', 0.03]]
       : kind === 'brambleback'
         ? [['transmutation', 0.15], ['augmentation', 0.09], ['scouring', 0.05], ['exalted', 0.025]]
@@ -1750,6 +1836,7 @@ export class Game {
       thornspitter: { xp: 22, goldMin: 12, goldSpan: 8, stones: 1, stoneChance: 0.35, dust: 1, dustChance: 0.5 },
       wisp: { xp: 20, goldMin: 12, goldSpan: 7, stones: 1, stoneChance: 0.25, dust: 1, dustChance: 0.6 },
       brambleback: { xp: 34, goldMin: 20, goldSpan: 11, stones: 1, stoneChance: 1, dust: 2, dustChance: 1 },
+      golem: { xp: 240, goldMin: 180, goldSpan: 70, stones: 3, stoneChance: 1, dust: 3, dustChance: 1 },
     };
     const cfg = table[kind];
     const xp = cfg.xp;
@@ -1786,6 +1873,23 @@ export class Game {
       this.fx.number(p.x, p.y + 1.5, `Mastery Lv ${state.mastery.level}!`, '#d9ccff', 0.48);
       this.audio.sfx('upgradeSuccess');
       this.ui.toast(`Melee Mastery Lv ${state.mastery.level}! +2% sword damage.`, 'gold', 3000);
+    }
+
+    // Cave mini-boss: a guaranteed orb pair, a big burst and a permanent flag so it stays down.
+    if (kind === 'golem') {
+      state.flags.caveBossDefeated = true;
+      state.orbs.exalted += 1;
+      state.orbs.augmentation += 1;
+      const exalted = ORB_INFO.exalted;
+      const aug = ORB_INFO.augmentation;
+      this.fx.ring(x, y, '#ffcf6b', 5.2, 0.85, 1);
+      this.fx.ring(x, y, '#8ff7ff', 3.2, 0.6, 0.85);
+      this.fx.number(x, y + 2.0, exalted.name, exalted.color, 0.4);
+      this.fx.number(x, y + 2.38, aug.name, aug.color, 0.38);
+      this.audio.sfx('star');
+      this.addShake(0.5);
+      this.ui.toast('The Deepstone Golem crumbles! Its vault lies open — claim the treasure chest.', 'gold', 4600);
+      this.saveGame(false);
     }
   }
 

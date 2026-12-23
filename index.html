@@ -75,6 +75,20 @@
           </div>
         </div>
 
+        <div id="miniboss-bar" class="boss-bar miniboss-bar hidden">
+          <div class="boss-topline">
+            <span class="boss-name">DEEPSTONE GOLEM</span>
+            <span class="boss-phase">LAIR GUARDIAN</span>
+          </div>
+          <div class="boss-track">
+            <div class="boss-fill miniboss-fill" id="miniboss-fill"></div>
+          </div>
+          <div class="boss-meta">
+            <span>Cave mini-boss · guards the Deepstone Vault</span>
+            <span class="boss-hp-num" id="miniboss-hp-text">460 / 460</span>
+          </div>
+        </div>
+
         <div id="toasts" class="toasts" aria-live="polite"></div>
         <div id="world-prompt" class="world-prompt hidden"></div>
         <div id="area-banner" class="area-banner hidden">
@@ -91,6 +105,8 @@
           <canvas id="minimap" width="448" height="192"></canvas>
           <div class="minimap-legend">
             <span><i class="legend-dot" style="background:#f6cf7a"></i>Gear</span>
+            <span><i class="legend-dot" style="background:#ffd24a"></i>Chest</span>
+            <span><i class="legend-dot" style="background:#ffb347"></i>Golem</span>
             <span><i class="legend-dot" style="background:#7ff7ff"></i>You</span>
             <span><i class="legend-dot" style="background:#ff6ee7"></i>Warden</span>
             <span><i class="legend-dot" style="background:#ffe08a"></i>Star</span>
