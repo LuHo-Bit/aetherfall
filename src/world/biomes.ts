@@ -208,13 +208,14 @@ const SURFACE_ROWS: number[] = (() => {
   const rows: number[] = new Array<number>(WORLD_W);
   for (let col = 0; col < WORLD_W; col++) rows[col] = baseSurface(col);
   // Smooth the four biome seams so walking east never hits a wall higher than a jump.
+  // Seams that reshape both sides get an eight-column ramp centred on the boundary (one row per column at most).
   const seams: [number, boolean][] = [[112, false], [212, true], [312, true], [412, true]];
   for (const [seam, bothSides] of seams) {
     const lv = rows[seam - 1];
     const rv = rows[seam];
-    for (let k = 1; k <= 4; k++) rows[seam - 1 + k] = Math.round(lerp(lv, rv, k / 5));
+    for (let k = 1; k <= 4; k++) rows[seam - 1 + k] = Math.round(lerp(lv, rv, bothSides ? (4 + k) / 9 : k / 5));
     if (bothSides) {
-      for (let k = 1; k <= 4; k++) rows[seam - k] = Math.round(lerp(rv, lv, k / 5));
+      for (let k = 1; k <= 4; k++) rows[seam - k] = Math.round(lerp(lv, rv, (5 - k) / 9));
     }
   }
   return rows;

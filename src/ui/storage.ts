@@ -38,12 +38,12 @@ export function hotbarSlotMeta(state: SaveData, slot: HotbarSlot): HotbarSlotMet
     dim: !!resKey && count <= 0,
   };
   if (slot === 'pickaxe') {
-    const st = computePickaxeStats(state.pickaxe);
+    const st = computePickaxeStats(state.pickaxe, state.relics);
     meta.badge = `+${state.pickaxe.upgradeLevel}`;
     meta.awake = st.isAwakened;
     meta.title = `Astral Pickaxe +${state.pickaxe.upgradeLevel}${st.isAwakened ? ' · Awakened' : ''}`;
   } else if (slot === 'sword') {
-    const st = computeSwordStats(state.sword, state.mastery);
+    const st = computeSwordStats(state.sword, state.mastery, state.relics);
     meta.badge = `+${state.sword.upgradeLevel}`;
     meta.awake = st.isAwakened;
     meta.title = `Astral Greatsword +${state.sword.upgradeLevel}${st.isAwakened ? ' · Awakened' : ''}`;

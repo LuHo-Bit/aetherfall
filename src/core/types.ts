@@ -203,6 +203,9 @@ export interface ItemInstance {
 
 export type OrbType = 'transmutation' | 'augmentation' | 'scouring' | 'exalted';
 
+// Forge relics: permanent gear crafted from the new ores (see systems/relics.ts).
+export type RelicId = 'cinderBand' | 'rimeglassCharm' | 'sporewardCrown' | 'voidpulseLens' | 'starforgedSignet' | 'abyssalLodestone' | 'emberheart';
+
 export type OrbCounts = Record<OrbType, number>;
 
 export interface Resources {
@@ -283,6 +286,7 @@ export interface SaveData {
   sword: ItemInstance;
   pickaxe: ItemInstance;
   orbs: OrbCounts;
+  relics: RelicId[];
   resources: Resources;
   flags: WorldFlags;
   mastery: MasteryState;
@@ -338,6 +342,7 @@ export interface SwordStats {
   critChance: number;
   speedBonus: number;
   damageBonus: number;
+  relicDamagePct: number;
   upgradeMult: number;
   masteryBonus: number;
   moveBonus: number;

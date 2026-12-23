@@ -821,6 +821,22 @@ button { font-family: inherit; color: inherit; }
 .buff-chip.ward .dot { background: #ffd36b; box-shadow: 0 0 8px #ffd36b; }
 .buff-chip.elixir .dot { background: #9fe9ff; box-shadow: 0 0 8px #9fe9ff; }
 
+/* ---------- Forge relics ---------- */
+
+.relic-box { margin-top: 11px; }
+.relic-box .result-banner { margin-bottom: 8px; }
+.relic-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; align-items: start; }
+.relic-card { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 13px; border: 1px solid rgba(255, 255, 255, 0.075); background: rgba(255, 255, 255, 0.03); }
+.relic-card.owned { border-color: rgba(246, 207, 122, 0.26); background: linear-gradient(135deg, rgba(246, 207, 122, 0.08), rgba(255, 255, 255, 0.02)); }
+.relic-icon svg { width: 34px; height: 34px; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.4)); }
+.relic-main { min-width: 0; }
+.relic-name { font-family: var(--font-display); font-weight: 700; font-size: 12.5px; color: #f7f2e6; letter-spacing: 0.02em; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; line-height: 1.2; }
+.relic-source { font-family: var(--font-body); font-size: 9px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; padding: 2px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.09); color: #9db9c4; }
+.relic-effect { font-size: 11.5px; color: #cfe6ea; line-height: 1.38; margin-top: 2px; }
+.relic-flavor { font-size: 10.5px; color: #7894a0; font-style: italic; line-height: 1.35; margin-top: 1px; }
+.relic-card .recipe-costs { margin-top: 5px; }
+.relic-card .btn { min-width: 74px; justify-content: center; }
+
 /* ---------- Responsive tweaks ---------- */
 
 @media (max-width: 1220px) {
@@ -840,6 +856,7 @@ button { font-family: inherit; color: inherit; }
   .pick-card { flex: 1; min-width: 180px; }
   .quote-card { display: none; }
   .attune-grid, .craft-grid, .provisions-grid { grid-template-columns: 1fr; }
+  .relic-list { grid-template-columns: 1fr; }
   .chest-layout { gap: 12px; }
   .chest-layout .chest-grid, .chest-layout .bag-grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); max-height: min(42vh, 360px); }
   .loot-grid { grid-template-columns: repeat(3, 1fr); }

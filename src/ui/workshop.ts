@@ -1,5 +1,5 @@
 import type { Game } from '../game';
-import type { ItemInstance, OrbType } from '../core/types';
+import type { ItemInstance, OrbType, RelicId } from '../core/types';
 import { RECIPE, formatNumber } from '../core/types';
 import {
   REFINE_STEPS, STONE_PRICE, ORB_INFO, ORB_ORDER, UPGRADE_BONUS,
@@ -10,6 +10,7 @@ import {
   PROVISION_RECIPES, HOME_RECIPES, type ProvisionRecipe, type HomeRecipe,
 } from '../systems/provisions';
 import { ITEM_DEFS, bagCapacity, bagSlotsUsed, CHEST_SLOTS } from '../systems/storage';
+import { RELICS, hasRelic } from '../systems/relics';
 import { ICONS } from './icons';
 
 export type WorkshopTab = 'refine' | 'attune' | 'craft' | 'provisions';
@@ -19,6 +20,8 @@ export interface WorkshopViewState {
   tab: WorkshopTab;
   item: 'sword' | 'pickaxe';
   result: WorkshopResult | null;
+  // Relic forging shows its result next to the relic list, which sits below the other craft cards.
+  relicResult?: WorkshopResult | null;
 }
 
 function banner(result: WorkshopResult | null): string {
@@ -49,11 +52,12 @@ function affixChips(item: ItemInstance): string {
 function swordShowcase(game: Game): string {
   const state = game.state;
   const sword = state.sword;
-  const stats = computeSwordStats(sword, state.mastery);
+  const stats = computeSwordStats(sword, state.mastery, state.relics);
   const lvl = sword.upgradeLevel;
   const awake = stats.isAwakened;
   const bonusBits: string[] = [];
   if (stats.damageBonus > 0) bonusBits.push(`+${stats.damageBonus}% affix`);
+  if (stats.relicDamagePct > 0) bonusBits.push(`+${stats.relicDamagePct}% relic`);
   if (stats.masteryBonus > 0) bonusBits.push(`+${Math.round(stats.masteryBonus * 100)}% mastery`);
   return `
     <div class="showcase ${awake ? 'awake' : ''}">
@@ -79,7 +83,7 @@ function swordShowcase(game: Game): string {
         </div>
         <div class="stat-cell">
           <div class="stat-label">Bonus Health</div>
-          <div class="stat-val">${stats.lifeBonus > 0 ? `+${stats.lifeBonus}` : '—'} <small>${stats.moveBonus > 0 ? `+${Math.round(stats.moveBonus * 100)}% speed` : 'from affixes'}</small></div>
+          <div class="stat-val">${stats.lifeBonus > 0 ? `+${stats.lifeBonus}` : '—'} <small>${stats.moveBonus > 0 ? `+${Math.round(stats.moveBonus * 100)}% speed` : 'affixes & relics'}</small></div>
         </div>
       </div>
       ${affixChips(sword)}
@@ -88,9 +92,10 @@ function swordShowcase(game: Game): string {
 
 function pickShowcase(game: Game): string {
   const pick = game.state.pickaxe;
-  const stats = computePickaxeStats(pick);
+  const stats = computePickaxeStats(pick, game.state.relics);
   const lvl = pick.upgradeLevel;
   const awake = stats.isAwakened;
+  const lodestone = hasRelic(game.state.relics, 'abyssalLodestone');
   return `
     <div class="showcase ${awake ? 'awake' : ''}">
       <div class="showcase-icon">${ICONS.pickaxe}</div>
@@ -111,7 +116,7 @@ function pickShowcase(game: Game): string {
         </div>
         <div class="stat-cell">
           <div class="stat-label">Ore Yield</div>
-          <div class="stat-val ${awake ? 'gold' : ''}">${awake ? '×2' : '×1'} <small>${awake ? 'awakened' : 'standard'}</small></div>
+          <div class="stat-val ${awake || lodestone ? 'gold' : ''}">${awake ? '×2' : '×1'}${lodestone ? ' +1' : ''} <small>${awake && lodestone ? 'awakened + lodestone' : awake ? 'awakened' : lodestone ? 'Abyssal Lodestone' : 'standard'}</small></div>
         </div>
         <div class="stat-cell">
           <div class="stat-label">Hardness Gate</div>
@@ -125,8 +130,8 @@ function pickShowcase(game: Game): string {
 function refineTab(game: Game, view: WorkshopViewState): string {
   const state = game.state;
   const item = view.item === 'sword' ? state.sword : state.pickaxe;
-  const swordStats = computeSwordStats(state.sword, state.mastery);
-  const pickStats = computePickaxeStats(state.pickaxe);
+  const swordStats = computeSwordStats(state.sword, state.mastery, state.relics);
+  const pickStats = computePickaxeStats(state.pickaxe, state.relics);
   const lvl = item.upgradeLevel;
   const maxed = lvl >= 9;
   const step: RefineStep | null = maxed ? null : REFINE_STEPS[lvl];
@@ -266,6 +271,30 @@ function craftTab(game: Game, view: WorkshopViewState): string {
       : canForge ? 'Forge Warden\'s Awakening' : 'Not enough materials';
   const forgeDisabled = flags.wardenDefeated || state.hasAwakening || !canForge;
 
+  // Forge Relics: permanent gear made from the new ores (one relic per material).
+  const relicCards = RELICS.map((relic) => {
+    const owned = hasRelic(state.relics, relic.id);
+    const lackGold = res.gold < relic.gold;
+    const lackItems = relic.cost.some(([k, n]) => res[k] < n);
+    const disabled = owned || lackGold || lackItems;
+    const goldChip = `<span class="ing ${lackGold ? 'lack' : 'ok'}">${ICONS.gold}<span>Gold <small>${formatNumber(res.gold)}/${formatNumber(relic.gold)}</small></span></span>`;
+    const chips = relic.cost.map(([key, need]) => {
+      const def = ITEM_DEFS[key];
+      return `<span class="ing ${res[key] >= need ? 'ok' : 'lack'}" title="${def.desc}">${ICONS[def.icon] ?? ICONS.orb}<span>${def.name} <small>${res[key]}/${need}</small></span></span>`;
+    }).join('');
+    return `
+      <div class="relic-card ${owned ? 'owned' : ''}">
+        <div class="relic-icon">${ICONS[relic.icon] ?? ICONS.orb}</div>
+        <div class="relic-main">
+          <div class="relic-name">${relic.name} <span class="relic-source">${relic.source}</span></div>
+          <div class="relic-effect">${relic.effect}</div>
+          <div class="relic-flavor">${relic.flavor}</div>
+          ${owned ? '' : `<div class="recipe-costs">${chips}${goldChip}</div>`}
+        </div>
+        <button class="btn ${owned || disabled ? 'btn-ghost' : 'btn-gold'} btn-small" type="button" data-action="forge-relic" data-relic="${relic.id}" ${disabled ? 'disabled' : ''}>${owned ? 'Equipped' : 'Forge'}</button>
+      </div>`;
+  }).join('');
+
   return `
     <div class="craft-grid">
       <div>
@@ -298,6 +327,7 @@ function craftTab(game: Game, view: WorkshopViewState): string {
           </div>
           <div class="sub-action" style="margin-top:10px;text-align:left">You carry ${res.planks} planks and ${res.campfires} campfire${res.campfires === 1 ? '' : 's'}.</div>
         </div>
+
       </div>
 
       <div>
@@ -343,6 +373,13 @@ function craftTab(game: Game, view: WorkshopViewState): string {
             : 'The Overgrown Warden sleeps above the eastern altar, sealing something old beneath the roots. Waking it will change the forest forever.'}</div>
         </div>
       </div>
+    </div>
+
+    <div class="card-box relic-box">
+      <div class="box-title">${ICONS.starMetal} Forge Relics <span class="station-tag">${state.relics.length}/${RELICS.length} forged</span></div>
+      <div class="box-sub">Permanent gear forged from the ores of the four outer biomes, the Zenith, the Caverns and the Core. A forged relic is always active and uses no hotbar or backpack slot.</div>
+      ${banner(view.relicResult ?? null)}
+      <div class="relic-list">${relicCards}</div>
     </div>`;
 }
 
@@ -451,7 +488,7 @@ export function renderWorkshopHTML(game: Game, view: WorkshopViewState): string 
     : view.tab === 'attune'
       ? 'Rewrite your weapon\'s affixes with currency orbs. Prefixes are offensive; suffixes grant utility. Tiers are capped by item level.'
       : view.tab === 'craft'
-        ? 'Craft the Warden\'s Awakening, review your mobility gear, and track your Melee Mastery and the state of the world.'
+        ? 'Craft the Warden\'s Awakening, forge relics from the new ores, review your mobility gear, and track your Melee Mastery and the state of the world.'
         : 'Cook meals at the Cooking Pot, brew elixirs at the Alchemy Table, and craft storage chests and pack upgrades.';
   return `
     <div class="overlay-panel workshop-panel">

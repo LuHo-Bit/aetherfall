@@ -285,8 +285,8 @@ export class World {
             else if (inCore) t = Tile.Corestone;
             else t = Tile.Deepstone;
           } else if (b.id === 'mire') {
-            if (row <= h + 3) t = Tile.Dirt;
-            else if (row <= 50) t = Tile.MireStone;
+            // Mycelium sits straight on Mirestone (a brown Dirt band under it read as wooden planks).
+            if (row <= 50) t = Tile.MireStone;
             else if (inCore) t = Tile.Corestone;
             else t = Tile.Deepstone;
           } else {

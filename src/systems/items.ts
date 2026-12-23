@@ -1,6 +1,6 @@
 import type {
   Affix, BagState, ChestSave, HotbarSlot, ItemInstance, ItemKey, ItemStack, MasteryState, OrbCounts, OrbType, PickaxeStats,
-  Resources, SaveData, StatKey, SwordStats, WorldFlags, PlayerSave, TombstoneSave,
+  RelicId, Resources, SaveData, StatKey, SwordStats, WorldFlags, PlayerSave, TombstoneSave,
 } from '../core/types';
 import {
   SAVE_VERSION, WORLD_H, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR_TOOLS,
@@ -15,6 +15,7 @@ const LEGACY_SAVE_VERSION = 2;
 // Old bedrock rows (46-47) were dropped by the migration; old playable rows are 0-45.
 const LEGACY_MAX_ROW = 45;
 import { CHEST_SLOTS, ITEM_ORDER, STACK_MAX } from './storage';
+import { RELIC_IDS, relicBonuses } from './relics';
 
 // Metin2-style refinement curve: cumulative bonus over +0.
 export const UPGRADE_BONUS = [0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.35, 0.45, 0.55, 0.80];
@@ -169,6 +170,7 @@ export function createDefaultSave(): SaveData {
     sword: createDefaultSword(),
     pickaxe: createDefaultPickaxe(),
     orbs: createDefaultOrbs(),
+    relics: [],
     resources: createDefaultResources(),
     flags: createDefaultFlags(),
     mastery: { xp: 0, level: 1 },
@@ -217,14 +219,17 @@ export function addMasteryXp(mastery: MasteryState, amount: number): number {
   return mastery.level - before;
 }
 
-export function computeSwordStats(sword: ItemInstance, mastery: MasteryState): SwordStats {
+// Forge relics add their bonuses on top of the weapon's own stats (affixes, refinement, mastery).
+export function computeSwordStats(sword: ItemInstance, mastery: MasteryState, relics: readonly RelicId[] = []): SwordStats {
   const level = sword.upgradeLevel;
   const upgradeMult = UPGRADE_BONUS[level] ?? 0;
-  const damagePct = sumAffix(sword, 'damagePct');
+  const relic = relicBonuses(relics);
+  const affixDamagePct = sumAffix(sword, 'damagePct');
+  const damagePct = affixDamagePct + relic.damagePct;
   const speedPct = sumAffix(sword, 'speedPct');
-  const critPct = sumAffix(sword, 'critPct');
-  const movePct = sumAffix(sword, 'movePct');
-  const lifeFlat = sumAffix(sword, 'lifeFlat');
+  const critPct = sumAffix(sword, 'critPct') + relic.critPct;
+  const movePct = sumAffix(sword, 'movePct') + relic.movePct;
+  const lifeFlat = sumAffix(sword, 'lifeFlat') + relic.lifeFlat;
   const masteryBonus = masteryBonusFor(mastery.level);
   const damage = sword.baseDamage * (1 + upgradeMult) * (1 + damagePct / 100) * (1 + masteryBonus);
   const displaySpeed = sword.baseSpeed / (1 + speedPct / 100);
@@ -236,7 +241,8 @@ export function computeSwordStats(sword: ItemInstance, mastery: MasteryState): S
     displaySpeed,
     critChance: 0.05 + critPct / 100,
     speedBonus: speedPct,
-    damageBonus: damagePct,
+    damageBonus: affixDamagePct,
+    relicDamagePct: relic.damagePct,
     upgradeMult,
     masteryBonus,
     moveBonus: movePct / 100,
@@ -245,11 +251,12 @@ export function computeSwordStats(sword: ItemInstance, mastery: MasteryState): S
   };
 }
 
-export function computePickaxeStats(pickaxe: ItemInstance): PickaxeStats {
+export function computePickaxeStats(pickaxe: ItemInstance, relics: readonly RelicId[] = []): PickaxeStats {
   const level = pickaxe.upgradeLevel;
+  const relic = relicBonuses(relics);
   return {
     power: (pickaxe.basePower ?? 2) + level,
-    interval: (pickaxe.baseTime ?? 0.42) / (1 + level * 0.06),
+    interval: (pickaxe.baseTime ?? 0.42) / (1 + level * 0.06 + relic.miningPct / 100),
     speedBonus: level * 6,
     isAwakened: level >= 9,
   };
@@ -580,6 +587,10 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     sword,
     pickaxe,
     orbs: cleanOrbs(raw.orbs, base.orbs),
+    // Older saves had no relics field: they start with none forged.
+    relics: Array.isArray(raw.relics)
+      ? Array.from(new Set(raw.relics.filter((r): r is RelicId => typeof r === 'string' && RELIC_IDS.includes(r as RelicId))))
+      : [],
     resources,
     flags,
     mastery: {

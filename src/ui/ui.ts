@@ -1,7 +1,7 @@
 import type { Game } from '../game';
 import {
   HOTBAR_SIZE, WORLD_W, WORLD_H, Tile, ALTAR_X, SANCTUARY_X, ARENA_GROUND_Y, SPAWN_Y,
-  formatNumber, clamp, hotbarKeyLabel, type ItemKey,
+  formatNumber, clamp, hotbarKeyLabel, type ItemKey, type RelicId,
 } from '../core/types';
 import {
   computeSwordStats, computePickaxeStats, sumAffix,
@@ -86,11 +86,12 @@ const HELP_HTML = `
           <li>When your backpack is full, pickups stay in the world and a warning appears. Store items in a chest or upgrade your pack.</li>
           <li>Right-click places the chosen block. Wooden platforms are one-way: jump up through them, hold <b>S + Space</b> to drop.</li>
           <li><b>Caves under the valley:</b> a glowing cave mouth in the western wilds drops into the Valley Caverns. Climb the zig-zag ledges inside the mouth (or build steps) to get back out. Inside are cave patches of Glowherb and Ember Cap, extra Astral Ore, three treasure chests (press <b>E</b>) and the Deepstone Golem.</li>
-          <li><b>Five surface biomes:</b> head east from the Verdant Expanse into the <b>Scorched Sands</b>, <b>Frostbound Peaks</b>, <b>Fungal Mire</b> and <b>Astral Scar</b>. Each has its own blocks, ore (Fire Ore, Frost Ore, Jungle Ore, Corruption Shards) and biome-coloured creatures that drop bonus materials. Ice is slick; mire ponds and deep cavern lakes can be swum (hold jump to rise).</li>
+          <li><b>Five surface biomes:</b> head east from the Verdant Expanse into the <b>Scorched Sands</b>, <b>Frostbound Peaks</b>, <b>Fungal Mire</b> and <b>Astral Scar</b>. Each has its own blocks, ore (Fire Ore, Frost Ore, Jungle Ore, Corruption Shards) and biome-coloured creatures that drop bonus materials. Ice is slick; mire ponds and deep cavern lakes can be swum (hold jump to rise). The biome ores forge permanent relics at the Forge.</li>
           <li><b>Weather:</b> the outer biomes raise hazards on the surface: Glass Storm, Blizzard (shoves you sideways), Toxic Spores and Gravity Wells. Storms and spores do no harm under a solid roof — dig into a hill, stand under a floating rock, or build cover.</li>
           <li><b>Strata:</b> every biome has five layers: the <b>Zenith</b> sky islands, the Surface, the Underground, the <b>Caverns</b> (rows 58-91: lakes, Abyssal Ore and hidden vaults) and the <b>Core</b> (magma pools, Ignis Ore and five Demon Brick halls).</li>
           <li><b>Sky Gates:</b> each biome has one Sky Gate on the surface; press <b>E</b> to rise to its island in the Zenith (low gravity, Star Metal, and a treasure chest on two islands). Stand on the Descent Rune and press <b>E</b> to come back down.</li>
-          <li><b>Magma:</b> magma in the Core cannot be mined and burns for 10 damage. Bridge it with Dirt, or cross on the Demon Brick pillars and ledges.</li>
+          <li><b>Forge Relics:</b> Forge → Crafting has seven permanent relics made from the new ores and gold. <b>Cinder Band</b> (Fire Ore): Glass Storms and magma deal half damage, +8% sword damage. <b>Rimeglass Charm</b> (Frost Ore): ice never slips and Blizzards shove 70% less. <b>Sporeward Crown</b> (Jungle Ore): Toxic Spores do no harm, +10 max HP and +1 HP/s regeneration. <b>Voidpulse Lens</b> (Corruption Shards): Gravity Wells pull 70% less, +8% crit. <b>Star-Forged Signet</b> (Star Metal): +12% sword damage, +10% crit. <b>Abyssal Lodestone</b> (Abyssal Ore): +25% mining speed and +1 ore from every ore or shard block. <b>Emberheart</b> (Ignis Ore): +25% sword damage, +30 max HP and +10% move speed. A relic is always active and takes no slot.</li>
+          <li><b>Magma:</b> magma in the Core cannot be mined and burns for 10 damage (5 with the Cinder Band). Bridge it with Dirt, or cross on the Demon Brick pillars and ledges.</li>
           <li>Death is forgiving: respawn at camp and recover your dropped gold and orbs from a tombstone where you fell. If you die again first, that pile is lost.</li>
           <li>Progress auto-saves after key moments. <b>Esc</b> opens the menu to save or return to title.</li>
         </ul>
@@ -555,11 +556,11 @@ export class UI {
     let html = '';
     if (slot === 'pickaxe') {
       const pick = state.pickaxe;
-      const s = computePickaxeStats(pick);
+      const s = computePickaxeStats(pick, state.relics);
       const mineInterval = s.interval / (1 + sumAffix(state.sword, 'miningPct') / 100);
       html = `<span class="tip-name">${pick.name}</span><span class="tip-level ${s.isAwakened ? 'awake' : ''}">+${pick.upgradeLevel}${s.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">Power ${s.power} · ${mineInterval.toFixed(2)}s${s.isAwakened ? ' · 2×2 digs, ×2 ore' : ''}</span>`;
     } else if (slot === 'sword') {
-      const st = computeSwordStats(state.sword, state.mastery);
+      const st = computeSwordStats(state.sword, state.mastery, state.relics);
       html = `<span class="tip-name">${state.sword.name}</span><span class="tip-level ${st.isAwakened ? 'awake' : ''}">+${state.sword.upgradeLevel}${st.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">DMG ${Math.round(st.damage)} · ${st.displaySpeed.toFixed(2)}s · Crit ${Math.round(st.critChance * 100)}%</span>`;
     } else if (slot === 'dirt') {
       html = `<span class="tip-name">Dirt Block</span><span class="tip-sep"></span><span class="tip-stat">×${r.dirt} · Right-click to place</span>`;
@@ -995,10 +996,17 @@ export class UI {
     const body = this.workshopEl.querySelector('.workshop-body');
     if (body) body.scrollTop = key === this.workshopScrollKey ? prevTop : 0;
     this.workshopScrollKey = key;
+    // A relic result shows at the top of the relic box; if the Forge button was further down the
+    // list, bring the banner into view so the text is not missed.
+    if (this.view.relicResult) {
+      this.workshopEl.querySelector<HTMLElement>('.relic-box .result-banner')?.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   private onWorkshopAction(action: string, data: DOMStringMap): void {
     const g = this.game;
+    // A relic result shows in the relic box; any other action clears it.
+    if (action !== 'forge-relic') this.view.relicResult = null;
     switch (action) {
       case 'close-workshop':
         g.closeWorkshop();
@@ -1056,6 +1064,13 @@ export class UI {
       case 'craft-campfire': {
         const res = g.craftCampfire();
         if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'forge-relic': {
+        const res = g.forgeRelic(data.relic as RelicId);
+        this.view.result = null;
+        this.view.relicResult = res ?? null;
         this.renderWorkshop();
         break;
       }

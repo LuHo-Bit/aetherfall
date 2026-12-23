@@ -9,7 +9,7 @@ import {
   HOTBAR_SIZE, HOTBAR_ITEMS, HOTBAR_TOOLS, HOTBAR_RESOURCE, RESOURCE_HOTBAR, createDefaultHotbar, hotbarKeyLabel,
   POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
-  type SaveData, type HotbarSlot, type OrbCounts, type ItemKey, type ChestSave,
+  type SaveData, type HotbarSlot, type OrbCounts, type ItemKey, type ChestSave, type RelicId,
 } from './core/types';
 import {
   BIOMES, biomeAtCol, biomeById, isZenithPosition, type BiomeId, type DepthBand, type EnemyVariantId, type HazardKind,
@@ -48,6 +48,7 @@ import {
 import {
   PROVISION_BY_ID, HOME_BY_ID, CONSUMABLE_META, type ConsumableKey, type HomeRecipeId,
 } from './systems/provisions';
+import { RELIC_BY_ID, hasRelic } from './systems/relics';
 
 export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition' | 'inventory' | 'chest';
 type Zone = 'sanctuary' | 'wilds' | 'arena';
@@ -1073,8 +1074,8 @@ export class Game {
   }
 
   private refreshPlayerStats(keepRatio = true): void {
-    const swordStats = computeSwordStats(this.state.sword, this.state.mastery);
-    const pickStats = computePickaxeStats(this.state.pickaxe);
+    const swordStats = computeSwordStats(this.state.sword, this.state.mastery, this.state.relics);
+    const pickStats = computePickaxeStats(this.state.pickaxe, this.state.relics);
     const maxHp = 100 + swordStats.lifeBonus + (this.stewTimer > 0 ? STEW_HP_BONUS : 0);
     this.player.setMaxHp(maxHp, keepRatio && !this.player.dead);
     this.player.setSwordTier(this.state.sword.upgradeLevel, swordStats.isAwakened);
@@ -1242,14 +1243,16 @@ export class Game {
       if (this.warmthActive) regen += 4;
       if (this.wellFedTimer > 0) regen += 1.5;
       if (this.stewTimer > 0) regen += 1.5;
+      if (hasRelic(state.relics, 'sporewardCrown')) regen += 1;
       if (regen > 0 && p.hp < p.maxHp) p.heal(regen * dt);
     }
 
-    const swordStats = computeSwordStats(state.sword, state.mastery);
-    const pickStats = computePickaxeStats(state.pickaxe);
+    const swordStats = computeSwordStats(state.sword, state.mastery, state.relics);
+    const pickStats = computePickaxeStats(state.pickaxe, state.relics);
     const speedMult = 1 + swordStats.moveBonus + (this.swiftTimer > 0 ? 0.15 : 0) + (this.wellFedTimer > 0 ? 0.10 : 0);
 
-    p.update(dt, this.input, this.world, control, speedMult, state.hasThrusters);
+    // Relics ride along with the physics step: Rimeglass stops ice slipping, Thrusters allow a second jump.
+    p.update(dt, this.input, this.world, control, speedMult, state.hasThrusters, hasRelic(state.relics, 'rimeglassCharm'));
 
     // The arena seals while the Warden is awake, so the fight cannot be skipped or healed from camp.
     if (this.boss.isFightActive()) {
@@ -1261,7 +1264,7 @@ export class Game {
 
     // Magma burns on contact (i-frames set the rate); surface hazards run on their own timers.
     if (!p.dead && control && (this.world.isMagmaAt(p.x, p.y + 0.3) || this.world.isMagmaAt(p.x, p.centerY))) {
-      const res = p.takeDamage(10, p.x);
+      const res = p.takeDamage(hasRelic(state.relics, 'cinderBand') ? 5 : 10, p.x);
       if (res === 'hit' || res === 'dead') {
         this.fx.burst(p.x, p.y + 0.4, { count: 10, colors: ['#ffb14a', '#ff6a2a', '#ffffff'], speed: 5, life: 0.5, size: 0.18, gravity: -2 });
         this.ui.toast('The magma sears you! Get out of the pool.', 'danger', 1700);
@@ -1490,7 +1493,7 @@ export class Game {
       if (isUnbreakableTile(tile)) {
         return { x: mx, y: my, text: TILE_NAMES[tile], hard: tile === Tile.Magma ? 'Too hot to mine' : 'Cannot be mined', blocked: true };
       }
-      const stats = computePickaxeStats(this.state.pickaxe);
+      const stats = computePickaxeStats(this.state.pickaxe, this.state.relics);
       const hard = TILE_HARDNESS[tile] ?? 0;
       const tooHard = stats.power < hard;
       const cx = col + 0.5, cy = rowCenterY(row);
@@ -1614,7 +1617,15 @@ export class Game {
         } else {
           this.audio.sfx('hit');
         }
-        this.ui.toast(b.hazardToast, 'danger', 3400);
+        // Relics that soften a hazard say so when it starts.
+        const relic = this.state.relics;
+        let toastText = b.hazardToast;
+        let toastTone: 'danger' | 'good' = 'danger';
+        if (kind === 'sandstorm' && hasRelic(relic, 'cinderBand')) toastText = 'Glass Storm! The Cinder Band halves the shards. Solid cover blocks them fully.';
+        else if (kind === 'spores' && hasRelic(relic, 'sporewardCrown')) { toastText = 'Toxic Spores wash over you — the Sporeward Crown keeps them out.'; toastTone = 'good'; }
+        else if (kind === 'blizzard' && hasRelic(relic, 'rimeglassCharm')) toastText = 'Blizzard! The Rimeglass Charm holds your footing.';
+        else if (kind === 'gravity' && hasRelic(relic, 'voidpulseLens')) toastText = 'A gravity well tears open nearby — the Voidpulse Lens dulls its pull.';
+        this.ui.toast(toastText, toastTone, 3400);
       }
       return;
     }
@@ -1634,7 +1645,8 @@ export class Game {
       this.hazardDamageTimer -= dt;
       if (this.hazardDamageTimer <= 0 && !sheltered) {
         this.hazardDamageTimer = 0.6;
-        const res = p.takeDamage(3, p.x + this.hazardWindDir);
+        // The Cinder Band relic halves Glass Storm damage.
+        const res = p.takeDamage(hasRelic(this.state.relics, 'cinderBand') ? 1.5 : 3, p.x + this.hazardWindDir);
         if (res === 'hit') this.fx.number(p.x, p.y + 1.3, 'Glass Storm', '#ffc46b', 0.32);
       }
     } else if (kind === 'spores') {
@@ -1642,14 +1654,19 @@ export class Game {
       this.hazardDamageTimer -= dt;
       if (this.hazardDamageTimer <= 0 && !sheltered) {
         this.hazardDamageTimer = 0.6;
-        const res = p.takeDamage(3, p.x);
-        if (res === 'hit') this.fx.number(p.x, p.y + 1.3, 'Toxic Spores', '#9fe85a', 0.32);
+        // The Sporeward Crown relic makes the player immune to Toxic Spores.
+        if (!hasRelic(this.state.relics, 'sporewardCrown')) {
+          const res = p.takeDamage(3, p.x);
+          if (res === 'hit') this.fx.number(p.x, p.y + 1.3, 'Toxic Spores', '#9fe85a', 0.32);
+        }
       }
     } else if (kind === 'blizzard') {
       // The gale slides the player sideways: a light drift on rock, a strong shove on slick ice.
       // A direct slide (not a velocity push) keeps it steady against ground friction; solid walls stop it.
-      const ice = this.world.isSlipperyAt(p.x, p.y);
-      const push = sheltered ? 0.3 : 1;
+      // The Rimeglass Charm relic removes the ice grip and cuts the shove to 30%.
+      const rime = hasRelic(this.state.relics, 'rimeglassCharm');
+      const ice = !rime && this.world.isSlipperyAt(p.x, p.y);
+      const push = (sheltered ? 0.3 : 1) * (rime ? 0.3 : 1);
       const slide = this.hazardWindDir * (ice ? 5.5 : 1.6) * push * dt;
       const nx = p.x + slide;
       if (!this.world.solidRect(nx - p.hw, p.y + 0.05, p.hw * 2, p.h - 0.1)) {
@@ -1663,7 +1680,8 @@ export class Game {
       const d = Math.hypot(dx, dy);
       if (d > 0.6 && d < 9.5) {
         // Strong enough to overcome ground friction near the well, so it visibly drags and lifts the player.
-        const pull = 1 - d / 9.5;
+        // The Voidpulse Lens relic cuts the pull to 30%.
+        const pull = (1 - d / 9.5) * (hasRelic(this.state.relics, 'voidpulseLens') ? 0.3 : 1);
         p.vx = clamp(p.vx + (dx / d) * 190 * pull * dt, -13, 13);
         p.vy = clamp(p.vy + (dy / d) * 110 * pull * dt, -14, 11);
       }
@@ -1988,8 +2006,10 @@ export class Game {
     if (tile === Tile.Air || isUnbreakableTile(tile)) return false;
     const cx = col + 0.5, cy = rowCenterY(row);
     const res = this.state.resources;
-    const stats = computePickaxeStats(this.state.pickaxe);
+    const stats = computePickaxeStats(this.state.pickaxe, this.state.relics);
     const mult = stats.isAwakened ? 2 : 1;
+    // The Abyssal Lodestone relic adds +1 to every ore and shard block.
+    const oreBonus = hasRelic(this.state.relics, 'abyssalLodestone') ? 1 : 0;
 
     const treeId = this.world.treeIdAt(col, row);
     if (treeId !== undefined && (tile === Tile.Log || tile === Tile.Leaves)) {
@@ -2015,13 +2035,13 @@ export class Game {
         key = 'stoneBlocks'; count = 1 * mult; label = 'Deepstone'; color = '#9fb0ea';
         break;
       case Tile.IronOre:
-        key = 'ironOre'; count = 1 * mult; label = 'Iron Ore'; color = '#ffd0bb';
+        key = 'ironOre'; count = 1 * mult + oreBonus; label = 'Iron Ore'; color = '#ffd0bb';
         break;
       case Tile.AstralOre:
-        key = 'astralOre'; count = 1 * mult; label = 'Astral Ore'; color = '#8ff7ff';
+        key = 'astralOre'; count = 1 * mult + oreBonus; label = 'Astral Ore'; color = '#8ff7ff';
         break;
       case Tile.GearOre:
-        key = 'gears'; count = 2 * mult; label = 'Ancient Gear'; color = '#ffd36b';
+        key = 'gears'; count = 2 * mult + oreBonus; label = 'Ancient Gear'; color = '#ffd36b';
         break;
       case Tile.Log:
         key = 'wood'; count = 2 * mult; label = 'Wood'; color = '#e0b48a';
@@ -2051,25 +2071,25 @@ export class Game {
         key = 'stoneBlocks'; count = 1 * mult; label = TILE_NAMES[tile]; color = '#c6d2e3';
         break;
       case Tile.FireOre:
-        key = 'fireOre'; count = 1 * mult; label = 'Fire Ore'; color = '#ff9a4a';
+        key = 'fireOre'; count = 1 * mult + oreBonus; label = 'Fire Ore'; color = '#ff9a4a';
         break;
       case Tile.FrostOre:
-        key = 'frostOre'; count = 1 * mult; label = 'Frost Ore'; color = '#9fe8ff';
+        key = 'frostOre'; count = 1 * mult + oreBonus; label = 'Frost Ore'; color = '#9fe8ff';
         break;
       case Tile.JungleOre:
-        key = 'jungleOre'; count = 1 * mult; label = 'Jungle Ore'; color = '#a6f06a';
+        key = 'jungleOre'; count = 1 * mult + oreBonus; label = 'Jungle Ore'; color = '#a6f06a';
         break;
       case Tile.CorruptionShard:
-        key = 'corruptionShards'; count = 1 * mult; label = 'Corruption Shard'; color = '#ff8cec';
+        key = 'corruptionShards'; count = 1 * mult + oreBonus; label = 'Corruption Shard'; color = '#ff8cec';
         break;
       case Tile.StarMetal:
-        key = 'starMetal'; count = 1 * mult; label = 'Star Metal'; color = '#ffe08a';
+        key = 'starMetal'; count = 1 * mult + oreBonus; label = 'Star Metal'; color = '#ffe08a';
         break;
       case Tile.AbyssalOre:
-        key = 'abyssalOre'; count = 1 * mult; label = 'Abyssal Ore'; color = '#9aa6ff';
+        key = 'abyssalOre'; count = 1 * mult + oreBonus; label = 'Abyssal Ore'; color = '#9aa6ff';
         break;
       case Tile.IgnisOre:
-        key = 'ignisOre'; count = 1 * mult; label = 'Ignis Ore'; color = '#ff7e5a';
+        key = 'ignisOre'; count = 1 * mult + oreBonus; label = 'Ignis Ore'; color = '#ff7e5a';
         break;
       default:
         break;
@@ -2508,7 +2528,7 @@ export class Game {
       this.spawnTombstone(p.x, floor, goldLoss, droppedOrbs);
     }
     // Persist the pile at once. The next life starts at camp, so a reload during the death screen is safe.
-    const fullHp = 100 + computeSwordStats(state.sword, state.mastery).lifeBonus;
+    const fullHp = 100 + computeSwordStats(state.sword, state.mastery, state.relics).lifeBonus;
     state.player = { x: SPAWN_X, y: SPAWN_Y, hp: fullHp };
     this.saveGame(false);
     this.deaths += 1;
@@ -3151,6 +3171,36 @@ export class Game {
     this.saveGame(false);
     this.workshopDirty = false;
     return { tone: 'success', text: 'Crafted a Campfire. Place it with right-click, then press E to rest.' };
+  }
+
+  // Forges a permanent relic from the new ores. Each relic is owned once; its bonus is always active.
+  forgeRelic(id: RelicId): WorkshopResult {
+    const def = RELIC_BY_ID[id];
+    if (!def) return { tone: 'info', text: 'Unknown relic.' };
+    const state = this.state;
+    const res = state.resources;
+    if (hasRelic(state.relics, id)) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: `You already carry the ${def.name}. Its power is always active.` };
+    }
+    const lack: string[] = [];
+    if (res.gold < def.gold) lack.push(`${formatNumber(def.gold - res.gold)} more gold`);
+    for (const [key, need] of def.cost) {
+      if (res[key] < need) lack.push(`${need - res[key]} more ${ITEM_DEFS[key].name}`);
+    }
+    if (lack.length > 0) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `Not enough materials — you need ${lack.join(', ')}.` };
+    }
+    res.gold -= def.gold;
+    for (const [key, need] of def.cost) res[key] -= need;
+    state.relics.push(id);
+    this.audio.sfx('craft');
+    window.setTimeout(() => { if (this.audio.ready) this.audio.sfx('upgradeSuccess'); }, 180);
+    this.afterWorkshopChange();
+    this.saveGame(false);
+    this.workshopDirty = false;
+    return { tone: 'gold', text: `<b>${def.name} forged!</b> ${def.effect}` };
   }
 
   // ---------- Provisions & home crafting ----------

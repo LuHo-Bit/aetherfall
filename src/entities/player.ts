@@ -545,7 +545,7 @@ export class Player {
     this.vy = Math.max(this.vy, 5.6);
     this.grounded = false;
     this.fx.burst(this.centerX, this.centerY, { count: 12, colors: ['#ff6b7d', '#ffb36b', '#ffffff'], speed: 5.5, life: 0.45, size: 0.18, gravity: 6 });
-    this.fx.number(this.x, this.y + 1.25, `-${Math.round(amount)}`, '#ff7587', 0.62);
+    this.fx.number(this.x, this.y + 1.25, `-${Number.isInteger(amount) ? amount : amount.toFixed(1)}`, '#ff7587', 0.62);
     this.audio.sfx('hurt');
     this.onHurt?.(amount);
     if (this.hp <= 0) {
@@ -558,7 +558,7 @@ export class Player {
 
   // ---------- Update ----------
 
-  update(dt: number, input: Input, world: World, canControl: boolean, speedMult = 1, hasDoubleJump = false): void {
+  update(dt: number, input: Input, world: World, canControl: boolean, speedMult = 1, hasDoubleJump = false, noSlip = false): void {
     this.visualTime += dt;
     if (this.invuln > 0) this.invuln = Math.max(0, this.invuln - dt);
     if (this.dashIFrames > 0) this.dashIFrames = Math.max(0, this.dashIFrames - dt);
@@ -586,7 +586,8 @@ export class Player {
     // Environmental movement: water slows and buoys the player, ice is slick, the Zenith has low gravity.
     const inWater = world.isWaterAt(this.x, this.y + 0.34) || world.isWaterAt(this.x, this.centerY);
     const lowGrav = isZenithPosition(this.x, this.y);
-    const slippery = this.grounded && world.isSlipperyAt(this.x, this.y);
+    // The Rimeglass Charm relic keeps the player's boots from slipping on ice.
+    const slippery = !noSlip && this.grounded && world.isSlipperyAt(this.x, this.y);
 
     if (this.dead) {
       // Limp fall.
