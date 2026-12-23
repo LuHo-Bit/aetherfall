@@ -19,8 +19,9 @@ export interface ItemDef {
 
 // Display order for the backpack grid.
 export const ITEM_ORDER: ItemKey[] = [
-  'wood', 'gears', 'fallenStars', 'ironOre', 'astralOre', 'stoneBlocks',
-  'dirt', 'planks', 'campfires', 'chests',
+  'wood', 'gears', 'fallenStars', 'ironOre', 'astralOre',
+  'fireOre', 'frostOre', 'jungleOre', 'corruptionShards', 'starMetal', 'abyssalOre', 'ignisOre',
+  'stoneBlocks', 'dirt', 'planks', 'campfires', 'chests',
   'glowherb', 'embercap', 'aetherDust',
   'soup', 'stew', 'flask', 'elixir',
   'cores',
@@ -32,6 +33,13 @@ export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   fallenStars: { name: 'Fallen Star', icon: 'star', desc: "A glowing star on the surface. One is needed for Warden's Awakening.", color: '#ffe08a' },
   ironOre: { name: 'Iron Ore', icon: 'iron', desc: 'Mined from iron veins in the hills. Used for storage chests.', color: '#ffd0bb' },
   astralOre: { name: 'Astral Ore', icon: 'astral', desc: 'Glowing cyan ore deep in the hills. Used for the Aether-Weave Backpack.', color: '#8ff7ff' },
+  fireOre: { name: 'Fire Ore', icon: 'fireOre', desc: 'Warm ore from the Scorched Sands. A crafting material for future gear.', color: '#ff9a4a' },
+  frostOre: { name: 'Frost Ore', icon: 'frostOre', desc: 'Cold blue ore from the Frostbound Peaks. A crafting material for future gear.', color: '#9fe8ff' },
+  jungleOre: { name: 'Jungle Ore', icon: 'jungleOre', desc: 'Overgrown ore from the Fungal Mire. A crafting material for future gear.', color: '#a6f06a' },
+  corruptionShards: { name: 'Corruption Shard', icon: 'shard', desc: 'A humming crystal from the Astral Scar. A crafting material for future gear.', color: '#ff8cec' },
+  starMetal: { name: 'Star Metal', icon: 'starMetal', desc: 'Sky-forged metal from the Zenith islands. A crafting material for future gear.', color: '#ffe08a' },
+  abyssalOre: { name: 'Abyssal Ore', icon: 'abyssal', desc: 'Dark ore from the deep Caverns. A crafting material for future gear.', color: '#9aa6ff' },
+  ignisOre: { name: 'Ignis Ore', icon: 'ignis', desc: 'Molten-hearted ore from the Core. A crafting material for future gear.', color: '#ff7e5a' },
   stoneBlocks: { name: 'Stone', icon: 'stoneBlock', desc: 'Broken from stone and deepstone.', color: '#c6d2e3' },
   dirt: { name: 'Dirt', icon: 'dirt', desc: 'Dig ground and place it again from the hotbar with right-click.', color: '#e0b48a' },
   planks: { name: 'Wooden Platform', icon: 'plank', desc: 'One-way platforms. Place with right-click, drop through with S + Space.', color: '#ffe0b4' },

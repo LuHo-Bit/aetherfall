@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { World } from './world';
 import { ALTAR_X, ARENA_GROUND_Y, SPAWN_Y, POT_X, ALEMBIC_X, rowTopY, formatNumber } from '../core/types';
 import { makeGlowSprite, makeTextSprite } from './textures';
+import { BIOMES } from './biomes';
 
 export interface StarPickup {
   index: number;
@@ -437,6 +438,12 @@ export function createGatherNodes(scene: THREE.Scene, world: World): GatherNode[
   };
   add('glowherb', HERB_COLS);
   add('embercap', CAP_COLS);
+  // Every new biome has its own patches of Glowherb and Ember Cap.
+  for (const b of BIOMES) {
+    if (b.id === 'verdant') continue;
+    add('glowherb', b.glowherbCols.map((o) => b.c0 + o));
+    add('embercap', b.embercapCols.map((o) => b.c0 + o));
+  }
   // Cave patches sit on chamber floors instead of the surface.
   CAVE_GATHER.forEach((spot, i) => {
     const built = spot.kind === 'glowherb' ? buildHerbNode() : buildCapNode();
@@ -529,6 +536,111 @@ export function createChestProp(): THREE.Group {
   key.position.set(0, 0.42, 0.36);
   g.add(key);
   return g;
+}
+
+// ---------- Sky Gates (surface arch + island Descent Rune) ----------
+
+export interface SkyGateProp {
+  biome: string;
+  col: number;
+  kind: 'gate' | 'rune';
+  x: number;
+  y: number;
+  group: THREE.Group;
+  ring: THREE.Mesh;
+  glow: THREE.Sprite;
+  phase: number;
+  rift: THREE.MeshBasicMaterial | null;
+}
+
+export function createSkyGateProps(scene: THREE.Scene, world: World): SkyGateProp[] {
+  const out: SkyGateProp[] = [];
+  const colors: Record<string, [string, string]> = {
+    verdant: ['#7ff7ff', '#38d7ea'],
+    desert: ['#ffc46b', '#ff8a2a'],
+    snow: ['#bfeaff', '#4fb6e8'],
+    mire: ['#c58cff', '#7a4ad8'],
+    astral: ['#ff8cec', '#ff4ecb'],
+  };
+  const stone = mat('#43506a', { roughness: 0.85 });
+  const stoneDark = mat('#2f3a50', { roughness: 0.9 });
+  world.skyGates.forEach((gate, i) => {
+    const [c, e] = colors[gate.biome] ?? ['#7ff7ff', '#38d7ea'];
+    const glowMat = mat(c, { emissive: e, emissiveIntensity: 2.1, roughness: 0.3 });
+    // Surface gate: an arch of stones with a swirling rift in the middle.
+    const gateGroup = new THREE.Group();
+    const sy = rowTopY(world.surfaceRows[gate.col]);
+    gateGroup.position.set(gate.col + 0.5, sy, 0.52);
+    for (const sx of [-1.05, 1.05]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 3.0, 0.56), stone);
+      pillar.position.set(sx, 1.5, 0);
+      gateGroup.add(pillar);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.3, 0.66), stoneDark);
+      cap.position.set(sx, 3.1, 0);
+      gateGroup.add(cap);
+      const glyph = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), glowMat);
+      glyph.position.set(sx, 2.2, 0.3);
+      gateGroup.add(glyph);
+    }
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.44, 0.6), stoneDark);
+    lintel.position.set(0, 3.4, 0);
+    gateGroup.add(lintel);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.07, 8, 26), glowMat);
+    ring.position.set(0, 1.72, 0.05);
+    gateGroup.add(ring);
+    const riftMat = new THREE.MeshBasicMaterial({
+      color: e, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+    });
+    const rift = new THREE.Mesh(new THREE.CircleGeometry(0.66, 24), riftMat);
+    rift.position.set(0, 1.72, 0.02);
+    gateGroup.add(rift);
+    const glow = makeGlowSprite(c, 3.0, 0.4);
+    glow.position.set(0, 1.72, -0.05);
+    gateGroup.add(glow);
+    const label = makeTextSprite('SKY GATE', 'ASCEND TO THE ZENITH', c, 0.3);
+    label.position.set(0, 4.35, 0.1);
+    gateGroup.add(label);
+    scene.add(gateGroup);
+    out.push({ biome: gate.biome, col: gate.col, kind: 'gate', x: gate.col + 0.5, y: sy, group: gateGroup, ring, glow, phase: i * 1.3, rift: riftMat });
+
+    // Island landing: a flat rune circle with a hovering shard (the Descent Rune).
+    const runeGroup = new THREE.Group();
+    const iy = rowTopY(gate.landingRow);
+    runeGroup.position.set(gate.landingCol + 0.5, iy, 0.42);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.88, 0.1, 20), stoneDark);
+    disc.position.y = 0.05;
+    runeGroup.add(disc);
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.055, 8, 24), glowMat);
+    ring2.position.y = 0.14;
+    ring2.rotation.x = Math.PI / 2;
+    runeGroup.add(ring2);
+    const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), glowMat);
+    shard.position.y = 0.85;
+    shard.scale.set(0.8, 1.3, 0.8);
+    runeGroup.add(shard);
+    const glow2 = makeGlowSprite(c, 2.2, 0.46);
+    glow2.position.set(0, 0.85, -0.05);
+    runeGroup.add(glow2);
+    const label2 = makeTextSprite('DESCENT RUNE', 'RETURN TO THE SURFACE', c, 0.28);
+    label2.position.set(0, 1.9, 0.1);
+    runeGroup.add(label2);
+    scene.add(runeGroup);
+    out.push({ biome: gate.biome, col: gate.col, kind: 'rune', x: gate.col + 0.5, y: iy, group: runeGroup, ring: shard, glow: glow2, phase: i * 1.7 + 0.9, rift: null });
+  });
+  return out;
+}
+
+export function updateSkyGateVisuals(gates: SkyGateProp[], time: number): void {
+  for (const g of gates) {
+    if (g.kind === 'gate') {
+      g.ring.rotation.z = time * 0.55 + g.phase;
+      if (g.rift) g.rift.opacity = 0.26 + 0.1 * Math.sin(time * 2.2 + g.phase);
+    } else {
+      g.ring.position.y = 0.85 + Math.sin(time * 2.0 + g.phase) * 0.1;
+      g.ring.rotation.y = time * 1.4;
+    }
+    (g.glow.material as THREE.SpriteMaterial).opacity = 0.36 + 0.12 * Math.sin(time * 2.8 + g.phase);
+  }
 }
 
 // ---------- Sanctuary workstations (Cooking Pot & Alchemy Table) ----------

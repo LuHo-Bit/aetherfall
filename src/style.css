@@ -402,7 +402,7 @@ button { font-family: inherit; color: inherit; }
 .minimap-wrap { position: absolute; right: 18px; bottom: 18px; padding: 10px 10px 8px; width: 244px; }
 .minimap-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 9px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--muted); font-weight: 800; }
 .minimap-head span:last-child { color: var(--cyan); letter-spacing: 0.08em; }
-#minimap { width: 224px; height: 96px; display: block; border-radius: 6px; background: rgba(3, 8, 15, 0.68); border: 1px solid rgba(255, 255, 255, 0.06); }
+#minimap { width: 224px; height: 56px; display: block; border-radius: 6px; background: rgba(3, 8, 15, 0.68); border: 1px solid rgba(255, 255, 255, 0.06); }
 .minimap-legend { display: flex; gap: 9px; margin-top: 6px; font-size: 9.5px; color: var(--muted); font-weight: 600; flex-wrap: wrap; }
 .legend-dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; margin-right: 4px; vertical-align: middle; }
 
@@ -832,7 +832,7 @@ button { font-family: inherit; color: inherit; }
 @media (max-width: 1020px) {
   .hud-left { width: 294px; }
   .minimap-wrap { width: 208px; }
-  #minimap { width: 188px; height: 81px; }
+  #minimap { width: 188px; height: 47px; }
   .minimap-legend { display: none; }
   .autosave { bottom: 148px; }
   .refine-grid { grid-template-columns: 1fr; }

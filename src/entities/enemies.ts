@@ -4,10 +4,11 @@ import type { Effects } from '../fx/effects';
 import type { World } from '../world/world';
 import type { Player } from './player';
 import {
-  WORLD_W, ARENA_LEFT, ARENA_RIGHT, ARENA_GROUND_Y, clamp, lerp, easeOutCubic,
+  WORLD_W, WORLD_H, ARENA_LEFT, ARENA_RIGHT, ARENA_GROUND_Y, clamp, lerp, easeOutCubic,
 } from '../core/types';
 import { stepBody } from '../world/physics';
 import { getShadowTexture, getGlowTexture } from '../world/textures';
+import type { EnemyVariantId } from '../world/biomes';
 
 export type EnemyKind = 'mossling' | 'bloomling' | 'drone' | 'thornspitter' | 'wisp' | 'brambleback' | 'golem';
 
@@ -16,7 +17,7 @@ export interface EnemyContext {
   fx: Effects;
   audio: AudioEngine;
   player: Player;
-  onEnemyKilled(kind: EnemyKind, x: number, y: number, crit: boolean): void;
+  onEnemyKilled(kind: EnemyKind, x: number, y: number, crit: boolean, variant: EnemyVariantId | null): void;
   spawnProjectile(kind: 'thorn' | 'wispbolt' | 'shard', x: number, y: number, vx: number, vy: number): void;
 }
 
@@ -40,6 +41,14 @@ const DEATH: Record<EnemyKind, { colors: string[]; ring: string }> = {
   golem: { colors: ['#6d7ca8', '#ffcf6b', '#c8d6ff', '#ffffff'], ring: '#ffcf6b' },
 };
 
+// Biome palettes for the four new surface biomes. Verdant creatures keep their original colours.
+const VARIANT_PALETTES: Record<EnemyVariantId, { body: string; bodyEm: string; accent: string; accentEm: string; eye: string; eyeEm: string; glow: string }> = {
+  desert: { body: '#b06a3a', bodyEm: '#3a1c0c', accent: '#e8b25a', accentEm: '#6a4310', eye: '#ffe6b0', eyeEm: '#ff9a3a', glow: '#ffb056' },
+  snow: { body: '#6f9fc4', bodyEm: '#1c3a54', accent: '#c8ecff', accentEm: '#3a6a8c', eye: '#e6f8ff', eyeEm: '#6fd0ff', glow: '#8fd8ff' },
+  mire: { body: '#6a4a8c', bodyEm: '#2a1644', accent: '#c58cff', accentEm: '#5a2a9a', eye: '#f4e8ff', eyeEm: '#c07aff', glow: '#c08cff' },
+  astral: { body: '#4a3a7a', bodyEm: '#1f1440', accent: '#ff8cec', accentEm: '#8a2a7a', eye: '#ffffff', eyeEm: '#ff6ee0', glow: '#ff8ed8' },
+};
+
 // The Deepstone Golem never leaves its vault (cols 60-68, floor row 43); these bounds keep it on the floor.
 const GOLEM_MIN_X = 60.8;
 const GOLEM_MAX_X = 68.2;
@@ -60,6 +69,7 @@ function hasLineOfSight(ctx: EnemyContext, x0: number, y0: number, x1: number, y
 
 export class Enemy {
   readonly kind: EnemyKind;
+  readonly variant: EnemyVariantId | null;
   x: number;
   y: number;
   vx = 0;
@@ -114,8 +124,9 @@ export class Enemy {
   private armL: THREE.Group | null = null;
   private armR: THREE.Group | null = null;
 
-  constructor(scene: THREE.Scene, kind: EnemyKind, x: number, y: number) {
+  constructor(scene: THREE.Scene, kind: EnemyKind, x: number, y: number, variant: EnemyVariantId | null = null) {
     this.kind = kind;
+    this.variant = variant;
     this.x = x;
     this.y = y;
     this.homeX = x;
@@ -147,7 +158,23 @@ export class Enemy {
         this.buildCrawler(kind);
         break;
     }
+    if (variant) this.applyVariant(variant);
     scene.add(this.group);
+  }
+
+  // Re-skins a creature for a surface biome: body, accents, eyes and glow take the biome palette.
+  private applyVariant(variant: EnemyVariantId): void {
+    if (this.kind === 'golem') return;
+    const p = VARIANT_PALETTES[variant];
+    this.bodyMat.color.set(p.body);
+    this.bodyMat.emissive.set(p.bodyEm);
+    this.baseEmissive = this.bodyMat.emissive.clone();
+    this.bodyMat.emissiveIntensity = this.baseIntensity;
+    this.accentMat.color.set(p.accent);
+    this.accentMat.emissive.set(p.accentEm);
+    this.eyeMat.color.set(p.eye);
+    this.eyeMat.emissive.set(p.eyeEm);
+    if (this.glow) (this.glow.material as THREE.SpriteMaterial).color.set(p.glow);
   }
 
   private buildCrawler(kind: 'mossling' | 'bloomling'): void {
@@ -596,7 +623,7 @@ export class Enemy {
   }
 
   private onEnemyKilledLoot(ctx: EnemyContext, crit: boolean): void {
-    ctx.onEnemyKilled(this.kind, this.x, this.y + 0.45, crit);
+    ctx.onEnemyKilled(this.kind, this.x, this.y + 0.45, crit, this.variant);
   }
 
   // Damage before gold/xp is dealt (used by Game for floating numbers).
@@ -771,7 +798,7 @@ export class Enemy {
     const dy = player.centerY - this.y;
     const dist = Math.hypot(dx, dy) || 1;
     const minX = Math.max(2.6, this.homeX - 5.5);
-    const maxX = Math.min(ARENA_LEFT - 0.6, this.homeX + 5.5);
+    const maxX = Math.min(WORLD_W - 2.6, this.homeX + 5.5);
     const floor = ctx.world.floorBelow(this.x, this.y + 0.5, 14) ?? this.y - 1.6;
     const hoverY = floor + 2.15 + Math.sin(time * 1.6 + this.phase) * 0.35;
 
@@ -791,7 +818,10 @@ export class Enemy {
     const sp = Math.hypot(this.vx, this.vy);
     if (sp > 3.4) { this.vx = (this.vx / sp) * 3.4; this.vy = (this.vy / sp) * 3.4; }
     this.x = clamp(this.x + this.vx * dt, minX, maxX);
-    this.y = clamp(this.y + this.vy * dt, 6, 40);
+    // Hover bounds follow the local floor, so wisps work at any elevation (surface, Zenith or caverns).
+    const minY = Math.max(1.5, floor + 0.8);
+    const maxY = Math.min(WORLD_H - 3, Math.max(minY + 1.5, floor + 10));
+    this.y = clamp(this.y + this.vy * dt, minY, maxY);
     this.grounded = false;
 
     // Casting
@@ -1075,7 +1105,7 @@ export class Enemy {
     this.vx += (tx - this.vx) * Math.min(1, dt * 2.4);
     this.vy += (ty - this.vy) * Math.min(1, dt * 2.4);
     this.x = clamp(this.x + this.vx * dt, ARENA_LEFT + 1.0, ARENA_RIGHT - 1.0);
-    this.y = clamp(this.y + this.vy * dt, ARENA_GROUND_Y + 1.2, 38.0);
+    this.y = clamp(this.y + this.vy * dt, ARENA_GROUND_Y + 1.2, ARENA_GROUND_Y + 12.0);
 
     if (!player.dead) {
       const d2 = Math.hypot(player.centerX - this.x, player.centerY - this.y);

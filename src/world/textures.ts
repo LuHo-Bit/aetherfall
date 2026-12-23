@@ -524,6 +524,484 @@ function makeCampfireSprite(): HTMLCanvasElement {
   return canvas;
 }
 
+// ---------- Biome, Zenith, Caverns and Core tile textures ----------
+
+function drawShard(ctx: Ctx, x: number, y: number, w: number, h: number, fill: string, light: string, dark: string): void {
+  ctx.beginPath();
+  ctx.moveTo(x + w * 0.5, y);
+  ctx.lineTo(x + w, y + h * 0.42);
+  ctx.lineTo(x + w * 0.78, y + h);
+  ctx.lineTo(x + w * 0.18, y + h);
+  ctx.lineTo(x, y + h * 0.48);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = dark;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x + w * 0.5, y + 2);
+  ctx.lineTo(x + w - 3, y + h * 0.44);
+  ctx.lineTo(x + w * 0.5 + 1, y + h * 0.5);
+  ctx.closePath();
+  ctx.fillStyle = light;
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(Math.round(x + w * 0.44), Math.round(y + h * 0.42), 2, 3);
+}
+
+function makeSandTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(1212, ['#d9b56e', '#e4c380', '#cba25c', '#eed08e'], 34);
+  ctx.strokeStyle = 'rgba(160, 120, 62, 0.42)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 4; i++) {
+    const y = 10 + i * 14 + Math.floor(rng() * 4);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.quadraticCurveTo(20, y - 4, 38, y + 1);
+    ctx.quadraticCurveTo(52, y + 4, 64, y);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255, 240, 196, 0.55)';
+  for (let i = 0; i < 9; i++) ctx.fillRect(4 + Math.floor(rng() * 56), 4 + Math.floor(rng() * 54), 2, 2);
+  finishTile(ctx, 0.75);
+  return canvas;
+}
+
+function makeSandstoneTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(1313, ['#a9784a', '#b8875a', '#986a40', '#c2946a'], 26);
+  for (const y of [14, 30, 46]) {
+    ctx.fillStyle = 'rgba(84, 52, 26, 0.5)';
+    ctx.fillRect(0, y, 64, 3);
+    ctx.fillStyle = 'rgba(236, 200, 150, 0.3)';
+    ctx.fillRect(0, y + 3, 64, 2);
+  }
+  ctx.fillStyle = 'rgba(84, 52, 26, 0.35)';
+  ctx.fillRect(22, 0, 2, 14);
+  ctx.fillRect(44, 17, 2, 13);
+  ctx.fillRect(14, 33, 2, 13);
+  ctx.fillRect(50, 49, 2, 15);
+  speckle(ctx, rng, ['#c79a6a', '#8a5c36'], 12, 0, 0, 64, 64, 2, 3);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeObsidianTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(1414, ['#221a33', '#2c2244', '#191327', '#3a2c5c'], 18);
+  ctx.fillStyle = 'rgba(126, 92, 220, 0.32)';
+  ctx.beginPath();
+  ctx.moveTo(6, 50);
+  ctx.lineTo(22, 10);
+  ctx.lineTo(30, 14);
+  ctx.lineTo(14, 54);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(120, 232, 255, 0.36)';
+  ctx.beginPath();
+  ctx.moveTo(38, 52);
+  ctx.lineTo(52, 22);
+  ctx.lineTo(57, 26);
+  ctx.lineTo(44, 56);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+  ctx.fillRect(23, 14, 2, 10);
+  ctx.fillRect(51, 28, 2, 6);
+  speckle(ctx, rng, ['#4d3a78', '#120d1f'], 14, 0, 0, 64, 64, 2, 3);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeSnowTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(1515, ['#e8f1fb', '#f6fbff', '#d6e4f5', '#ffffff'], 36);
+  ctx.fillStyle = 'rgba(150, 184, 224, 0.4)';
+  ctx.fillRect(0, 52, 64, 10);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  for (let i = 0; i < 12; i++) ctx.fillRect(4 + Math.floor(rng() * 56), 4 + Math.floor(rng() * 44), 2, 2);
+  ctx.strokeStyle = 'rgba(160, 196, 236, 0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(10, 20);
+  ctx.lineTo(24, 14);
+  ctx.lineTo(34, 22);
+  ctx.moveTo(40, 40);
+  ctx.lineTo(54, 34);
+  ctx.stroke();
+  finishTile(ctx, 0.55);
+  return canvas;
+}
+
+function makeIceTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(1616, ['#a9d8ef', '#bfe6f8', '#93c8e6', '#d9f4ff'], 20);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+  ctx.beginPath();
+  ctx.moveTo(4, 56);
+  ctx.lineTo(26, 6);
+  ctx.lineTo(36, 6);
+  ctx.lineTo(14, 58);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.beginPath();
+  ctx.moveTo(40, 58);
+  ctx.lineTo(56, 20);
+  ctx.lineTo(61, 24);
+  ctx.lineTo(46, 60);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(238, 252, 255, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(8, 12);
+  ctx.lineTo(20, 20);
+  ctx.lineTo(18, 32);
+  ctx.lineTo(30, 38);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(60, 130, 180, 0.45)';
+  speckle(ctx, rng, ['#7fb8dc', '#dff6ff'], 10, 0, 0, 64, 64, 2, 3);
+  finishTile(ctx, 0.6);
+  return canvas;
+}
+
+function makeFroststoneTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(1717, ['#55688a', '#617699', '#475a7c', '#7187ac'], 24);
+  ctx.fillStyle = 'rgba(190, 226, 250, 0.28)';
+  ctx.fillRect(5, 7, 22, 12);
+  ctx.fillRect(34, 36, 22, 14);
+  ctx.fillStyle = 'rgba(20, 30, 52, 0.35)';
+  ctx.fillRect(36, 10, 18, 10);
+  speckle(ctx, rng, ['#b8daf4', '#32435f', '#8fb6d6'], 16, 0, 0, 64, 64, 2, 3);
+  ctx.strokeStyle = 'rgba(190, 226, 250, 0.5)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(18, 26);
+  ctx.lineTo(26, 34);
+  ctx.lineTo(22, 46);
+  ctx.stroke();
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeFrostOreTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(1718, ['#55688a', '#617699', '#475a7c'], 14);
+  ctx.fillStyle = 'rgba(22, 32, 54, 0.3)';
+  ctx.fillRect(0, 0, 64, 64);
+  drawShard(ctx, 20, 10, 16, 30, '#8fe4ff', '#d9f8ff', '#2a6a9c');
+  drawShard(ctx, 8, 30, 12, 22, '#6fd0f6', '#c4f2ff', '#255e8c');
+  drawShard(ctx, 36, 26, 15, 26, '#a4ecff', '#ecfdff', '#2a6a9c');
+  drawShard(ctx, 40, 8, 10, 18, '#7ad8fa', '#cff5ff', '#255e8c');
+  ctx.fillStyle = 'rgba(200, 244, 255, 0.8)';
+  for (let i = 0; i < 6; i++) ctx.fillRect(4 + Math.floor(rng() * 54), 4 + Math.floor(rng() * 54), 2, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeFireOreTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(1818, ['#3a2c33', '#46343a', '#2c2128', '#54404a'], 18);
+  ctx.fillStyle = 'rgba(18, 12, 14, 0.35)';
+  ctx.fillRect(0, 0, 64, 64);
+  drawShard(ctx, 20, 12, 16, 28, '#ff8a3c', '#ffd98a', '#8a3a12');
+  drawShard(ctx, 8, 28, 13, 24, '#ff6a2c', '#ffc46a', '#7c2e0e');
+  drawShard(ctx, 36, 28, 16, 26, '#ffa64a', '#ffe9a8', '#8a3a12');
+  drawShard(ctx, 42, 8, 11, 20, '#ff7e34', '#ffd07a', '#7c2e0e');
+  ctx.fillStyle = '#fff2c4';
+  for (let i = 0; i < 7; i++) ctx.fillRect(4 + Math.floor(rng() * 54), 4 + Math.floor(rng() * 54), 2, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeMyceliumTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(1919, ['#5c4438', '#6d5142', '#4c382e'], 18);
+  const g = ctx.createLinearGradient(0, 0, 0, 16);
+  g.addColorStop(0, '#c9a6ff');
+  g.addColorStop(0.45, '#7a58c8');
+  g.addColorStop(1, '#3d2a72');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 13);
+  for (let x = 0; x < 64; x += 4) {
+    const h = 2 + Math.floor(rng() * 6);
+    ctx.fillStyle = rng() > 0.5 ? '#35245f' : '#4a338a';
+    ctx.fillRect(x, 13, 4, h);
+  }
+  for (let i = 0; i < 8; i++) {
+    ctx.fillStyle = rng() > 0.5 ? '#e6d4ff' : '#9ff2d8';
+    ctx.fillRect(3 + Math.floor(rng() * 57), 2 + Math.floor(rng() * 8), 3, 3);
+  }
+  ctx.fillStyle = 'rgba(190, 160, 255, 0.6)';
+  ctx.fillRect(0, 0, 64, 2);
+  finishTile(ctx, 0.7);
+  return canvas;
+}
+
+function makeMireStoneTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(2020, ['#3f5248', '#4a5f53', '#33443b', '#587064'], 22);
+  ctx.fillStyle = 'rgba(140, 200, 120, 0.26)';
+  ctx.fillRect(5, 8, 20, 10);
+  ctx.fillRect(36, 38, 20, 12);
+  ctx.fillStyle = 'rgba(14, 24, 20, 0.4)';
+  ctx.fillRect(36, 8, 18, 10);
+  speckle(ctx, rng, ['#7fbf7a', '#25352c', '#93d68a', '#4f6c5c'], 16, 0, 0, 64, 64, 2, 4);
+  ctx.strokeStyle = 'rgba(30, 44, 34, 0.6)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(24, 16);
+  ctx.lineTo(30, 28);
+  ctx.lineTo(24, 42);
+  ctx.stroke();
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeJungleOreTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(2121, ['#3f5248', '#4a5f53', '#33443b'], 14);
+  ctx.fillStyle = 'rgba(12, 22, 16, 0.3)';
+  ctx.fillRect(0, 0, 64, 64);
+  drawShard(ctx, 20, 12, 16, 30, '#8fe85a', '#e2ffb0', '#2f6a1c');
+  drawShard(ctx, 8, 30, 12, 22, '#6cd24a', '#c8ff9a', '#285c16');
+  drawShard(ctx, 36, 26, 16, 28, '#a6f46a', '#eeffd0', '#2f6a1c');
+  drawShard(ctx, 42, 8, 10, 18, '#7ee052', '#d6ffae', '#285c16');
+  ctx.fillStyle = 'rgba(220, 255, 170, 0.8)';
+  for (let i = 0; i < 6; i++) ctx.fillRect(4 + Math.floor(rng() * 54), 4 + Math.floor(rng() * 54), 2, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeVoidstoneTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(2222, ['#2b2148', '#352a57', '#21183a', '#44366c'], 22);
+  ctx.fillStyle = 'rgba(120, 84, 210, 0.32)';
+  ctx.fillRect(6, 8, 20, 10);
+  ctx.fillRect(36, 38, 20, 12);
+  ctx.fillStyle = 'rgba(8, 4, 18, 0.45)';
+  ctx.fillRect(38, 8, 18, 12);
+  // glitch dashes
+  const cols = ['#ff6ee7', '#7ff7ff', '#b28cff'];
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = cols[Math.floor(rng() * cols.length)];
+    ctx.fillRect(4 + Math.floor(rng() * 44), 6 + Math.floor(rng() * 52), 6 + Math.floor(rng() * 10), 2);
+  }
+  speckle(ctx, rng, ['#5a4890', '#18102c'], 14, 0, 0, 64, 64, 2, 3);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeCorruptedCrustTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(2323, ['#2b2148', '#352a57', '#21183a'], 16);
+  const g = ctx.createLinearGradient(0, 0, 0, 15);
+  g.addColorStop(0, '#ff9ef0');
+  g.addColorStop(0.4, '#a64ad8');
+  g.addColorStop(1, '#4a2280');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 12);
+  for (let x = 0; x < 64; x += 4) {
+    const h = 2 + Math.floor(rng() * 6);
+    ctx.fillStyle = rng() > 0.5 ? '#3c1c68' : '#5a2c96';
+    ctx.fillRect(x, 12, 4, h);
+  }
+  for (let i = 0; i < 8; i++) {
+    ctx.fillStyle = rng() > 0.5 ? '#8ff7ff' : '#ffe6ff';
+    ctx.fillRect(4 + Math.floor(rng() * 56), 2 + Math.floor(rng() * 7), 3, 2);
+  }
+  ctx.fillStyle = '#ffb4f4';
+  ctx.fillRect(0, 0, 64, 2);
+  finishTile(ctx, 0.7);
+  return canvas;
+}
+
+function makeCorruptionShardTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(2424, ['#2b2148', '#352a57', '#21183a'], 14);
+  ctx.fillStyle = 'rgba(8, 4, 18, 0.3)';
+  ctx.fillRect(0, 0, 64, 64);
+  drawShard(ctx, 20, 10, 16, 30, '#ff6ee7', '#ffd6fb', '#7a1c6a');
+  drawShard(ctx, 8, 30, 12, 22, '#e85ad4', '#ffc2f4', '#6e1a5e');
+  drawShard(ctx, 36, 26, 16, 28, '#ff8cec', '#fff0fd', '#7a1c6a');
+  drawShard(ctx, 42, 8, 10, 18, '#f06ede', '#ffd9f8', '#6e1a5e');
+  ctx.fillStyle = 'rgba(160, 246, 255, 0.85)';
+  for (let i = 0; i < 7; i++) ctx.fillRect(4 + Math.floor(rng() * 54), 4 + Math.floor(rng() * 54), 2, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeSkyStoneTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(2525, ['#c2cde6', '#d4def2', '#aebbe0', '#e6ecfa'], 24);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+  ctx.beginPath();
+  ctx.ellipse(20, 22, 14, 7, -0.2, 0, Math.PI * 2);
+  ctx.ellipse(46, 42, 12, 6, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(126, 146, 196, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(44, 16, 12, 5, 0.15, 0, Math.PI * 2);
+  ctx.fill();
+  speckle(ctx, rng, ['#f4f8ff', '#9aa8d0'], 12, 0, 0, 64, 64, 2, 3);
+  finishTile(ctx, 0.7);
+  return canvas;
+}
+
+function makeSkyGrassTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(2626, ['#c2cde6', '#d4def2', '#aebbe0'], 14);
+  const g = ctx.createLinearGradient(0, 0, 0, 16);
+  g.addColorStop(0, '#d6fbff');
+  g.addColorStop(0.45, '#7fe4f2');
+  g.addColorStop(1, '#3a9cc4');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 12);
+  for (let x = 0; x < 64; x += 4) {
+    const h = 2 + Math.floor(rng() * 6);
+    ctx.fillStyle = rng() > 0.5 ? '#3592ba' : '#55b6da';
+    ctx.fillRect(x, 12, 4, h);
+  }
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.beginPath();
+  ctx.ellipse(22, 32, 14, 6, -0.2, 0, Math.PI * 2);
+  ctx.ellipse(48, 50, 11, 5, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  for (let i = 0; i < 6; i++) {
+    ctx.fillStyle = rng() > 0.5 ? '#ffffff' : '#ffe9a8';
+    ctx.fillRect(4 + Math.floor(rng() * 56), 2 + Math.floor(rng() * 7), 2, 2);
+  }
+  ctx.fillStyle = '#effdff';
+  ctx.fillRect(0, 0, 64, 2);
+  finishTile(ctx, 0.7);
+  return canvas;
+}
+
+function makeStarMetalTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(2727, ['#1f2a4a', '#27345a', '#18213c', '#33446e'], 18);
+  ctx.fillStyle = 'rgba(8, 12, 26, 0.35)';
+  ctx.fillRect(0, 0, 64, 64);
+  drawShard(ctx, 20, 12, 15, 26, '#ffd86a', '#fff6cf', '#8a5a12');
+  drawShard(ctx, 8, 32, 12, 20, '#ffc44e', '#ffeeb0', '#7a4c0c');
+  drawShard(ctx, 36, 28, 16, 26, '#ffe08a', '#fffbe6', '#8a5a12');
+  ctx.fillStyle = '#ffffff';
+  for (let i = 0; i < 8; i++) ctx.fillRect(4 + Math.floor(rng() * 54), 4 + Math.floor(rng() * 54), 2, 2);
+  ctx.strokeStyle = 'rgba(180, 226, 255, 0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(28, 22);
+  ctx.lineTo(34, 26);
+  ctx.lineTo(40, 24);
+  ctx.stroke();
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeAbyssalOreTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(2828, ['#1c2a4e', '#24365f', '#15203e', '#2f477a'], 18);
+  ctx.fillStyle = 'rgba(6, 10, 24, 0.35)';
+  ctx.fillRect(0, 0, 64, 64);
+  drawShard(ctx, 20, 12, 16, 28, '#7a7cff', '#d6d8ff', '#2a2c8a');
+  drawShard(ctx, 8, 30, 12, 22, '#5a6cf0', '#b8c4ff', '#22247a');
+  drawShard(ctx, 36, 28, 15, 26, '#8f9cff', '#e6e9ff', '#2a2c8a');
+  drawShard(ctx, 42, 8, 10, 18, '#6a7cf6', '#c8d2ff', '#22247a');
+  ctx.fillStyle = 'rgba(140, 240, 255, 0.8)';
+  for (let i = 0; i < 7; i++) ctx.fillRect(4 + Math.floor(rng() * 54), 4 + Math.floor(rng() * 54), 2, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeCorestoneTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(2929, ['#2a2028', '#33262e', '#211920', '#3d2c34'], 22);
+  ctx.fillStyle = 'rgba(70, 46, 56, 0.4)';
+  ctx.fillRect(6, 8, 20, 10);
+  ctx.fillRect(36, 38, 20, 12);
+  ctx.strokeStyle = 'rgba(255, 110, 56, 0.65)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(8, 26);
+  ctx.lineTo(22, 32);
+  ctx.lineTo(28, 44);
+  ctx.lineTo(42, 48);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(42, 14);
+  ctx.lineTo(52, 22);
+  ctx.lineTo(58, 20);
+  ctx.stroke();
+  ctx.fillStyle = '#ffb24a';
+  ctx.fillRect(22, 32, 2, 2);
+  ctx.fillRect(52, 22, 2, 2);
+  speckle(ctx, rng, ['#4a323c', '#1a1218'], 12, 0, 0, 64, 64, 2, 3);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeIgnisOreTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(3030, ['#2a2028', '#33262e', '#211920'], 14);
+  ctx.fillStyle = 'rgba(12, 8, 10, 0.35)';
+  ctx.fillRect(0, 0, 64, 64);
+  drawShard(ctx, 20, 10, 16, 30, '#ffb238', '#fff4b8', '#8a3608');
+  drawShard(ctx, 8, 30, 13, 22, '#ff7a2c', '#ffd67a', '#7c2808');
+  drawShard(ctx, 36, 26, 16, 28, '#ffd24e', '#fffbe0', '#8a3608');
+  drawShard(ctx, 42, 8, 10, 18, '#ff962e', '#ffe6a0', '#7c2808');
+  ctx.fillStyle = '#fff6c8';
+  for (let i = 0; i < 7; i++) ctx.fillRect(4 + Math.floor(rng() * 54), 4 + Math.floor(rng() * 54), 2, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeDemonBrickTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(3131, ['#3a1820', '#1e0c12'], 4);
+  ctx.fillStyle = '#4a1f29';
+  const rows = [0, 16, 32, 48];
+  rows.forEach((y, r) => {
+    const off = r % 2 === 0 ? 0 : 16;
+    for (let x = -16; x < 64; x += 32) {
+      ctx.fillStyle = '#431c26';
+      ctx.fillRect(x + off + 2, y + 2, 28, 12);
+      ctx.fillStyle = 'rgba(120, 56, 66, 0.55)';
+      ctx.fillRect(x + off + 2, y + 2, 28, 3);
+    }
+  });
+  ctx.fillStyle = 'rgba(255, 120, 60, 0.55)';
+  ctx.fillRect(0, 15, 64, 2);
+  ctx.fillRect(0, 47, 64, 2);
+  ctx.fillStyle = '#ffb24a';
+  ctx.fillRect(14, 31, 3, 3);
+  ctx.fillRect(46, 15, 3, 3);
+  speckle(ctx, rng, ['#2a1018', '#5a2a36'], 10, 0, 0, 64, 64, 2, 3);
+  finishTile(ctx);
+  return canvas;
+}
+
+function makeMagmaTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(3232, ['#ff7a22', '#ffb23e', '#ffd86a'], 10);
+  for (let i = 0; i < 9; i++) {
+    const x = Math.floor(rng() * 56);
+    const y = Math.floor(rng() * 56);
+    const r = 6 + Math.floor(rng() * 9);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, 'rgba(255, 246, 190, 0.95)');
+    g.addColorStop(0.5, 'rgba(255, 170, 54, 0.7)');
+    g.addColorStop(1, 'rgba(255, 90, 20, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  ctx.fillStyle = 'rgba(90, 26, 10, 0.55)';
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.ellipse(8 + Math.floor(rng() * 48), 8 + Math.floor(rng() * 48), 8 + rng() * 6, 3 + rng() * 3, rng() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return canvas;
+}
+
+function makeWaterTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(3333, ['#1c5680', '#246694', '#184a70'], 14);
+  ctx.strokeStyle = 'rgba(150, 230, 255, 0.5)';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 4; i++) {
+    const y = 10 + i * 14;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.quadraticCurveTo(16, y - 5, 32, y);
+    ctx.quadraticCurveTo(48, y + 5, 64, y);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(190, 244, 255, 0.55)';
+  for (let i = 0; i < 10; i++) ctx.fillRect(4 + Math.floor(rng() * 56), 4 + Math.floor(rng() * 54), 3, 2);
+  return canvas;
+}
+
 export interface TileTextureSet {
   tiles: Partial<Record<Tile, THREE.CanvasTexture>>;
   campfire: THREE.CanvasTexture;
@@ -550,6 +1028,29 @@ export function getTileTextureSet(bloom: boolean): TileTextureSet {
       [Tile.Log]: toTex(makeLogTile()),
       [Tile.Leaves]: toTex(makeLeavesTile(bloom)),
       [Tile.Plank]: toTex(makePlankTile()),
+      [Tile.Sand]: toTex(makeSandTile()),
+      [Tile.Sandstone]: toTex(makeSandstoneTile()),
+      [Tile.Obsidian]: toTex(makeObsidianTile()),
+      [Tile.FireOre]: toTex(makeFireOreTile()),
+      [Tile.Snow]: toTex(makeSnowTile()),
+      [Tile.Ice]: toTex(makeIceTile()),
+      [Tile.Froststone]: toTex(makeFroststoneTile()),
+      [Tile.FrostOre]: toTex(makeFrostOreTile()),
+      [Tile.Mycelium]: toTex(makeMyceliumTile()),
+      [Tile.MireStone]: toTex(makeMireStoneTile()),
+      [Tile.JungleOre]: toTex(makeJungleOreTile()),
+      [Tile.Voidstone]: toTex(makeVoidstoneTile()),
+      [Tile.CorruptedCrust]: toTex(makeCorruptedCrustTile()),
+      [Tile.CorruptionShard]: toTex(makeCorruptionShardTile()),
+      [Tile.SkyGrass]: toTex(makeSkyGrassTile()),
+      [Tile.SkyStone]: toTex(makeSkyStoneTile()),
+      [Tile.StarMetal]: toTex(makeStarMetalTile()),
+      [Tile.AbyssalOre]: toTex(makeAbyssalOreTile()),
+      [Tile.Corestone]: toTex(makeCorestoneTile()),
+      [Tile.IgnisOre]: toTex(makeIgnisOreTile()),
+      [Tile.DemonBrick]: toTex(makeDemonBrickTile()),
+      [Tile.Magma]: toTex(makeMagmaTile()),
+      [Tile.Water]: toTex(makeWaterTile()),
     },
     campfire: toTex(makeCampfireSprite()),
   };

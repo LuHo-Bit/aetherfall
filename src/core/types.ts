@@ -1,6 +1,18 @@
 // Shared types, constants and lookup tables for Aetherfall.
-export const WORLD_W = 112;
-export const WORLD_H = 48;
+// The world keeps the original Verdant Expanse on the west (cols 0-111) and adds four surface biomes to the east.
+// Vertically it keeps the original surface rows and adds the Zenith sky above them and the Caverns and Core below.
+export const WORLD_W = 512;
+export const WORLD_H = 128;
+// Sizes of the first (Verdant-only) world, used to migrate older saves and keep its generation identical.
+export const LEGACY_WORLD_W = 112;
+export const LEGACY_WORLD_H = 48;
+// Zenith sky: rows 0..17. Surface islands float in rows 4..11.
+export const ZENITH_ROWS = 18;
+export const ZENITH_LOW_GRAVITY_Y = WORLD_H - 12;
+export const ARENA_SKY_Y = 118; // top of the Verdant sky island floating above the boss arena (row 10)
+// Depth strata below the surface.
+export const CAVERN_TOP_ROW = 58;
+export const CORE_TOP_ROW = 92;
 
 export const CAMP_SURFACE_ROW = 22;
 export const ARENA_SURFACE_ROW = 23;
@@ -19,7 +31,7 @@ export const BOSS_NAME = 'Overgrown Warden';
 export const BOSS_MAX_HP = 2500;
 
 export const SAVE_KEY = 'aetherfall-save-v2';
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export const RECIPE = { gears: 10, wood: 50, fallenStars: 1 } as const;
 
@@ -38,9 +50,38 @@ export enum Tile {
   Campfire = 11,
   Chest = 12,
   Treasure = 13,
+  // Scorched Sands
+  Sand = 14,
+  Sandstone = 15,
+  Obsidian = 16,
+  FireOre = 17,
+  // Frostbound Peaks
+  Snow = 18,
+  Ice = 19,
+  Froststone = 20,
+  FrostOre = 21,
+  // Fungal Mire
+  Mycelium = 22,
+  MireStone = 23,
+  JungleOre = 24,
+  // Astral Scar
+  Voidstone = 25,
+  CorruptedCrust = 26,
+  CorruptionShard = 27,
+  // Zenith sky islands
+  SkyGrass = 28,
+  SkyStone = 29,
+  StarMetal = 30,
+  // Caverns and Core
+  AbyssalOre = 31,
+  Corestone = 32,
+  IgnisOre = 33,
+  DemonBrick = 34,
+  Magma = 35,
+  Water = 36,
 }
 
-export const TILE_COUNT = 14;
+export const TILE_COUNT = 37;
 
 export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Air]: 'Air',
@@ -57,6 +98,29 @@ export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Campfire]: 'Campfire',
   [Tile.Chest]: 'Storage Chest',
   [Tile.Treasure]: 'Treasure Chest',
+  [Tile.Sand]: 'Sand',
+  [Tile.Sandstone]: 'Sandstone',
+  [Tile.Obsidian]: 'Obsidian',
+  [Tile.FireOre]: 'Fire Ore',
+  [Tile.Snow]: 'Snow',
+  [Tile.Ice]: 'Ice',
+  [Tile.Froststone]: 'Froststone',
+  [Tile.FrostOre]: 'Frost Ore',
+  [Tile.Mycelium]: 'Mycelium',
+  [Tile.MireStone]: 'Mire Stone',
+  [Tile.JungleOre]: 'Jungle Ore',
+  [Tile.Voidstone]: 'Voidstone',
+  [Tile.CorruptedCrust]: 'Astral Crust',
+  [Tile.CorruptionShard]: 'Corruption Shard',
+  [Tile.SkyGrass]: 'Sky Grass',
+  [Tile.SkyStone]: 'Skystone',
+  [Tile.StarMetal]: 'Star Metal',
+  [Tile.AbyssalOre]: 'Abyssal Ore',
+  [Tile.Corestone]: 'Corestone',
+  [Tile.IgnisOre]: 'Ignis Ore',
+  [Tile.DemonBrick]: 'Demon Brick',
+  [Tile.Magma]: 'Magma',
+  [Tile.Water]: 'Water',
 };
 
 // Minimum pickaxe power needed to break a tile. Pickaxe power = 2 + upgrade level.
@@ -75,16 +139,42 @@ export const TILE_HARDNESS: Record<Tile, number> = {
   [Tile.Campfire]: 0,
   [Tile.Chest]: 0,
   [Tile.Treasure]: 99,
+  [Tile.Sand]: 0,
+  [Tile.Sandstone]: 1,
+  [Tile.Obsidian]: 3,
+  [Tile.FireOre]: 2,
+  [Tile.Snow]: 0,
+  [Tile.Ice]: 1,
+  [Tile.Froststone]: 1,
+  [Tile.FrostOre]: 2,
+  [Tile.Mycelium]: 0,
+  [Tile.MireStone]: 1,
+  [Tile.JungleOre]: 2,
+  [Tile.Voidstone]: 2,
+  [Tile.CorruptedCrust]: 0,
+  [Tile.CorruptionShard]: 2,
+  [Tile.SkyGrass]: 0,
+  [Tile.SkyStone]: 1,
+  [Tile.StarMetal]: 3,
+  [Tile.AbyssalOre]: 3,
+  [Tile.Corestone]: 2,
+  [Tile.IgnisOre]: 4,
+  [Tile.DemonBrick]: 3,
+  [Tile.Magma]: 99,
+  [Tile.Water]: 99,
 };
 
-// Plank is a one-way platform; Campfire, Chest and Treasure are non-solid objects.
-export const SOLID_TILES: boolean[] = [
-  false, true, true, true, true, true, true, true, true, true, false, false, false, false,
+// Tiles that do not block movement. Plank is a one-way platform; liquid and hazard tiles are non-solid too.
+const NON_SOLID_TILES: Tile[] = [
+  Tile.Air, Tile.Plank, Tile.Campfire, Tile.Chest, Tile.Treasure, Tile.Magma, Tile.Water,
 ];
+export const SOLID_TILES: boolean[] = Array.from({ length: TILE_COUNT }, (_, i) => !NON_SOLID_TILES.includes(i as Tile));
+export const PLATFORM_TILES: boolean[] = Array.from({ length: TILE_COUNT }, (_, i) => i === Tile.Plank);
 
-export const PLATFORM_TILES: boolean[] = [
-  false, false, false, false, false, false, false, false, false, false, true, false, false, false,
-];
+// Air, treasure chests and the two liquids can never be broken with the pickaxe.
+export function isUnbreakableTile(t: Tile): boolean {
+  return t === Tile.Air || t === Tile.Treasure || t === Tile.Magma || t === Tile.Water;
+}
 
 export type StatKey = 'damagePct' | 'speedPct' | 'critPct' | 'movePct' | 'lifeFlat' | 'miningPct';
 
@@ -136,6 +226,13 @@ export interface Resources {
   glowherb: number;
   embercap: number;
   aetherDust: number;
+  fireOre: number;
+  frostOre: number;
+  jungleOre: number;
+  corruptionShards: number;
+  starMetal: number;
+  abyssalOre: number;
+  ignisOre: number;
 }
 
 // Everything that travels in the backpack (gold, stones and orbs are wallet currencies).

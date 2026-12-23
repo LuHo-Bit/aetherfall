@@ -7,10 +7,13 @@ import {
   Tile, TILE_NAMES, TILE_HARDNESS, WORLD_W, WORLD_H,
   SPAWN_X, SPAWN_Y, ALTAR_X, ARENA_GROUND_Y, ARENA_LEFT, ARENA_RIGHT, RECIPE,
   HOTBAR_SIZE, HOTBAR_ITEMS, HOTBAR_TOOLS, HOTBAR_RESOURCE, RESOURCE_HOTBAR, createDefaultHotbar, hotbarKeyLabel,
-  POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW,
-  clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber,
+  POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
+  clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
   type SaveData, type HotbarSlot, type OrbCounts, type ItemKey, type ChestSave,
 } from './core/types';
+import {
+  BIOMES, biomeAtCol, biomeById, isZenithPosition, type BiomeId, type DepthBand, type EnemyVariantId, type HazardKind,
+} from './world/biomes';
 import {
   createDefaultSave, normalizeLoadedSave, computeSwordStats, computePickaxeStats,
   addMasteryXp, applyOrb as applyOrbToItem,
@@ -30,7 +33,8 @@ import { Boss, type BossHooks } from './entities/boss';
 import {
   createStarPickups, updateStarPickups, removeStarPickups, createSanctuaryProps, createAltarProp,
   createTombstone, createGatherNodes, updateGatherNodeVisuals, createWorkstations,
-  type StarPickup, type AltarProp, type GatherNode, type Workstations,
+  createSkyGateProps, updateSkyGateVisuals,
+  type StarPickup, type AltarProp, type GatherNode, type Workstations, type SkyGateProp,
 } from './world/props';
 import { makeTextSprite } from './world/textures';
 import { UI, type VictoryData } from './ui/ui';
@@ -117,9 +121,9 @@ export class Game {
   private halfW = 13.5;
   private halfH = 7.6;
   private camX = SPAWN_X;
-  private camY = 28;
+  private camY = SPAWN_Y + 2;
   currentCamX = SPAWN_X;
-  currentCamY = 28;
+  currentCamY = SPAWN_Y + 2;
   private snapCameraNext = false;
   private shakeAmount = 0;
 
@@ -149,6 +153,20 @@ export class Game {
   private workshopDirty = false;
   private chromaOn = false;
   private lastZone: Zone = 'sanctuary';
+  // Area tracking (band x biome), area banners, Sky Gate props and surface hazards.
+  private areaBiome: BiomeId = 'verdant';
+  private areaBand: DepthBand = 'surface';
+  private bannerKey = '';
+  private bannerPending = '';
+  private bannerTime = 0;
+  private skyGateProps: SkyGateProp[] = [];
+  private hazardKind: HazardKind | null = null;
+  private hazardCooldown = 12;
+  private hazardTimeLeft = 0;
+  private hazardWindDir = 1;
+  private hazardDamageTimer = 0;
+  private hazardFxTimer = 0;
+  private gravityWell: { x: number; y: number } | null = null;
   private titleHintTimer = 0;
   private tombstone: { group: THREE.Group; x: number; y: number; gold: number; orbs: OrbCounts } | null = null;
   private altarProp: AltarProp;
@@ -184,13 +202,13 @@ export class Game {
     sun.position.set(36, 60, 42);
     this.scene.add(sun);
     const campLight = new THREE.PointLight('#ffab5a', 34, 15, 2);
-    campLight.position.set(14.5, 27.4, 3.4);
+    campLight.position.set(14.5, SPAWN_Y + 1.4, 3.4);
     this.scene.add(campLight);
     const sanctuaryLight = new THREE.PointLight('#68dcff', 16, 14, 2);
-    sanctuaryLight.position.set(12.2, 29.4, 4);
+    sanctuaryLight.position.set(12.2, SPAWN_Y + 3.4, 4);
     this.scene.add(sanctuaryLight);
     const arenaLight = new THREE.PointLight('#62e6ff', 26, 24, 2);
-    arenaLight.position.set(ALTAR_X, 31.5, 5);
+    arenaLight.position.set(ALTAR_X, ARENA_GROUND_Y + 6.5, 5);
     this.scene.add(arenaLight);
 
     // Core systems
@@ -200,6 +218,7 @@ export class Game {
     this.background = new Background(this.scene);
     const loadedBloom = !!loaded && (loaded.flags.bloom || loaded.flags.wardenDefeated);
     this.world = new World(this.scene, loaded?.tileDiff ?? [], loadedBloom);
+    this.background.setBiome(loadedBloom ? 'verdantBloom' : 'verdant', 0, true);
     this.background.setMood(loadedBloom);
     this.player = new Player(this.scene, this.audio, this.fx);
     this.player.bindWorld(this.world);
@@ -211,6 +230,7 @@ export class Game {
     this.elaraOrbs = sanctuary.elaraOrbs;
     this.altarProp = createAltarProp(this.scene, loadedBloom);
     this.gatherNodes = createGatherNodes(this.scene, this.world);
+    this.skyGateProps = createSkyGateProps(this.scene, this.world);
     this.workstations = createWorkstations(this.scene);
 
     // Aegis Flask shield hook: absorbs one hit, then recharges.
@@ -234,7 +254,7 @@ export class Game {
       fx: this.fx,
       audio: this.audio,
       player: this.player,
-      onEnemyKilled: (kind, x, y, crit) => this.onEnemyKilled(kind, x, y, crit),
+      onEnemyKilled: (kind, x, y, crit, variant) => this.onEnemyKilled(kind, x, y, crit, variant),
       spawnProjectile: (kind, x, y, vx, vy) => this.projectiles.spawn(kind, x, y, vx, vy),
     };
 
@@ -314,18 +334,120 @@ export class Game {
 
   getRegionLabel(): string {
     const p = this.player;
-    const col = clamp(Math.floor(p.x), 0, WORLD_W - 1);
-    const surf = this.world.surfaceRows[col] ?? CAMP_SURFACE_ROW;
-    // Inside the open cave mouth, the top ledge already counts as caverns.
-    const inMouth = col >= CAVE_SHAFT_COLS[0] && col <= CAVE_SHAFT_COLS[CAVE_SHAFT_COLS.length - 1];
-    const caveDepth = inMouth ? 1.5 : 4.5;
-    if (p.x > 29.5 && p.x < 69.5 && p.y < rowTopY(surf) - caveDepth) {
-      return this.state.flags.bloom ? 'Glimmering Caverns' : 'Valley Caverns';
+    const band = this.areaBand;
+    if (band === 'zenith') return 'The Zenith';
+    if (band === 'core') return 'The Core';
+    const b = biomeById(this.areaBiome);
+    if (band === 'caverns') return b.cavernName;
+    if (band === 'underground') {
+      if (this.areaBiome === 'verdant' && p.x > 29.5 && p.x < 69.5) {
+        return this.state.flags.bloom ? 'Glimmering Caverns' : 'Valley Caverns';
+      }
+      return b.undergroundName;
     }
-    const z = this.zoneFor(p.x);
-    if (z === 'arena') return 'Warden\'s Arena';
-    if (z === 'wilds') return this.state.flags.bloom ? 'Blooming Wilds' : 'Verdant Wilds';
-    return 'Sanctuary';
+    // Surface band.
+    if (this.areaBiome === 'verdant') {
+      const z = this.zoneFor(p.x);
+      if (z === 'arena') return 'Warden\'s Arena';
+      if (z === 'wilds') return this.state.flags.bloom ? 'Blooming Wilds' : 'Verdant Wilds';
+      return 'Sanctuary';
+    }
+    return b.name;
+  }
+
+  // Depth band and biome of a world position. The Zenith starts above the low-gravity line (but not
+  // in the boss arena's airspace below the island over it), rows 92+ are the Core, rows 58-91 the
+  // Caverns, rows below the local surface row + 4 the Underground, and everything else is the Surface.
+  private computeArea(x: number, y: number): { biome: BiomeId; band: DepthBand } {
+    const col = clamp(Math.floor(x), 0, WORLD_W - 1);
+    const biome = biomeAtCol(col).id;
+    const row = yToRow(clamp(y, 0, WORLD_H - 0.01));
+    const surfRow = this.world.surfaceRows[col] ?? CAMP_SURFACE_ROW;
+    let band: DepthBand;
+    if (isZenithPosition(x, y)) band = 'zenith';
+    else if (row >= CORE_TOP_ROW) band = 'core';
+    else if (row >= CAVERN_TOP_ROW) band = 'caverns';
+    else if (row > surfRow + 4) band = 'underground';
+    else band = 'surface';
+    return { biome, band };
+  }
+
+  // Verdant's surface keeps its old zone banners; every other area has its own key.
+  private areaBannerKey(band: DepthBand, biome: BiomeId, x: number): string {
+    if (band === 'surface' && biome === 'verdant') return `zone:${this.zoneFor(x)}`;
+    return `${band}:${biome}`;
+  }
+
+  private applyAreaEnvironment(): void {
+    const bloom = this.state.flags.bloom;
+    if (this.areaBand === 'zenith') {
+      this.background.setBiome('zenith', 0);
+      this.background.setMood(false);
+      return;
+    }
+    if (this.areaBand === 'core') {
+      this.background.setBiome('core', 1);
+      this.background.setMood(false);
+      return;
+    }
+    const depth = this.areaBand === 'surface' ? 0 : this.areaBand === 'underground' ? 0.4 : 0.8;
+    if (this.areaBiome === 'verdant') {
+      this.background.setBiome(bloom ? 'verdantBloom' : 'verdant', depth);
+      this.background.setMood(bloom);
+    } else {
+      this.background.setBiome(this.areaBiome, depth);
+      this.background.setMood(false);
+    }
+  }
+
+  private showAreaBannerForArea(band: DepthBand, biome: BiomeId): void {
+    const b = biomeById(biome);
+    if (band === 'zenith') {
+      this.ui.showAreaBanner('THE ZENITH', 'ABOVE THE CLOUDS', `Floating islands over ${b.name} — low gravity; the Descent Rune returns you to the surface`);
+    } else if (band === 'core') {
+      this.ui.showAreaBanner('THE CORE', 'HEART OF THE WORLD', 'Ignis Ore, magma pools and Demon Brick halls guard the deepest vaults');
+    } else if (band === 'caverns') {
+      this.ui.showAreaBanner(b.cavernKicker, b.cavernName.toUpperCase(), 'Abyssal Ore and underground lakes fill the deep caverns — lost vaults hold treasure');
+    } else if (band === 'underground') {
+      this.ui.showAreaBanner(`${b.name.toUpperCase()} UNDERGROUND`, b.undergroundName.toUpperCase(), b.undergroundSub);
+    } else {
+      this.ui.showAreaBanner(b.banner.kicker, b.banner.title, b.banner.sub);
+    }
+  }
+
+  // Tracks the area every frame (for the region label and background palette) and debounces banner
+  // changes so a jump or a short fall does not flash a new area title.
+  private updateArea(dt: number, force = false): void {
+    const p = this.player;
+    const area = this.computeArea(p.x, p.y);
+    this.areaBiome = area.biome;
+    this.areaBand = area.band;
+    const key = this.areaBannerKey(area.band, area.biome, p.x);
+    const zoneKey = key.startsWith('zone:') ? this.zoneFor(p.x) : null;
+    if (zoneKey) this.lastZone = zoneKey;
+    if (key === this.bannerKey) {
+      this.bannerPending = '';
+      this.bannerTime = 0;
+      return;
+    }
+    const canBanner = !this.pendingVictory && !this.boss.isFightActive() && !p.dead && this.mode === 'playing';
+    if (!force) {
+      if (!canBanner) return;
+      if (this.bannerPending !== key) {
+        this.bannerPending = key;
+        this.bannerTime = 0;
+      }
+      this.bannerTime += dt;
+      if (this.bannerTime < 0.35) return;
+    }
+    this.bannerKey = key;
+    this.bannerPending = '';
+    this.bannerTime = 0;
+    this.applyAreaEnvironment();
+    if (canBanner || force) {
+      if (zoneKey) this.showZoneBanner(this.lastZone);
+      else this.showAreaBannerForArea(area.band, area.biome);
+    }
   }
 
   addShake(amount: number): void {
@@ -399,6 +521,7 @@ export class Game {
     this.respawnQueued = false;
     this.autosaveTimer = 0;
     this.wildRespawnTimer = 3;
+    this.resetHazards();
     this.hitstopTimer = 0;
     this.shakeAmount = 0;
     this.helpReturnMode = 'playing';
@@ -436,7 +559,7 @@ export class Game {
       this.player.reset(SPAWN_X, SPAWN_Y, 100);
     } else {
       const px = clamp(state.player.x, 1.5, WORLD_W - 1.5);
-      const py = clamp(state.player.y, 2, 44);
+      const py = clamp(state.player.y, 2, WORLD_H - 4);
       this.player.reset(px, py, Math.max(1, state.player.hp));
     }
     this.refreshPlayerStats(false);
@@ -465,6 +588,9 @@ export class Game {
     this.input.reset();
 
     window.clearTimeout(this.titleHintTimer);
+    // Set the area, background palette and the first banner for wherever the save resumes.
+    this.bannerKey = '';
+    this.updateArea(0, true);
     if (isNew) {
       this.ui.showAreaBanner('VERDANT EXPANSE', 'TWILIGHT OF THE SLUMBER', 'Where ancient machinery sleeps beneath the roots');
       this.titleHintTimer = window.setTimeout(() => {
@@ -472,8 +598,6 @@ export class Game {
           this.ui.toast('Kaelen and Elara wait in the sanctuary. Press B to forge, E to interact.', 'info', 4400);
         }
       }, 1500);
-    } else {
-      this.showZoneBanner(this.lastZone);
     }
   }
 
@@ -500,6 +624,10 @@ export class Game {
     this.fx.clear();
     this.world.reset(this.state.tileDiff, this.state.flags.bloom);
     this.player.bindWorld(this.world);
+    this.areaBiome = 'verdant';
+    this.areaBand = 'surface';
+    this.bannerKey = '';
+    this.background.setBiome(this.state.flags.bloom ? 'verdantBloom' : 'verdant', 0, true);
     this.background.setMood(this.state.flags.bloom);
     this.applyAltarVisual();
     if (this.state.flags.wardenDefeated) this.boss.setDefeated(); else this.boss.resetDormant();
@@ -610,7 +738,7 @@ export class Game {
       this.setCameraView(16.4);
       const baseX = ALTAR_X - 0.19 * this.halfW * 2;
       const tx = baseX + Math.sin(this.titleTime * 0.06) * 1.8;
-      const ty = 31.25 + Math.sin(this.titleTime * 0.1) * 0.3;
+      const ty = ARENA_GROUND_Y + 6.25 + Math.sin(this.titleTime * 0.1) * 0.3;
       this.camX = tx;
       this.camY = ty;
       this.currentCamX = tx;
@@ -628,10 +756,10 @@ export class Game {
     let targetX: number;
     if (this.halfW * 2 >= WORLD_W) targetX = WORLD_W / 2;
     else targetX = clamp(lookX, this.halfW, WORLD_W - this.halfW);
-    const inArena = p.x > ARENA_LEFT;
+    const inArena = p.x > ARENA_LEFT && p.x < ARENA_RIGHT;
     const fightOn = this.boss.isFightActive();
     let targetY = p.y + 2.0;
-    if (inArena) targetY = Math.max(p.y + (fightOn ? 4.8 : 3.5), 29.7);
+    if (inArena) targetY = Math.max(p.y + (fightOn ? 4.8 : 3.5), ARENA_GROUND_Y + 4.7);
 
     if (this.snapCameraNext) {
       this.camX = targetX;
@@ -670,6 +798,7 @@ export class Game {
   // ---------- Ambient props ----------
 
   private updateAmbientProps(dt: number): void {
+    updateSkyGateVisuals(this.skyGateProps, this.time);
     this.altarProp.crystal.rotation.y += dt * 1.25;
     this.altarProp.crystal.position.y = 1.85 + Math.sin(this.time * 2.0) * 0.11;
     this.altarProp.glowMat.opacity = 0.42 + 0.1 * Math.sin(this.time * 3.4);
@@ -718,8 +847,8 @@ export class Game {
     this.starPickups = createStarPickups(this.scene, this.world, this.state.collectedStars);
   }
 
-  private spawnEnemy(kind: EnemyKind, x: number, y: number): Enemy {
-    const e = new Enemy(this.scene, kind, x, y);
+  private spawnEnemy(kind: EnemyKind, x: number, y: number, variant: EnemyVariantId | null = null): Enemy {
+    const e = new Enemy(this.scene, kind, x, y, variant);
     this.enemies.push(e);
     return e;
   }
@@ -748,6 +877,17 @@ export class Game {
         this.spawnEnemy('bloomling', col + 0.5, rowTopY(row));
       }
     }
+    // One patrol of biome-coloured creatures in each of the four outer biomes.
+    const biomeKinds: EnemyKind[] = ['mossling', 'mossling', 'thornspitter', 'mossling', 'wisp', 'mossling', 'thornspitter', 'brambleback', 'mossling', 'wisp', 'mossling'];
+    for (const b of BIOMES) {
+      if (b.id === 'verdant') continue;
+      b.spawnCols.forEach((off, i) => {
+        const col = b.c0 + off;
+        const row = this.world.surfaceRows[col] ?? 22;
+        const kind = biomeKinds[i % biomeKinds.length];
+        this.spawnEnemy(kind, col + 0.5, rowTopY(row) + (kind === 'wisp' ? 2.0 : 0), b.id as EnemyVariantId);
+      });
+    }
     // Cave mini-boss: waits in the Deepstone Vault until defeated once.
     if (!this.state.flags.caveBossDefeated) {
       this.spawnEnemy('golem', CAVE_BOSS_SPAWN.x, rowTopY(CAVE_BOSS_SPAWN.floorRow));
@@ -758,23 +898,29 @@ export class Game {
   private updateWildRespawns(dt: number): void {
     const wild = this.enemies.filter((e) => e.alive && WILD_KINDS.includes(e.kind));
     const bloom = this.state.flags.bloom;
-    const target = bloom ? 12 : 10;
+    // The Verdant keeps 10 (14 in the Bloom); the four outer biomes add 44 more.
+    const target = bloom ? 58 : 54;
     if (wild.length >= target) {
       this.wildRespawnTimer = 5;
       return;
     }
     this.wildRespawnTimer -= dt;
     if (this.wildRespawnTimer > 0) return;
-    this.wildRespawnTimer = 6.5;
+    this.wildRespawnTimer = 3.2;
 
-    const open = WILD_SPAWN_COLS.filter((col) => {
+    // Respawns appear in the biome the player is standing in, wearing that biome's colours.
+    const biome = biomeAtCol(this.player.x);
+    const variant: EnemyVariantId | null = biome.id === 'verdant' ? null : (biome.id as EnemyVariantId);
+    const cols = biome.id === 'verdant' ? WILD_SPAWN_COLS : biome.spawnCols.map((o) => biome.c0 + o);
+    const open = cols.filter((col) => {
       const row = this.world.surfaceRows[col] ?? 22;
       const t = this.world.getTile(col, row);
-      if (t === Tile.Air || t === Tile.Log || t === Tile.Leaves || t === Tile.Campfire || t === Tile.Chest) return false;
+      if (t === Tile.Air || t === Tile.Log || t === Tile.Leaves || t === Tile.Campfire || t === Tile.Chest || t === Tile.Water) return false;
       const above = this.world.getTile(col, row - 1);
       if (above !== Tile.Air && above !== Tile.Plank) return false;
       const x = col + 0.5;
       if (Math.abs(x - this.player.x) < 8) return false;
+      if (this.world.skyGates.some((g) => Math.abs(g.col - col) <= 2)) return false;
       return !this.enemies.some((e) => e.alive && Math.abs(e.x - x) < 2.2);
     });
     if (open.length === 0) {
@@ -787,13 +933,13 @@ export class Game {
     const y = rowTopY(row);
     const roll = Math.random();
     let kind: EnemyKind;
-    if (bloom) {
+    if (bloom && biome.id === 'verdant') {
       kind = roll < 0.42 ? 'bloomling' : roll < 0.66 ? 'mossling' : roll < 0.79 ? 'thornspitter' : roll < 0.88 ? 'wisp' : 'brambleback';
     } else {
       kind = roll < 0.55 ? 'mossling' : roll < 0.75 ? 'thornspitter' : roll < 0.9 ? 'wisp' : 'brambleback';
     }
     const spawnY = kind === 'wisp' ? y + 2.1 : y + 0.02;
-    this.spawnEnemy(kind, x, spawnY);
+    this.spawnEnemy(kind, x, spawnY, variant);
     const palette: Record<string, { colors: string[]; ring: string }> = {
       mossling: { colors: ['#8df2bc', '#d6ffe6', '#ffffff'], ring: '#8df2bc' },
       bloomling: { colors: ['#ff8fd8', '#ffd0f0', '#ffffff'], ring: '#ff8fd6' },
@@ -801,9 +947,12 @@ export class Game {
       wisp: { colors: ['#c3a4ff', '#8ff7ff', '#ffffff'], ring: '#b28cff' },
       brambleback: { colors: ['#b0764a', '#9bd46a', '#ffffff'], ring: '#c98a5a' },
     };
+    const variantGlow: Record<string, string> = { desert: '#ffb056', snow: '#8fd8ff', mire: '#c08cff', astral: '#ff8ed8' };
     const pal = palette[kind];
-    this.fx.ring(x, spawnY + 0.5, pal.ring, 1.5, 0.4, 0.75);
-    this.fx.burst(x, spawnY + 0.5, { count: 8, colors: pal.colors, speed: 3, life: 0.4, size: 0.16, gravity: 2 });
+    const ring = variant ? variantGlow[variant] : pal.ring;
+    const colors = variant ? [variantGlow[variant], '#ffffff', '#dff6ff'] : pal.colors;
+    this.fx.ring(x, spawnY + 0.5, ring, 1.5, 0.4, 0.75);
+    this.fx.burst(x, spawnY + 0.5, { count: 8, colors, speed: 3, life: 0.4, size: 0.16, gravity: 2 });
   }
 
   // ---------- Wild gathering nodes (Glowherb & Ember Cap) ----------
@@ -843,11 +992,11 @@ export class Game {
   }
 
   private spawnDrones(x: number, y: number, count: number): void {
-    const baseY = clamp(y + 1.3, ARENA_GROUND_Y + 2.2, 36.0);
+    const baseY = clamp(y + 1.3, ARENA_GROUND_Y + 2.2, ARENA_GROUND_Y + 10.0);
     for (let i = 0; i < count; i++) {
       const dx = (i - (count - 1) / 2) * 2.1;
       const sx = clamp(x + dx, ARENA_LEFT + 2.2, ARENA_RIGHT - 2.2);
-      const sy = clamp(baseY + (i % 2 === 0 ? 0 : 0.8), ARENA_GROUND_Y + 2.0, 36.5);
+      const sy = clamp(baseY + (i % 2 === 0 ? 0 : 0.8), ARENA_GROUND_Y + 2.0, ARENA_GROUND_Y + 10.5);
       this.spawnEnemy('drone', sx, sy);
       this.fx.ring(sx, sy, '#8cff8f', 1.7, 0.4, 0.8);
       this.fx.burst(sx, sy, { count: 10, colors: ['#8cff8f', '#d6ffb0', '#ffffff'], speed: 4, life: 0.4, size: 0.18 });
@@ -1110,6 +1259,16 @@ export class Game {
       else if (p.x > lockR) { p.x = lockR; if (p.vx > 0) p.vx = 0; }
     }
 
+    // Magma burns on contact (i-frames set the rate); surface hazards run on their own timers.
+    if (!p.dead && control && (this.world.isMagmaAt(p.x, p.y + 0.3) || this.world.isMagmaAt(p.x, p.centerY))) {
+      const res = p.takeDamage(10, p.x);
+      if (res === 'hit' || res === 'dead') {
+        this.fx.burst(p.x, p.y + 0.4, { count: 10, colors: ['#ffb14a', '#ff6a2a', '#ffffff'], speed: 5, life: 0.5, size: 0.18, gravity: -2 });
+        this.ui.toast('The magma sears you! Get out of the pool.', 'danger', 1700);
+      }
+    }
+    this.updateHazards(dt, control);
+
     if (p.dead && !this.pendingVictory) {
       this.handlePlayerDeath();
       return;
@@ -1190,14 +1349,8 @@ export class Game {
     this.world.update(this.time);
     this.fx.update(dt);
 
-    // Zone banners
-    if (!this.pendingVictory && !this.boss.isFightActive() && !p.dead) {
-      const z = this.zoneFor(p.x);
-      if (z !== this.lastZone) {
-        this.lastZone = z;
-        this.showZoneBanner(z);
-      }
-    }
+    // Area tracking: region label, background palette and area banners.
+    this.updateArea(dt);
 
     // Blossom world tint
     this.setChromaState(state.flags.bloom || (this.boss.isFightActive() && this.boss.phase >= 3));
@@ -1298,6 +1451,26 @@ export class Game {
     if (treasure) {
       out.push({ d: Math.hypot(p.x - treasure.x, p.y + 0.4 - treasure.y), prompt: { key: 'E', text: 'Open Treasure Chest' }, run: () => this.openTreasure(treasure.col, treasure.row) });
     }
+    // Sky Gates (surface to Zenith) and Descent Runes (Zenith to surface), one pair per biome.
+    const here = this.computeArea(p.x, p.y);
+    for (const g of this.world.skyGates) {
+      const dx = Math.abs(p.x - (g.col + 0.5));
+      if (here.band === 'surface' && dx < 1.6 && Math.abs(p.y - rowTopY(this.world.surfaceRows[g.col])) < 3.2) {
+        out.push({
+          d: dx + 0.4,
+          prompt: { key: 'E', text: `Sky Gate — ascend to the Zenith above ${biomeById(g.biome).name}` },
+          run: () => this.useSkyGate(g.col, true),
+        });
+      }
+      const rdx = Math.abs(p.x - (g.landingCol + 0.5));
+      if (here.band === 'zenith' && rdx < 1.8 && Math.abs(p.y - rowTopY(g.landingRow)) < 2.6) {
+        out.push({
+          d: rdx + 0.4,
+          prompt: { key: 'E', text: 'Descent Rune — return to the surface' },
+          run: () => this.useSkyGate(g.col, false),
+        });
+      }
+    }
     out.sort((a, b) => a.d - b.d);
     return out;
   }
@@ -1314,6 +1487,9 @@ export class Game {
       const tile = this.world.getTile(col, row);
       if (tile === Tile.Air) return null;
       if (tile === Tile.Treasure) return { x: mx, y: my, text: TILE_NAMES[tile], hard: 'Press E to open', blocked: false };
+      if (isUnbreakableTile(tile)) {
+        return { x: mx, y: my, text: TILE_NAMES[tile], hard: tile === Tile.Magma ? 'Too hot to mine' : 'Cannot be mined', blocked: true };
+      }
       const stats = computePickaxeStats(this.state.pickaxe);
       const hard = TILE_HARDNESS[tile] ?? 0;
       const tooHard = stats.power < hard;
@@ -1355,6 +1531,143 @@ export class Game {
       } else {
         this.ui.showAreaBanner("WARDEN'S ARENA", 'THE SLEEPING ALTAR', 'Something ancient sleeps here. Forge the Awakening first');
       }
+    }
+  }
+
+  // ---------- Sky Gates & surface hazards ----------
+
+  private resetHazards(): void {
+    this.hazardKind = null;
+    this.hazardTimeLeft = 0;
+    this.hazardCooldown = 12;
+    this.hazardDamageTimer = 0;
+    this.hazardFxTimer = 0;
+    this.gravityWell = null;
+  }
+
+  // Teleports between a surface Sky Gate and its Zenith landing island (Descent Rune returns).
+  private useSkyGate(col: number, ascend: boolean): void {
+    const g = this.world.skyGates.find((s) => s.col === col);
+    if (!g) return;
+    const p = this.player;
+    const fromX = p.x, fromY = p.y + 0.45;
+    // Ascend to the Descent Rune on the gate island; descend to the Sky Gate on the surface.
+    const toX = ascend ? g.landingCol + 0.5 : g.col + 0.5;
+    const toY = ascend ? rowTopY(g.landingRow) + 0.02 : rowTopY(this.world.surfaceRows[g.col]) + 0.02;
+    this.fx.ring(fromX, fromY, '#7ff7ff', 2.4, 0.5, 0.9);
+    this.fx.burst(fromX, fromY, { count: 18, colors: ['#7ff7ff', '#c7ffff', '#ffffff'], speed: 5, life: 0.55, size: 0.2, gravity: -2 });
+    p.x = toX;
+    p.y = toY;
+    p.vx = 0;
+    p.vy = 0;
+    p.grounded = false;
+    p.invuln = Math.max(p.invuln, 0.9);
+    const ring = ascend ? '#bfe0ff' : '#ffd36b';
+    this.fx.ring(toX, toY + 0.45, ring, 2.4, 0.55, 0.9);
+    this.fx.ring(toX, toY + 0.45, '#ffffff', 1.4, 0.4, 0.8);
+    this.fx.burst(toX, toY + 0.5, { count: 20, colors: [ring, '#ffffff', '#dff6ff'], speed: 5.5, life: 0.6, size: 0.2, gravity: -1.6 });
+    this.audio.sfx('teleport');
+    this.snapCameraNext = true;
+    this.bannerKey = '';
+    this.updateArea(0, true);
+    const name = biomeById(g.biome).name;
+    this.ui.toast(ascend
+      ? `Sky Gate — you ascend to the Zenith above ${name}. Low gravity; step on the Descent Rune to return.`
+      : 'Descent Rune — you return to the surface.', 'info', 3400);
+    this.saveGame(false);
+  }
+
+  // Outer-biome weather: Glass Storm and Toxic Spores hurt when exposed, the Blizzard shoves,
+  // and the Astral Scar opens a Gravity Well that drags the player toward it.
+  private updateHazards(dt: number, control: boolean): void {
+    const p = this.player;
+    const area = this.computeArea(p.x, p.y);
+    const b = biomeById(area.biome);
+    const eligible = area.band === 'surface' && b.hazard !== null && control && !p.dead && !this.boss.isFightActive();
+    if (!eligible) {
+      if (this.hazardTimeLeft > 0) {
+        this.hazardTimeLeft = 0;
+        this.hazardKind = null;
+        this.gravityWell = null;
+      }
+      // A short rest before the next storm when the player comes back up to the surface.
+      this.hazardCooldown = Math.max(this.hazardCooldown, 7);
+      return;
+    }
+    const kind = b.hazard as HazardKind;
+    if (this.hazardTimeLeft <= 0) {
+      this.hazardCooldown -= dt;
+      if (this.hazardCooldown <= 0) {
+        this.hazardKind = kind;
+        this.hazardTimeLeft = 5.5;
+        this.hazardCooldown = 24 + Math.random() * 12;
+        this.hazardDamageTimer = 0.7;
+        this.hazardFxTimer = 0;
+        this.hazardWindDir = Math.random() < 0.5 ? 1 : -1;
+        if (kind === 'gravity') {
+          const side = p.facing > 0 ? 1 : -1;
+          this.gravityWell = { x: p.x + side * (2.6 + Math.random() * 1.8), y: p.y + 3.4 };
+          this.fx.ring(this.gravityWell.x, this.gravityWell.y, '#ff8cec', 3.4, 0.75, 0.9);
+          this.audio.sfx('teleport');
+        } else if (kind === 'blizzard') {
+          this.audio.sfx('dash');
+        } else {
+          this.audio.sfx('hit');
+        }
+        this.ui.toast(b.hazardToast, 'danger', 3400);
+      }
+      return;
+    }
+    this.hazardTimeLeft -= dt;
+    if (this.hazardTimeLeft <= 0) {
+      this.hazardKind = null;
+      this.gravityWell = null;
+    }
+    const col = clamp(Math.floor(p.x), 0, WORLD_W - 1);
+    const row = yToRow(p.y + 0.9);
+    const sheltered = this.world.hasRoof(col, row, 6);
+    this.hazardFxTimer -= dt;
+    const emit = this.hazardFxTimer <= 0;
+    if (emit) this.hazardFxTimer = kind === 'blizzard' ? 0.05 : 0.09;
+    if (kind === 'sandstorm') {
+      if (emit) this.fx.trail(p.x - this.hazardWindDir * (1.5 + Math.random() * 3), p.y + Math.random() * 1.8, '#ffc46b', 0.2, 0.45);
+      this.hazardDamageTimer -= dt;
+      if (this.hazardDamageTimer <= 0 && !sheltered) {
+        this.hazardDamageTimer = 0.6;
+        const res = p.takeDamage(3, p.x + this.hazardWindDir);
+        if (res === 'hit') this.fx.number(p.x, p.y + 1.3, 'Glass Storm', '#ffc46b', 0.32);
+      }
+    } else if (kind === 'spores') {
+      if (emit) this.fx.trail(p.x + (Math.random() - 0.5) * 3, p.y + Math.random() * 1.8, '#9fe85a', 0.22, 0.5);
+      this.hazardDamageTimer -= dt;
+      if (this.hazardDamageTimer <= 0 && !sheltered) {
+        this.hazardDamageTimer = 0.6;
+        const res = p.takeDamage(3, p.x);
+        if (res === 'hit') this.fx.number(p.x, p.y + 1.3, 'Toxic Spores', '#9fe85a', 0.32);
+      }
+    } else if (kind === 'blizzard') {
+      // The gale slides the player sideways: a light drift on rock, a strong shove on slick ice.
+      // A direct slide (not a velocity push) keeps it steady against ground friction; solid walls stop it.
+      const ice = this.world.isSlipperyAt(p.x, p.y);
+      const push = sheltered ? 0.3 : 1;
+      const slide = this.hazardWindDir * (ice ? 5.5 : 1.6) * push * dt;
+      const nx = p.x + slide;
+      if (!this.world.solidRect(nx - p.hw, p.y + 0.05, p.hw * 2, p.h - 0.1)) {
+        p.x = clamp(nx, 1.25, WORLD_W - 1.25);
+      }
+      if (emit) this.fx.trail(p.x - this.hazardWindDir * (2 + Math.random() * 3), p.y + Math.random() * 2, '#dff2ff', 0.18, 0.4);
+    } else if (kind === 'gravity' && this.gravityWell) {
+      const g = this.gravityWell;
+      const dx = g.x - p.x;
+      const dy = g.y - p.centerY;
+      const d = Math.hypot(dx, dy);
+      if (d > 0.6 && d < 9.5) {
+        // Strong enough to overcome ground friction near the well, so it visibly drags and lifts the player.
+        const pull = 1 - d / 9.5;
+        p.vx = clamp(p.vx + (dx / d) * 190 * pull * dt, -13, 13);
+        p.vy = clamp(p.vy + (dy / d) * 110 * pull * dt, -14, 11);
+      }
+      if (emit) this.fx.trail(g.x + (Math.random() - 0.5) * 2.2, g.y + (Math.random() - 0.5) * 2.2, '#ff8cec', 0.24, 0.45);
     }
   }
 
@@ -1529,6 +1842,28 @@ export class Game {
       case Tile.Campfire: return ['#ffb14a', '#ff8533', '#ffe6a6'];
       case Tile.Chest: return ['#f0b56a', '#8a5a38', '#ffe6a6'];
       case Tile.Treasure: return ['#ffd36b', '#ffb14a', '#fff3c4'];
+      case Tile.Sand: return ['#e8c47a', '#c99a52', '#fff0c4'];
+      case Tile.Sandstone: return ['#c98f4a', '#9a6a32', '#f0c07a'];
+      case Tile.Obsidian: return ['#2a2438', '#17121f', '#6a5a8c'];
+      case Tile.Snow: return ['#eef6ff', '#c9dcf0', '#ffffff'];
+      case Tile.Ice: return ['#bfeaff', '#7fc8e8', '#ffffff'];
+      case Tile.Froststone: return ['#5f7f9c', '#40597a', '#a8c8e0'];
+      case Tile.Mycelium: return ['#8a5cc0', '#5f3a8c', '#c9a0ff'];
+      case Tile.MireStone: return ['#4f6a4a', '#354a36', '#8aa882'];
+      case Tile.Voidstone: return ['#3a2f5c', '#241c40', '#8a78d8'];
+      case Tile.CorruptedCrust: return ['#5c2c6a', '#3a1c48', '#b06ad8'];
+      case Tile.SkyGrass: return ['#8fe8c8', '#5fc0a8', '#d8fff0'];
+      case Tile.SkyStone: return ['#7a9ac0', '#54749c', '#c0dcf5'];
+      case Tile.DemonBrick: return ['#5a2a2c', '#3a1a1e', '#a04a3a'];
+      case Tile.Magma: return ['#ffb14a', '#ff6a2a', '#fff0b0'];
+      case Tile.Water: return ['#5fb8e8', '#8fd8ff', '#ffffff'];
+      case Tile.FireOre: return ['#ff8a2a', '#ffb056', '#ffe0a0'];
+      case Tile.FrostOre: return ['#7fd0f5', '#b8ecff', '#ffffff'];
+      case Tile.JungleOre: return ['#8fe05a', '#c8f590', '#f0ffd0'];
+      case Tile.CorruptionShard: return ['#ff6ee0', '#ff9ee8', '#ffe0ff'];
+      case Tile.StarMetal: return ['#ffd36b', '#ffe9a8', '#fffbe0'];
+      case Tile.AbyssalOre: return ['#7a8cff', '#aab6ff', '#e0e6ff'];
+      case Tile.IgnisOre: return ['#ff7e3a', '#ffb06a', '#fff0c0'];
       default: return ['#ffffff'];
     }
   }
@@ -1577,7 +1912,7 @@ export class Game {
     const canBreak = (c: number, r: number, maxDist: number): Tile | null => {
       if (!this.world.isInside(c, r) || !inReach(c, r, maxDist)) return null;
       const t = this.world.getTile(c, r);
-      if (t === Tile.Air || t === Tile.Treasure) return null;
+      if (t === Tile.Air || isUnbreakableTile(t)) return null;
       if (stats.power < (TILE_HARDNESS[t] ?? 0)) return null;
       return t;
     };
@@ -1585,7 +1920,7 @@ export class Game {
     const first = canBreak(col, row, 5.8);
     if (!first) {
       const t = this.world.getTile(col, row);
-      if (t !== Tile.Air && t !== Tile.Treasure && inReach(col, row, 5.8) && stats.power < (TILE_HARDNESS[t] ?? 0)) {
+      if (t !== Tile.Air && !isUnbreakableTile(t) && inReach(col, row, 5.8) && stats.power < (TILE_HARDNESS[t] ?? 0)) {
         this.fx.number(col + 0.5, rowCenterY(row) + 0.2, 'TOO HARD', '#ffb0b8', 0.38);
       }
       return;
@@ -1650,7 +1985,7 @@ export class Game {
 
   private breakTile(col: number, row: number): boolean {
     const tile = this.world.getTile(col, row);
-    if (tile === Tile.Air || tile === Tile.Treasure) return false;
+    if (tile === Tile.Air || isUnbreakableTile(tile)) return false;
     const cx = col + 0.5, cy = rowCenterY(row);
     const res = this.state.resources;
     const stats = computePickaxeStats(this.state.pickaxe);
@@ -1707,6 +2042,35 @@ export class Game {
         chestContents = chest ? chestTotals(chest.slots) : [];
         break;
       }
+      // New biomes, strata and sky tiles: earth crumbles to Dirt, masonry to Stone, ores to their own material.
+      case Tile.Sand: case Tile.Snow: case Tile.SkyGrass: case Tile.Mycelium: case Tile.CorruptedCrust:
+        key = 'dirt'; count = 1 * mult; label = TILE_NAMES[tile]; color = '#e0b48a';
+        break;
+      case Tile.Sandstone: case Tile.Froststone: case Tile.MireStone: case Tile.Voidstone:
+      case Tile.SkyStone: case Tile.Corestone: case Tile.DemonBrick: case Tile.Obsidian: case Tile.Ice:
+        key = 'stoneBlocks'; count = 1 * mult; label = TILE_NAMES[tile]; color = '#c6d2e3';
+        break;
+      case Tile.FireOre:
+        key = 'fireOre'; count = 1 * mult; label = 'Fire Ore'; color = '#ff9a4a';
+        break;
+      case Tile.FrostOre:
+        key = 'frostOre'; count = 1 * mult; label = 'Frost Ore'; color = '#9fe8ff';
+        break;
+      case Tile.JungleOre:
+        key = 'jungleOre'; count = 1 * mult; label = 'Jungle Ore'; color = '#a6f06a';
+        break;
+      case Tile.CorruptionShard:
+        key = 'corruptionShards'; count = 1 * mult; label = 'Corruption Shard'; color = '#ff8cec';
+        break;
+      case Tile.StarMetal:
+        key = 'starMetal'; count = 1 * mult; label = 'Star Metal'; color = '#ffe08a';
+        break;
+      case Tile.AbyssalOre:
+        key = 'abyssalOre'; count = 1 * mult; label = 'Abyssal Ore'; color = '#9aa6ff';
+        break;
+      case Tile.IgnisOre:
+        key = 'ignisOre'; count = 1 * mult; label = 'Ignis Ore'; color = '#ff7e5a';
+        break;
       default:
         break;
     }
@@ -1727,6 +2091,10 @@ export class Game {
 
     if (tile === Tile.AstralOre) {
       this.fx.ring(cx, cy, '#62ecf7', 1.9, 0.42, 0.85);
+      this.audio.sfx('pickup');
+    } else if (tile === Tile.FireOre || tile === Tile.FrostOre || tile === Tile.JungleOre || tile === Tile.CorruptionShard
+      || tile === Tile.StarMetal || tile === Tile.AbyssalOre || tile === Tile.IgnisOre) {
+      this.fx.ring(cx, cy, color, 1.9, 0.42, 0.85);
       this.audio.sfx('pickup');
     } else if (tile === Tile.GearOre) {
       this.fx.ring(cx, cy, '#ffd36b', 2.3, 0.5, 0.9);
@@ -1787,7 +2155,7 @@ export class Game {
     if (!this.world.isInside(col, row)) return;
     if (this.world.getTile(col, row) !== Tile.Air) return;
     if (this.world.isReservedCell(col, row)) {
-      this.ui.toast('That ground is reserved for the sanctuary and altar.', 'info', 1800);
+      this.ui.toast('That ground is reserved for the sanctuary, altar and Sky Gates.', 'info', 1800);
       return;
     }
     const cx = col + 0.5, cy = rowCenterY(row);
@@ -1907,7 +2275,7 @@ export class Game {
     return null;
   }
 
-  private onEnemyKilled(kind: EnemyKind, x: number, y: number, crit: boolean): void {
+  private onEnemyKilled(kind: EnemyKind, x: number, y: number, crit: boolean, variant: EnemyVariantId | null = null): void {
     void crit;
     const state = this.state;
     state.enemiesKilled += 1;
@@ -1921,8 +2289,10 @@ export class Game {
       golem: { xp: 240, goldMin: 180, goldSpan: 70, stones: 3, stoneChance: 1, dust: 3, dustChance: 1 },
     };
     const cfg = table[kind];
-    const xp = cfg.xp;
-    const gold = cfg.goldMin + Math.floor(Math.random() * cfg.goldSpan);
+    // Creatures of the outer biomes are tougher: more XP and gold, and a chance of a biome material.
+    const mult = variant ? 1.35 : 1;
+    const xp = Math.round(cfg.xp * mult);
+    const gold = Math.round((cfg.goldMin + Math.floor(Math.random() * cfg.goldSpan)) * mult);
     state.resources.gold += gold;
     // Refinement Stones fuel the +6→+9 chase: Bloomlings always carry two, other creatures sometimes one.
     const stoneDrop = cfg.stones > 0 && Math.random() < cfg.stoneChance ? cfg.stones : 0;
@@ -1936,6 +2306,18 @@ export class Game {
     if (stoneDrop > 0) this.fx.number(x, y + 1.92, `+${stoneDrop} Refinement Stone${stoneDrop > 1 ? 's' : ''}`, '#bfe9ff', 0.34);
     if (dustGot > 0) this.fx.number(x, y + 1.54, `+${dustGot} Aether Dust`, '#c9a8ff', 0.36);
     if (dustRoll > dustGot) this.notifyBagFull();
+    if (variant) {
+      const bonusByVariant: Record<EnemyVariantId, ItemKey> = { desert: 'fireOre', snow: 'frostOre', mire: 'jungleOre', astral: 'corruptionShards' };
+      if (Math.random() < 0.35) {
+        const bonusKey = bonusByVariant[variant];
+        const bonus = this.addItem(bonusKey, 1);
+        if (bonus > 0) {
+          this.fx.number(x, y + 1.72, `+1 ${ITEM_DEFS[bonusKey].name}`, ITEM_DEFS[bonusKey].color, 0.36);
+        } else {
+          this.notifyBagFull();
+        }
+      }
+    }
     this.audio.sfx('pickup');
 
     const orb = this.rollOrbDrop(kind);
@@ -1981,7 +2363,7 @@ export class Game {
     this.audio.setMusic('boss1');
     this.audio.sfx('bossRoar');
     this.addShake(0.5);
-    this.fx.ring(ALTAR_X, 32.2, '#7ff7ff', 7.5, 0.9, 1);
+    this.fx.ring(ALTAR_X, ARENA_GROUND_Y + 7.2, '#7ff7ff', 7.5, 0.9, 1);
     this.ui.hideAreaBanner();
     this.ui.showAreaBanner('THE OVERGROWN WARDEN', 'AWAKENING THE SLUMBER', 'Phase I — the arena seals. Read the red warnings, then strike the glowing eye');
     this.ui.toast('The altar ignites — the Overgrown Warden awakens!', 'danger', 3200);
@@ -2086,7 +2468,8 @@ export class Game {
     if (state.flags.bloom) return;
     state.flags.bloom = true;
     this.world.setBloom(true);
-    this.background.setMood(true);
+    // Verdant turns warm and blooming; the outer biomes keep their own palettes.
+    this.applyAreaEnvironment();
     this.applyAltarVisual();
     // New Bloomlings appear in the wilds (columns clear of tree trunks and existing Mosslings).
     for (const col of BLOOM_SPAWN_COLS) {
@@ -2171,6 +2554,9 @@ export class Game {
     this.camX = clamp(SPAWN_X + 0.9, Math.min(this.halfW, WORLD_W / 2), Math.max(WORLD_W - this.halfW, WORLD_W / 2));
     this.camY = SPAWN_Y + 2.0;
     this.snapCameraNext = true;
+    this.resetHazards();
+    this.bannerKey = '';
+    this.updateArea(0, true);
     this.ui.showDeath(false);
     this.setChromaState(this.state.flags.bloom);
     this.audio.setMusic(this.state.flags.bloom ? 'bloom' : 'explore');

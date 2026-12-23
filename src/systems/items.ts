@@ -5,7 +5,15 @@ import type {
 import {
   SAVE_VERSION, WORLD_H, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR_TOOLS,
   HOTBAR_RESOURCE, HOTBAR_SIZE, HOTBAR_SLOTS, createDefaultHotbar,
+  LEGACY_WORLD_W, LEGACY_WORLD_H,
 } from '../core/types';
+
+// Number of Fallen Stars in the world (one per starCols entry in world.ts).
+const MAX_STARS = 11;
+// Save version 2 (112 x 48 world) is migrated to version 3 (512 x 128 world) on load.
+const LEGACY_SAVE_VERSION = 2;
+// Old bedrock rows (46-47) were dropped by the migration; old playable rows are 0-45.
+const LEGACY_MAX_ROW = 45;
 import { CHEST_SLOTS, ITEM_ORDER, STACK_MAX } from './storage';
 
 // Metin2-style refinement curve: cumulative bonus over +0.
@@ -136,6 +144,13 @@ export function createDefaultResources(): Resources {
     glowherb: 2,
     embercap: 1,
     aetherDust: 0,
+    fireOre: 0,
+    frostOre: 0,
+    jungleOre: 0,
+    corruptionShards: 0,
+    starMetal: 0,
+    abyssalOre: 0,
+    ignisOre: 0,
   };
 }
 
@@ -373,21 +388,31 @@ function cleanAffix(raw: unknown, kind: 'prefix' | 'suffix'): Affix | null {
   return affix;
 }
 
-function cleanTombstone(raw: unknown): TombstoneSave | null {
+function cleanTombstone(raw: unknown, legacy: boolean): TombstoneSave | null {
   if (!isRecord(raw)) return null;
   const gold = cleanInt(raw.gold, 0, 0, 1_000_000_000);
   const orbs = cleanOrbs(raw.orbs, ZERO_ORBS);
   if (gold <= 0 && !ORB_ORDER.some((k) => orbs[k] > 0)) return null;
+  // Version 2 saves stored the world 80 rows lower: add the height difference.
+  const rawY = legacy ? cleanNum(raw.y, 24, 2, 44) + (WORLD_H - LEGACY_WORLD_H) : cleanNum(raw.y, 24, 2, WORLD_H - 4);
   return {
     x: cleanNum(raw.x, 40, 1, WORLD_W - 1),
-    y: cleanNum(raw.y, 24, 2, 44),
+    y: cleanNum(rawY, WORLD_H - 24, 2, WORLD_H - 4),
     gold,
     orbs,
   };
 }
 
+// Maps a version 2 cell key (112-wide grid) to the 512-wide grid. Bedrock rows 46-47 are dropped.
+function migrateCellKey(key: number): number | null {
+  const col = key % LEGACY_WORLD_W;
+  const row = Math.floor(key / LEGACY_WORLD_W);
+  if (row > LEGACY_MAX_ROW || col >= LEGACY_WORLD_W) return null;
+  return row * WORLD_W + col;
+}
+
 // Keeps only valid chest stores: in-bounds cell keys, unique chests, 16 slots, each a stack of 1..99.
-function cleanChests(raw: unknown): ChestSave[] {
+function cleanChests(raw: unknown, legacy: boolean): ChestSave[] {
   if (!Array.isArray(raw)) return [];
   const out: ChestSave[] = [];
   const seen = new Set<number>();
@@ -395,8 +420,16 @@ function cleanChests(raw: unknown): ChestSave[] {
   for (const entry of raw) {
     if (!isRecord(entry)) continue;
     const key = entry.key;
-    if (typeof key !== 'number' || !Number.isInteger(key) || key < 0 || key >= cellLimit || seen.has(key)) continue;
-    seen.add(key);
+    if (typeof key !== 'number' || !Number.isInteger(key)) continue;
+    let newKey = key;
+    if (legacy) {
+      if (key < 0 || key >= LEGACY_WORLD_W * LEGACY_WORLD_H) continue;
+      const mapped = migrateCellKey(key);
+      if (mapped === null) continue;
+      newKey = mapped;
+    }
+    if (newKey < 0 || newKey >= cellLimit || seen.has(newKey)) continue;
+    seen.add(newKey);
     const rawSlots = Array.isArray(entry.slots) ? entry.slots : [];
     const slots: (ItemStack | null)[] = [];
     for (let i = 0; i < CHEST_SLOTS; i++) {
@@ -408,7 +441,7 @@ function cleanChests(raw: unknown): ChestSave[] {
       const count = cleanInt(s.count, 0, 0, STACK_MAX);
       slots.push(count > 0 ? { key: s.key as ItemKey, count } : null);
     }
-    out.push({ key, slots });
+    out.push({ key: newKey, slots });
   }
   return out;
 }
@@ -448,7 +481,9 @@ function cleanHotbar(raw: unknown, resources: Resources, legacyOrder: boolean): 
 // or hand-edited saves cannot lock gold, health, upgrade levels or the world.
 export function normalizeLoadedSave(raw: unknown): SaveData {
   const base = createDefaultSave();
-  if (!isRecord(raw) || raw.version !== SAVE_VERSION) return base;
+  if (!isRecord(raw)) return base;
+  const legacy = raw.version === LEGACY_SAVE_VERSION;
+  if (raw.version !== SAVE_VERSION && !legacy) return base;
 
   const rawSword = isRecord(raw.sword) ? raw.sword : {};
   const rawAffixes = isRecord(rawSword.affixes) ? rawSword.affixes : {};
@@ -472,6 +507,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     gold: 0, stones: 0, wood: 0, gears: 0, fallenStars: 0, dirt: 0, planks: 0,
     campfires: 0, chests: 0, soup: 0, stew: 0, flask: 0, elixir: 0, ironOre: 0,
     astralOre: 0, stoneBlocks: 0, cores: 0, glowherb: 0, embercap: 0, aetherDust: 0,
+    fireOre: 0, frostOre: 0, jungleOre: 0, corruptionShards: 0, starMetal: 0, abyssalOre: 0, ignisOre: 0,
   };
   const resources: Resources = { ...emptyRes };
   for (const key of Object.keys(resources) as (keyof Resources)[]) {
@@ -495,16 +531,23 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const rawPlayer = isRecord(raw.player) ? raw.player : {};
   const collectedStars = Array.isArray(raw.collectedStars)
     ? Array.from(new Set(raw.collectedStars.filter((n): n is number =>
-      typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 3)))
+      typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < MAX_STARS)))
     : [];
   const tileLimit = WORLD_W * WORLD_H;
-  const tileDiff = Array.isArray(raw.tileDiff)
-    ? raw.tileDiff
-      .filter((e): e is [number, number] => Array.isArray(e) && e.length === 2
-        && Number.isInteger(e[0]) && Number.isInteger(e[1])
-        && e[0] >= 0 && e[0] < tileLimit && e[1] >= 0 && e[1] < TILE_COUNT)
-      .map((e) => [e[0], e[1]] as [number, number])
-    : [];
+  const legacyTileLimit = LEGACY_WORLD_W * LEGACY_WORLD_H;
+  const rawTileDiff = Array.isArray(raw.tileDiff) ? raw.tileDiff : [];
+  const tileDiff: [number, number][] = [];
+  for (const e of rawTileDiff) {
+    if (!Array.isArray(e) || e.length !== 2 || !Number.isInteger(e[0]) || !Number.isInteger(e[1])) continue;
+    if (e[1] < 0 || e[1] >= TILE_COUNT) continue;
+    if (legacy) {
+      if (e[0] < 0 || e[0] >= legacyTileLimit) continue;
+      const mapped = migrateCellKey(e[0]);
+      if (mapped !== null) tileDiff.push([mapped, e[1]]);
+    } else if (e[0] >= 0 && e[0] < tileLimit) {
+      tileDiff.push([e[0], e[1]]);
+    }
+  }
 
   const rawHotbar = raw.hotbar;
   const hotbar = cleanHotbar(rawHotbar, resources, rawHotbar === undefined);
@@ -524,9 +567,10 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   }
 
   const rawHp = cleanInt(rawPlayer.hp, base.player.hp, 0, 100_000);
+  const rawPlayerY = legacy ? cleanNum(rawPlayer.y, 24, 2, 44) + (WORLD_H - LEGACY_WORLD_H) : rawPlayer.y;
   const player: PlayerSave = {
     x: cleanNum(rawPlayer.x, base.player.x, 1.5, WORLD_W - 1.5),
-    y: cleanNum(rawPlayer.y, base.player.y, 2, 44),
+    y: cleanNum(rawPlayerY, base.player.y, 2, WORLD_H - 4),
     hp: rawHp > 0 ? rawHp : base.player.hp,
   };
 
@@ -552,8 +596,8 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     selectedSlot,
     hotbar,
     bagLayout,
-    tombstone: cleanTombstone(raw.tombstone),
+    tombstone: cleanTombstone(raw.tombstone, legacy),
     bag,
-    chests: cleanChests(raw.chests),
+    chests: cleanChests(raw.chests, legacy),
   };
 }

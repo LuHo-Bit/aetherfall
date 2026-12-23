@@ -1,23 +1,43 @@
 import * as THREE from 'three';
 import {
   Tile, WORLD_W, WORLD_H, CAMP_SURFACE_ROW, ARENA_SURFACE_ROW, SOLID_TILES, PLATFORM_TILES,
+  CAVERN_TOP_ROW, CORE_TOP_ROW,
   ALTAR_X, clamp, lerp, rowTopY, rowCenterY, yToRow, tileKey,
   type ItemKey, type OrbCounts,
 } from '../core/types';
+import {
+  BIOMES, biomeAtCol, surfaceRowFor as biomeSurfaceRow, SKY_ISLANDS, SKY_GATES,
+  type BiomeId, type SkyGateDef,
+} from './biomes';
 import { hash2, fbm2, mulberry32 } from './noise';
 import {
   getTileTextureSet, makeCanvas, texFromCanvas, makeGlowSprite,
 } from './textures';
 import { createChestProp, createTreasureProp } from './props';
 
-// Cave treasure chests and their loot: West Hollow, Astral Grotto and Deepstone Vault (cell coords).
+// Treasure chests and their loot. The first three sit in the Verdant caves; the rest reward the sky,
+// the deep caverns and the Core halls (cell coords).
 export interface TreasureDef {
   col: number; row: number; gold: number; stones: number; orbs: Partial<OrbCounts>; items: [ItemKey, number][];
 }
+export const CORE_HALLS = [56, 162, 262, 362, 462];
+export const CAVERN_VAULTS: [number, number][] = [[56, 80], [276, 80]];
 export const TREASURE_SPOTS: TreasureDef[] = [
   { col: 40, row: 41, gold: 140, stones: 1, orbs: { augmentation: 1 }, items: [['glowherb', 2], ['aetherDust', 2]] },
   { col: 51, row: 43, gold: 260, stones: 2, orbs: { transmutation: 1, scouring: 1 }, items: [['astralOre', 4], ['aetherDust', 3], ['flask', 1]] },
   { col: 68, row: 42, gold: 420, stones: 3, orbs: { augmentation: 1, exalted: 1 }, items: [['astralOre', 6], ['aetherDust', 4], ['stew', 1], ['fallenStars', 1]] },
+  // Zenith sky islands (the desert and snow gate islands carry a vault)
+  { col: 154, row: 8, gold: 520, stones: 3, orbs: { augmentation: 1, exalted: 1 }, items: [['starMetal', 3], ['astralOre', 2], ['stew', 1]] },
+  { col: 254, row: 8, gold: 480, stones: 3, orbs: { transmutation: 1, augmentation: 1 }, items: [['starMetal', 3], ['frostOre', 4], ['flask', 1]] },
+  // Hidden cavern vaults
+  { col: 56, row: 79, gold: 760, stones: 4, orbs: { augmentation: 1, exalted: 1 }, items: [['abyssalOre', 5], ['astralOre', 4], ['aetherDust', 3]] },
+  { col: 276, row: 79, gold: 820, stones: 4, orbs: { transmutation: 1, scouring: 1, exalted: 1 }, items: [['abyssalOre', 6], ['frostOre', 4], ['stew', 1]] },
+  // Core halls
+  { col: 56, row: 117, gold: 900, stones: 5, orbs: { exalted: 1, augmentation: 1 }, items: [['ignisOre', 5], ['starMetal', 1], ['abyssalOre', 3]] },
+  { col: 162, row: 117, gold: 1020, stones: 5, orbs: { exalted: 1, augmentation: 1 }, items: [['ignisOre', 5], ['starMetal', 1], ['abyssalOre', 3]] },
+  { col: 262, row: 117, gold: 1140, stones: 5, orbs: { exalted: 1, augmentation: 1 }, items: [['ignisOre', 6], ['starMetal', 1], ['abyssalOre', 4]] },
+  { col: 362, row: 117, gold: 1260, stones: 6, orbs: { exalted: 1, augmentation: 1 }, items: [['ignisOre', 6], ['starMetal', 2], ['abyssalOre', 4]] },
+  { col: 462, row: 117, gold: 1380, stones: 6, orbs: { exalted: 2, augmentation: 1 }, items: [['ignisOre', 7], ['starMetal', 2], ['abyssalOre', 5]] },
 ];
 // Extra Astral Ore grown into the carved cave walls and ceilings.
 const CAVE_ASTRAL: [number, number][] = [
@@ -44,6 +64,7 @@ interface TileInstance {
 
 const TILE_BOX = new THREE.BoxGeometry(1.02, 1.02, 0.86);
 const PLANK_BOX = new THREE.BoxGeometry(1.03, 0.26, 0.82);
+const LIQUID_BOX = new THREE.BoxGeometry(1.03, 0.8, 0.82);
 
 const materialCache = new Map<string, THREE.MeshStandardMaterial>();
 const tuftCache = new Map<string, THREE.CanvasTexture>();
@@ -73,6 +94,31 @@ function getTileMaterial(tile: Tile, bloom: boolean): THREE.MeshStandardMaterial
     });
   } else if (tile === Tile.Plank) {
     mat = new THREE.MeshStandardMaterial({ map, roughness: 0.85, metalness: 0.05 });
+  } else if (tile === Tile.FireOre) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.62, metalness: 0.08, emissive: new THREE.Color('#ff8a2a'), emissiveMap: map, emissiveIntensity: 1.05 });
+  } else if (tile === Tile.FrostOre) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.5, metalness: 0.12, emissive: new THREE.Color('#7fe0ff'), emissiveMap: map, emissiveIntensity: 0.95 });
+  } else if (tile === Tile.JungleOre) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.55, metalness: 0.08, emissive: new THREE.Color('#8fe85a'), emissiveMap: map, emissiveIntensity: 0.9 });
+  } else if (tile === Tile.CorruptionShard) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.5, metalness: 0.1, emissive: new THREE.Color('#ff5ee0'), emissiveMap: map, emissiveIntensity: 1.1 });
+  } else if (tile === Tile.StarMetal) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.42, metalness: 0.35, emissive: new THREE.Color('#ffd36b'), emissiveMap: map, emissiveIntensity: 1.0 });
+  } else if (tile === Tile.AbyssalOre) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.5, metalness: 0.15, emissive: new THREE.Color('#7a8cff'), emissiveMap: map, emissiveIntensity: 1.0 });
+  } else if (tile === Tile.IgnisOre) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.5, metalness: 0.1, emissive: new THREE.Color('#ff7e2a'), emissiveMap: map, emissiveIntensity: 1.3 });
+  } else if (tile === Tile.Ice) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.24, metalness: 0.18, emissive: new THREE.Color('#4fb6e8'), emissiveMap: map, emissiveIntensity: 0.25 });
+  } else if (tile === Tile.Magma) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.4, metalness: 0, emissive: new THREE.Color('#ff8a2a'), emissiveMap: map, emissiveIntensity: 2.0 });
+  } else if (tile === Tile.Water) {
+    mat = new THREE.MeshStandardMaterial({
+      map, roughness: 0.15, metalness: 0.08, transparent: true, opacity: 0.82, depthWrite: false,
+      emissive: new THREE.Color('#1a6a9a'), emissiveMap: map, emissiveIntensity: 0.55,
+    });
+  } else if (tile === Tile.DemonBrick) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.82, metalness: 0.05, emissive: new THREE.Color('#3a120c'), emissiveIntensity: 0.4 });
   } else {
     mat = new THREE.MeshStandardMaterial({ map, roughness: 0.93, metalness: 0.02 });
   }
@@ -136,8 +182,12 @@ export class World {
   treeCells: number[][] = [];
   readonly gearNodes: { col: number; row: number }[] = [];
   readonly treasureNodes: { col: number; row: number }[] = [];
-  readonly starCols = [46, 68, 98];
+  // Fallen Stars: three in the Verdant wilds (the original trio) and two in every new biome.
+  readonly starCols = [46, 68, 98, 151, 181, 251, 281, 351, 381, 451, 481];
+  readonly skyGates: SkyGateDef[] = SKY_GATES;
   bloomActive = false;
+  // Bumped on every rebuild so the survey map can cache its base image.
+  revision = 0;
 
   private campfireFlickers: CampfireFlicker[] = [];
   private treasureFlickers: { glow: THREE.Sprite; phase: number }[] = [];
@@ -177,14 +227,23 @@ export class World {
   // ---------- Generation ----------
 
   surfaceRowFor(col: number): number {
-    if (col <= 29) return CAMP_SURFACE_ROW;
-    if (col >= 68) return ARENA_SURFACE_ROW;
-    let raw = 22 + 1.7 * Math.sin((col - 30) * 0.26) + 1.15 * Math.sin(col * 0.12 + 1.4);
-    raw = clamp(raw, 19, 24);
-    let h = Math.round(raw);
-    if (col < 34) h = Math.round(lerp(CAMP_SURFACE_ROW, h, (col - 29) / 5));
-    if (col > 62) h = Math.round(lerp(h, ARENA_SURFACE_ROW, (col - 62) / 5));
-    return h;
+    return biomeSurfaceRow(col);
+  }
+
+  private fillTile(c: number, r: number, t: Tile): void {
+    if (c < 0 || c >= WORLD_W || r < 0 || r >= WORLD_H) return;
+    this.tiles[tileKey(c, r)] = t;
+  }
+
+  // A flat-floored room: air from floorRow - height to floorRow - 1, a solid floor, and solid walls and ceiling.
+  private carveVault(c0: number, c1: number, floorRow: number, height: number, wall: Tile, floorTile: Tile): void {
+    for (let c = c0 - 1; c <= c1 + 1; c++) {
+      for (let r = floorRow - height - 1; r <= floorRow; r++) {
+        if (r === floorRow) this.fillTile(c, r, floorTile);
+        else if (c === c0 - 1 || c === c1 + 1 || r === floorRow - height - 1) this.fillTile(c, r, wall);
+        else this.fillTile(c, r, Tile.Air);
+      }
+    }
   }
 
   private generate(): void {
@@ -194,23 +253,57 @@ export class World {
     this.gearNodes.length = 0;
     this.treasureNodes.length = 0;
 
+    // Surface heights and the base strata of each biome.
     for (let col = 0; col < WORLD_W; col++) {
       const h = this.surfaceRowFor(col);
       this.surfaceRows[col] = h;
+      const b = biomeAtCol(col);
       for (let row = 0; row < WORLD_H; row++) {
         let t = Tile.Air;
-        if (row === h) t = Tile.Grass;
-        else if (row > h && row <= h + 3) t = Tile.Dirt;
-        else if (row > h + 3 && row <= 36) t = Tile.Stone;
-        else if (row > 36) t = Tile.Deepstone;
+        if (row === h) {
+          // The Frostbound Peaks surface alternates snow and slick ice fields.
+          t = b.id === 'verdant' ? Tile.Grass
+            : b.id === 'desert' ? Tile.Sand
+              : b.id === 'snow' ? (fbm2(col * 0.17 + 3, 1.3, 271, 2) > 0.545 ? Tile.Ice : Tile.Snow)
+                : b.id === 'mire' ? Tile.Mycelium
+                  : Tile.CorruptedCrust;
+        } else if (row > h) {
+          const inCore = row >= CORE_TOP_ROW + 4 && row <= 123;
+          if (b.id === 'verdant') {
+            if (row <= h + 3) t = Tile.Dirt;
+            else if (row <= 36) t = Tile.Stone;
+            else if (inCore) t = Tile.Corestone;
+            else t = Tile.Deepstone;
+          } else if (b.id === 'desert') {
+            if (row <= h + 10) t = Tile.Sandstone;
+            else if (row <= 47) t = Tile.Stone;
+            else if (inCore) t = Tile.Corestone;
+            else t = Tile.Deepstone;
+          } else if (b.id === 'snow') {
+            if (row <= h + 2) t = Tile.Ice;
+            else if (row <= 52) t = Tile.Froststone;
+            else if (inCore) t = Tile.Corestone;
+            else t = Tile.Deepstone;
+          } else if (b.id === 'mire') {
+            if (row <= h + 3) t = Tile.Dirt;
+            else if (row <= 50) t = Tile.MireStone;
+            else if (inCore) t = Tile.Corestone;
+            else t = Tile.Deepstone;
+          } else {
+            if (row <= 52) t = Tile.Voidstone;
+            else if (inCore) t = Tile.Corestone;
+            else t = Tile.Deepstone;
+          }
+        }
         this.tiles[tileKey(col, row)] = t;
       }
     }
 
+    // ===== Verdant Expanse: the original world, row for row (cols 0-111, rows 0-45) =====
     // Caves in the forest hills (kept away from the sanctuary and boss arena).
     for (let col = 30; col <= 68; col++) {
       const h = this.surfaceRows[col];
-      for (let row = h + 5; row < WORLD_H - 2; row++) {
+      for (let row = h + 5; row < 46; row++) {
         const n = fbm2(col * 0.16 + 3.1, row * 0.22 + 1.7, 51, 3);
         const n2 = fbm2(col * 0.07 + 10, row * 0.1 + 4, 77, 2);
         if (n * 0.64 + n2 * 0.36 > 0.605) this.tiles[tileKey(col, row)] = Tile.Air;
@@ -218,34 +311,25 @@ export class World {
     }
 
     // Carved caves under the valley: an open shaft in the west wilds leads to three worked chambers.
-    // Each chamber gets a flat Deepstone floor so the loot, herbs and mini-boss always have level ground.
     const carveRoom = (c0: number, c1: number, floorRow: number, height: number) => {
       for (let c = c0; c <= c1; c++) {
         for (let r = floorRow - height; r < floorRow; r++) this.tiles[tileKey(c, r)] = Tile.Air;
         this.tiles[tileKey(c, floorRow)] = Tile.Deepstone;
       }
     };
-    // West Hollow: cols 35-42, floor row 42.
     carveRoom(35, 42, 42, 5);
-    // Cave mouth: a 4-wide shaft at cols 36-39 drops into the West Hollow (the tree at col 38 stands on its lip).
-    // Zig-zag Deepstone ledges on cols 36 and 39 let the player climb back out with jumps, exiting east onto col 40.
-    // The ledges are placed after the ore pass (below) so they stay clean Deepstone.
     for (let r = this.surfaceRows[CAVE_SHAFT_COLS[0]]; r <= 41; r++) {
       for (const c of CAVE_SHAFT_COLS) this.tiles[tileKey(c, r)] = Tile.Air;
     }
-    // Corridor to the Astral Grotto: cols 43-47, floor row 43.
     carveRoom(43, 47, 43, 3);
-    // Astral Grotto: cols 48-54, floor row 44.
     carveRoom(48, 54, 44, 5);
-    // Corridor to the Deepstone Vault: cols 55-59, floor row 43.
     carveRoom(55, 59, 43, 4);
-    // Deepstone Vault: cols 60-68, floor row 43 (the mini-boss lair).
     carveRoom(60, 68, 43, 5);
 
-    // Ore veins.
-    for (let col = 2; col < WORLD_W - 2; col++) {
+    // Ore veins (kept to cols 2-109 and rows up to 45, as in the original world).
+    for (let col = 2; col < 110; col++) {
       const h = this.surfaceRows[col];
-      for (let row = h + 4; row < WORLD_H - 2; row++) {
+      for (let row = h + 4; row < 46; row++) {
         const idx = tileKey(col, row);
         const t = this.tiles[idx];
         if (t !== Tile.Stone && t !== Tile.Deepstone) continue;
@@ -266,12 +350,6 @@ export class World {
     for (const [col, off] of [[45, 4], [46, 4], [46, 5], [50, 5]] as [number, number][]) {
       const row = this.surfaceRows[col] + off;
       this.tiles[tileKey(col, row)] = Tile.AstralOre;
-    }
-
-    // Cave treasure chests and extra Astral Ore in the carved cave walls and ceilings.
-    for (const t of TREASURE_SPOTS) {
-      this.tiles[tileKey(t.col, t.row)] = Tile.Treasure;
-      this.treasureNodes.push({ col: t.col, row: t.row });
     }
     for (const [col, row] of CAVE_ASTRAL) {
       this.tiles[tileKey(col, row)] = Tile.AstralOre;
@@ -297,12 +375,218 @@ export class World {
     const treeSpots = [2, 5, 25, 28, 33, 38, 44, 49, 55, 60, 65];
     treeSpots.forEach((col, id) => this.addTree(col, id));
 
-    // Solid world borders at the far left and right columns.
+    // ===== New surface biomes: tunnels, ores and landmarks =====
+    // Rolling underground tunnels in the new biomes (rows up to the Caverns roof).
+    for (const b of BIOMES) {
+      if (b.id === 'verdant') continue;
+      for (let col = b.c0 + 1; col < b.c1; col++) {
+        const h = this.surfaceRows[col];
+        for (let row = h + 5; row < CAVERN_TOP_ROW; row++) {
+          const n = fbm2(col * 0.15 + 7.3, row * 0.21 + 2.9, 151, 3);
+          const n2 = fbm2(col * 0.06 + 4, row * 0.09 + 8, 177, 2);
+          if (n * 0.62 + n2 * 0.38 > 0.615) this.tiles[tileKey(col, row)] = Tile.Air;
+        }
+      }
+    }
+
+    // Scorched Sands: dunes, Fire Ore veins and obsidian pillars.
+    {
+      const b = BIOMES[1];
+      for (let col = b.c0 + 2; col <= b.c1 - 2; col++) {
+        const h = this.surfaceRows[col];
+        for (let row = h + 5; row <= 88; row++) {
+          const idx = tileKey(col, row);
+          const t = this.tiles[idx];
+          if (t === Tile.Air || t === Tile.Deepstone) continue;
+          if (fbm2(col * 0.29 + 33, row * 0.31 + 7, 221, 2) > 0.695) this.tiles[idx] = Tile.FireOre;
+        }
+      }
+      for (const off of b.pillarOffsets) {
+        for (const dc of [0, 1]) {
+          const col = b.c0 + off + dc;
+          const h = this.surfaceRows[col];
+          const height = 4 + ((off + dc * 2) % 3);
+          for (let r = h - height; r < h; r++) this.tiles[tileKey(col, r)] = Tile.Obsidian;
+        }
+      }
+    }
+
+    // Frostbound Peaks: Frost Ore veins, frozen machinery and ice spires.
+    {
+      const b = BIOMES[2];
+      for (let col = b.c0 + 2; col <= b.c1 - 2; col++) {
+        const h = this.surfaceRows[col];
+        for (let row = h + 4; row <= 88; row++) {
+          const idx = tileKey(col, row);
+          const t = this.tiles[idx];
+          if (t === Tile.Air || t === Tile.Deepstone || t === Tile.Ice) continue;
+          if (fbm2(col * 0.29 + 41, row * 0.31 + 13, 231, 2) > 0.695) this.tiles[idx] = Tile.FrostOre;
+        }
+      }
+      for (const off of [12, 38, 56, 78, 94]) {
+        const col = b.c0 + off;
+        const h = this.surfaceRows[col];
+        for (const [dc, dr] of [[0, 9], [1, 9], [0, 10], [-1, 11], [2, 12]] as [number, number][]) {
+          const c = col + dc;
+          const r = h + dr;
+          if (c > 0 && c < WORLD_W - 1 && this.tiles[tileKey(c, r)] !== Tile.Air) {
+            this.tiles[tileKey(c, r)] = Tile.GearOre;
+            this.gearNodes.push({ col: c, row: r });
+          }
+        }
+      }
+      for (const off of b.pillarOffsets) {
+        const col = b.c0 + off;
+        const h = this.surfaceRows[col];
+        const height = 4 + ((off * 5) % 3);
+        for (let r = h - height; r < h; r++) this.tiles[tileKey(col, r)] = Tile.Ice;
+      }
+    }
+
+    // Fungal Mire: Jungle Ore veins and shallow surface ponds.
+    {
+      const b = BIOMES[3];
+      for (let col = b.c0 + 2; col <= b.c1 - 2; col++) {
+        const h = this.surfaceRows[col];
+        for (let row = h + 5; row <= 88; row++) {
+          const idx = tileKey(col, row);
+          const t = this.tiles[idx];
+          if (t === Tile.Air || t === Tile.Deepstone) continue;
+          if (fbm2(col * 0.29 + 51, row * 0.31 + 19, 241, 2) > 0.695) this.tiles[idx] = Tile.JungleOre;
+        }
+      }
+      for (const [a, z] of b.pondRanges) {
+        for (let col = b.c0 + a; col <= b.c0 + z; col++) {
+          const h = this.surfaceRows[col];
+          this.tiles[tileKey(col, h)] = Tile.Water;
+          this.tiles[tileKey(col, h + 1)] = Tile.Water;
+        }
+      }
+    }
+
+    // Astral Scar: Corruption Shard and Astral Ore veins, plus floating rocks above the surface.
+    {
+      const b = BIOMES[4];
+      for (let col = b.c0 + 2; col <= b.c1 - 2; col++) {
+        const h = this.surfaceRows[col];
+        for (let row = h + 4; row <= 90; row++) {
+          const idx = tileKey(col, row);
+          const t = this.tiles[idx];
+          if (t === Tile.Air || t === Tile.Deepstone) continue;
+          const shard = fbm2(col * 0.29 + 61, row * 0.31 + 23, 251, 2);
+          const astral = fbm2(col * 0.27 + 71, row * 0.29 + 29, 261, 2);
+          if (shard > 0.70) this.tiles[idx] = Tile.CorruptionShard;
+          else if (astral > 0.68) this.tiles[idx] = Tile.AstralOre;
+        }
+      }
+      for (const off of b.rockOffsets) {
+        const col = b.c0 + off;
+        const h = this.surfaceRows[col];
+        const width = 4 + (off % 3);
+        const top = h - 7 - (off % 3);
+        for (let c = col; c < col + width; c++) {
+          const edge = c === col || c === col + width - 1;
+          for (let r = top + (edge ? 1 : 0); r <= top + 2; r++) {
+            if (r > 0 && this.tiles[tileKey(c, r)] === Tile.Air) this.tiles[tileKey(c, r)] = Tile.Voidstone;
+          }
+        }
+        this.tiles[tileKey(col + 2, top + 1)] = Tile.CorruptionShard;
+      }
+    }
+
+    // ===== Zenith sky islands (all biomes) =====
+    for (const isl of SKY_ISLANDS) {
+      for (let c = isl.col0 - 1; c <= isl.col1 + 1; c++) {
+        const taper = c === isl.col0 - 1 || c === isl.col1 + 1;
+        for (let r = isl.topRow + (taper ? 1 : 0); r <= isl.topRow + 2; r++) {
+          if (r < 0 || r >= WORLD_H) continue;
+          this.tiles[tileKey(c, r)] = !taper && r === isl.topRow ? Tile.SkyGrass : Tile.SkyStone;
+        }
+      }
+      for (const [dc, dr] of [[-4, 1], [-1, 2], [3, 1], [5, 2]] as [number, number][]) {
+        this.tiles[tileKey(isl.center + dc, isl.topRow + dr)] = Tile.StarMetal;
+      }
+    }
+
+    // ===== Global depth: Caverns (rows 58-91) and Core (rows 96-123) =====
+    // Huge open caverns with underground lakes.
+    for (let col = 2; col <= WORLD_W - 3; col++) {
+      for (let row = CAVERN_TOP_ROW; row <= 91; row++) {
+        const n = fbm2(col * 0.052 + 2.3, row * 0.095 + 5.1, 301, 3) * 0.68
+          + fbm2(col * 0.021 + 9.7, row * 0.04 + 3.3, 311, 2) * 0.32;
+        if (n > 0.565) this.tiles[tileKey(col, row)] = Tile.Air;
+      }
+    }
+    // Hidden vaults in the Caverns: a flat room for a treasure chest.
+    for (const [vc, floorRow] of CAVERN_VAULTS) {
+      this.carveVault(vc - 3, vc + 3, floorRow, 3, Tile.Deepstone, Tile.Deepstone);
+    }
+    for (let col = 2; col <= WORLD_W - 3; col++) {
+      const waterRow = 86 + Math.round(2.2 * Math.sin(col * 0.043 + 1.3) + 1.2 * Math.sin(col * 0.017 + 0.4));
+      for (let row = CAVERN_TOP_ROW; row <= 91; row++) {
+        const idx = tileKey(col, row);
+        const t = this.tiles[idx];
+        if (t === Tile.Deepstone) {
+          if (fbm2(col * 0.33 + 13, row * 0.33 + 17, 331, 2) > 0.71) this.tiles[idx] = Tile.AbyssalOre;
+          else if (row >= 70 && fbm2(col * 0.28 + 27, row * 0.3 + 5, 341, 2) > 0.70) this.tiles[idx] = Tile.AstralOre;
+        } else if (t === Tile.Air && row >= waterRow) {
+          this.tiles[idx] = Tile.Water;
+        }
+      }
+    }
+
+    // Core: magma chambers carved through the Corestone, with two-deep magma pools.
+    for (let col = 2; col <= WORLD_W - 3; col++) {
+      let magmaDepth = 0;
+      for (let row = 123; row >= 96; row--) {
+        const idx = tileKey(col, row);
+        if (this.tiles[idx] !== Tile.Corestone) { magmaDepth = 0; continue; }
+        const n = fbm2(col * 0.075 + 11.3, row * 0.13 + 4.7, 401, 3) * 0.64
+          + fbm2(col * 0.03 + 3.9, row * 0.055 + 8.1, 411, 2) * 0.36;
+        if (n > 0.60) {
+          if (magmaDepth < 2) { this.tiles[idx] = Tile.Magma; magmaDepth++; }
+          else this.tiles[idx] = Tile.Air;
+        } else {
+          magmaDepth = 0;
+        }
+      }
+    }
+    // Ignis Ore veins through the remaining Corestone.
+    for (let col = 2; col <= WORLD_W - 3; col++) {
+      for (let row = 96; row <= 123; row++) {
+        const idx = tileKey(col, row);
+        if (this.tiles[idx] !== Tile.Corestone) continue;
+        if (fbm2(col * 0.31 + 43, row * 0.33 + 31, 421, 2) > 0.695) this.tiles[idx] = Tile.IgnisOre;
+      }
+    }
+    // Demonic halls of the Core: six-chamber vaults of Demon Brick with magma trenches
+    // and a treasure chest on the centre dais.
+    for (const c of CORE_HALLS) {
+      const left = c - 9, right = c + 9, top = 109, floor = 118;
+      for (let col = left; col <= right; col++) {
+        for (let row = top; row <= floor; row++) {
+          const edge = col === left || col === right || row === top || row === floor;
+          this.tiles[tileKey(col, row)] = edge ? Tile.DemonBrick : Tile.Air;
+        }
+      }
+      for (const dc of [-5, 5]) {
+        for (let row = top + 1; row < floor; row++) this.tiles[tileKey(c + dc, row)] = Tile.DemonBrick;
+      }
+      for (const dc of [-3, 3]) this.tiles[tileKey(c + dc, top + 1)] = Tile.GearOre;
+      for (const dc of [-8, -7, -6, 6, 7, 8]) this.tiles[tileKey(c + dc, floor - 1)] = Tile.Magma;
+    }
+
+    // Treasure chests (Verdant caves, sky islands, cavern vaults and Core halls).
+    for (const t of TREASURE_SPOTS) {
+      this.tiles[tileKey(t.col, t.row)] = Tile.Treasure;
+      this.treasureNodes.push({ col: t.col, row: t.row });
+    }
+
+    // Solid world borders at the far left and right columns, and the bedrock floor.
     for (let row = 0; row < WORLD_H; row++) {
       this.tiles[tileKey(0, row)] = Tile.Deepstone;
       this.tiles[tileKey(WORLD_W - 1, row)] = Tile.Deepstone;
     }
-    // Bedrock floor.
     for (let col = 0; col < WORLD_W; col++) {
       this.tiles[tileKey(col, WORLD_H - 1)] = Tile.Deepstone;
       this.tiles[tileKey(col, WORLD_H - 2)] = Tile.Deepstone;
@@ -453,12 +737,53 @@ export class World {
     return best;
   }
 
-  // Cells kept clear of player-built blocks so NPCs, the altar, and spawn stay usable.
+  // Cells kept clear of player-built blocks so NPCs, the altar, spawn and the Sky Gates stay usable.
   isReservedCell(col: number, row: number): boolean {
     if (col <= 1 || col >= WORLD_W - 2) return true;
     if (col >= 16 && col <= 23 && row >= 20 && row <= CAMP_SURFACE_ROW - 1) return true;
     if (Math.abs(col - Math.floor(ALTAR_X)) <= 1 && row >= 20 && row <= ARENA_SURFACE_ROW - 1) return true;
+    for (const g of this.skyGates) {
+      const sy = this.surfaceRows[g.col];
+      if (Math.abs(col - g.col) <= 1 && row >= sy - 4 && row <= sy - 1) return true;
+      if (Math.abs(col - g.landingCol) <= 2 && row >= g.landingRow - 3 && row <= g.landingRow - 1) return true;
+    }
     return false;
+  }
+
+  // True when a solid tile sits within `depth` rows above the cell (shelter from surface hazards).
+  hasRoof(col: number, row: number, depth = 6): boolean {
+    if (col < 0 || col >= WORLD_W) return false;
+    for (let r = row - 1; r >= Math.max(0, row - depth); r--) {
+      if (SOLID_TILES[this.tiles[tileKey(col, r)]]) return true;
+    }
+    return false;
+  }
+
+  // The solid tile directly under a point at foot height (used for slippery ice).
+  standingTile(x: number, y: number): Tile {
+    const col = Math.floor(x);
+    const row = yToRow(Math.max(0, y - 0.08));
+    if (!this.isInside(col, row)) return Tile.Air;
+    return this.tiles[tileKey(col, row)] as Tile;
+  }
+
+  isSlipperyAt(x: number, y: number): boolean {
+    return this.standingTile(x, y) === Tile.Ice;
+  }
+
+  private tileAtPoint(x: number, y: number): Tile {
+    const col = Math.floor(x);
+    const row = yToRow(y);
+    if (!this.isInside(col, row)) return Tile.Air;
+    return this.tiles[tileKey(col, row)] as Tile;
+  }
+
+  isWaterAt(x: number, y: number): boolean {
+    return this.tileAtPoint(x, y) === Tile.Water;
+  }
+
+  isMagmaAt(x: number, y: number): boolean {
+    return this.tileAtPoint(x, y) === Tile.Magma;
   }
 
   // ---------- Rendering ----------
@@ -467,6 +792,7 @@ export class World {
     this.tileRoot.clear();
     this.campfireFlickers = [];
     this.treasureFlickers = [];
+    this.revision += 1;
     const set = getTileTextureSet(this.bloomActive);
     const buckets = new Map<Tile, TileInstance[]>();
     const campfires: { col: number; row: number }[] = [];
@@ -496,6 +822,8 @@ export class World {
           r = 1.0; g = 1.0; b = 1.0;
         } else if (t === Tile.Grass) {
           r = 0.94 + v * 0.1; g = 0.96 + v * 0.08; b = 0.96 + v * 0.08;
+        } else if (t === Tile.Snow || t === Tile.Sand || t === Tile.SkyGrass || t === Tile.Mycelium || t === Tile.CorruptedCrust) {
+          r = 0.97 + v * 0.06; g = 0.97 + v * 0.05; b = 0.97 + v * 0.05;
         }
         bucket.push({ col, row, r, g, b });
       }
@@ -503,8 +831,9 @@ export class World {
 
     for (const [tile, list] of buckets) {
       const isPlank = tile === Tile.Plank;
+      const isLiquid = tile === Tile.Magma || tile === Tile.Water;
       const mesh = new THREE.InstancedMesh(
-        isPlank ? PLANK_BOX : TILE_BOX,
+        isPlank ? PLANK_BOX : isLiquid ? LIQUID_BOX : TILE_BOX,
         getTileMaterial(tile, this.bloomActive),
         list.length,
       );
@@ -515,6 +844,8 @@ export class World {
         if (isPlank) {
           dummy.position.set(inst.col + 0.5, rowTopY(inst.row) - 0.13, -0.41);
           dummy.scale.set(1, 1, 1);
+        } else if (isLiquid) {
+          dummy.position.set(inst.col + 0.5, rowTopY(inst.row) - 0.4, -0.43);
         } else {
           dummy.position.set(inst.col + 0.5, rowCenterY(inst.row), -0.44);
         }
@@ -585,25 +916,40 @@ export class World {
     }
 
     for (const col of [43, 47, 58]) {
-      const row = this.surfaceRows[col];
-      if (this.getTile(col, row - 1) !== Tile.Air) continue;
-      const group = new THREE.Group();
-      const mat = new THREE.MeshStandardMaterial({
-        color: '#63eef5', emissive: '#35d7ea', emissiveIntensity: 1.3, roughness: 0.3, metalness: 0.1,
-      });
-      for (let i = 0; i < 3; i++) {
-        const h = 0.35 + i * 0.17;
-        const geo = new THREE.ConeGeometry(0.12 + i * 0.015, h, 5);
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set((i - 1) * 0.2, h / 2, 0);
-        mesh.rotation.z = (i - 1) * 0.22;
-        group.add(mesh);
+      this.addCrystalCluster(col, this.surfaceRows[col], '#63eef5', '#35d7ea', '#5be7ff');
+    }
+
+    // New biome landmarks: glowing crystal clusters and the giant mushrooms of the Fungal Mire.
+    const crystalPalettes: Record<string, [string, string, string]> = {
+      desert: ['#ffb056', '#ff7a2a', '#ffb056'],
+      snow: ['#bfeaff', '#4fb6e8', '#8fd8ff'],
+      mire: ['#c58cff', '#7a4ad8', '#c08cff'],
+      astral: ['#ff8cec', '#ff4ecb', '#ff8ed8'],
+    };
+    const capPalettes: [string, string][] = [['#c94a8c', '#ff6ec7'], ['#2f9a8c', '#4fe8d0'], ['#d8842e', '#ffb45a']];
+    for (const b of BIOMES) {
+      if (b.id === 'verdant') continue;
+      const [c, e, gcol] = crystalPalettes[b.id];
+      for (const off of b.crystalOffsets) {
+        const col = b.c0 + off;
+        this.addCrystalCluster(col, this.surfaceRows[col], c, e, gcol);
       }
-      group.position.set(col + 0.55, rowTopY(row), 0.3);
-      this.decorRoot.add(group);
-      const glow = makeGlowSprite('#5be7ff', 1.5, 0.35);
-      glow.position.copy(group.position).add(new THREE.Vector3(0, 0.4, -0.05));
-      this.decorRoot.add(glow);
+      if (b.id === 'mire') {
+        b.shroomOffsets.forEach((off, i) => {
+          const col = b.c0 + off;
+          const tall = i % 3 === 0;
+          const height = tall ? 5.4 + (i % 3) * 0.8 : 2.4 + (i % 4) * 0.5;
+          const capR = tall ? 1.7 + (i % 2) * 0.35 : 0.8 + (i % 3) * 0.22;
+          const [cc, cg] = capPalettes[i % capPalettes.length];
+          this.addGiantMushroom(col, this.surfaceRows[col], height, capR, cc, cg);
+        });
+      }
+    }
+    // Sky islands: a pale crystal spire on every island except the gate landings and vault islands.
+    for (const isl of SKY_ISLANDS) {
+      if (isl.gate) continue;
+      if (TREASURE_SPOTS.some((t) => t.col === isl.center && t.row === isl.topRow - 1)) continue;
+      this.addCrystalCluster(isl.center, isl.topRow, '#bfe0ff', '#6fa8ff', '#9fd0ff');
     }
 
     // Warm glow at the cave mouth in the western wilds so the shaft is easy to spot.
@@ -637,6 +983,54 @@ export class World {
         }
       }
     }
+  }
+
+  private addCrystalCluster(col: number, groundRow: number, color: string, emissive: string, glowColor: string): void {
+    if (this.getTile(col, groundRow - 1) !== Tile.Air) return;
+    const group = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({
+      color, emissive, emissiveIntensity: 1.3, roughness: 0.3, metalness: 0.1,
+    });
+    for (let i = 0; i < 3; i++) {
+      const h = 0.35 + i * 0.17;
+      const geo = new THREE.ConeGeometry(0.12 + i * 0.015, h, 5);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set((i - 1) * 0.2, h / 2, 0);
+      mesh.rotation.z = (i - 1) * 0.22;
+      group.add(mesh);
+    }
+    group.position.set(col + 0.55, rowTopY(groundRow), 0.3);
+    this.decorRoot.add(group);
+    const glow = makeGlowSprite(glowColor, 1.5, 0.35);
+    glow.position.copy(group.position).add(new THREE.Vector3(0, 0.4, -0.05));
+    this.decorRoot.add(glow);
+  }
+
+  private addGiantMushroom(col: number, groundRow: number, height: number, capR: number, capColor: string, capGlow: string): void {
+    if (this.getTile(col, groundRow) !== Tile.Mycelium) return;
+    if (this.getTile(col, groundRow - 1) !== Tile.Air) return;
+    const g = new THREE.Group();
+    const stemMat = new THREE.MeshStandardMaterial({ color: '#e6d8c4', roughness: 0.85, emissive: '#4a3a5a', emissiveIntensity: 0.3 });
+    const capMat = new THREE.MeshStandardMaterial({ color: capColor, roughness: 0.55, emissive: capGlow, emissiveIntensity: 0.75, flatShading: true });
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * capR, 0.26 * capR, height, 8), stemMat);
+    stem.position.y = height / 2;
+    stem.rotation.z = 0.04;
+    g.add(stem);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(capR, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), capMat);
+    cap.position.y = height - 0.05;
+    cap.scale.set(1, 0.72, 1);
+    g.add(cap);
+    const spotMat = new THREE.MeshStandardMaterial({ color: '#fff2c4', emissive: '#ffd36b', emissiveIntensity: 1.4, roughness: 0.4 });
+    for (const a of [0.4, 1.7, 2.9, 4.4, 5.4]) {
+      const spot = new THREE.Mesh(new THREE.SphereGeometry(capR * 0.13, 6, 4), spotMat);
+      spot.position.set(Math.cos(a) * capR * 0.72, height - 0.05 + capR * 0.3 * 0.72, Math.sin(a) * capR * 0.72);
+      g.add(spot);
+    }
+    const glow = makeGlowSprite(capGlow, 2.6 + capR, 0.26);
+    glow.position.set(0, height + 0.1, -0.1);
+    g.add(glow);
+    g.position.set(col + 0.5, rowTopY(groundRow), 0.34);
+    this.decorRoot.add(g);
   }
 
   private buildSanctuaryDecor(): void {

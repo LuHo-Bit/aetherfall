@@ -6,6 +6,7 @@ import type { World } from '../world/world';
 import {
   WORLD_W, clamp, lerp, easeOutCubic, easeInOutQuad,
 } from '../core/types';
+import { isZenithPosition } from '../world/biomes';
 import { stepBody } from '../world/physics';
 import {
   getCapeTexture, getShadowTexture, getGlowTexture,
@@ -582,6 +583,10 @@ export class Player {
     const wasGrounded = this.grounded;
     const fallSpeed = this.vy;
     const speed = RUN_SPEED * speedMult;
+    // Environmental movement: water slows and buoys the player, ice is slick, the Zenith has low gravity.
+    const inWater = world.isWaterAt(this.x, this.y + 0.34) || world.isWaterAt(this.x, this.centerY);
+    const lowGrav = isZenithPosition(this.x, this.y);
+    const slippery = this.grounded && world.isSlipperyAt(this.x, this.y);
 
     if (this.dead) {
       // Limp fall.
@@ -619,11 +624,13 @@ export class Player {
         this.vx = this.dashDir * speed * 0.7;
       }
     } else {
-      const targetSpeed = axis * speed;
+      const targetSpeed = axis * speed * (inWater ? 0.72 : 1);
+      const accel = inWater ? 40 : slippery ? 22 : 78;
+      const decel = inWater ? 28 : slippery ? 9 : 70;
       if (axis !== 0) {
-        this.vx = moveToward(this.vx, targetSpeed, (this.grounded ? 78 : 46) * dt);
+        this.vx = moveToward(this.vx, targetSpeed, (this.grounded ? accel : 46) * dt);
       } else {
-        this.vx = moveToward(this.vx, 0, (this.grounded ? 70 : 18) * dt);
+        this.vx = moveToward(this.vx, 0, (this.grounded ? decel : 18) * dt);
       }
     }
 
@@ -650,7 +657,8 @@ export class Player {
         this.onPlatform = false;
         this.jumpBuffer = 0;
       } else if (this.grounded || this.coyote > 0) {
-        this.vy = JUMP_VEL;
+        // A jump out of water is capped; holding jump in water rises steadily instead.
+        this.vy = inWater ? 6.2 : JUMP_VEL;
         this.grounded = false;
         this.onPlatform = false;
         this.coyote = 0;
@@ -660,6 +668,12 @@ export class Player {
         this.dropTimer = 0;
         this.audio.sfx('jump');
         this.fx.burst(this.x, this.y + 0.05, { count: 5, colors: ['#a9fbff', '#ffffff'], speed: 2.4, life: 0.32, size: 0.14, angle: Math.PI / 2, spread: 2.6, gravity: 2 });
+      } else if (inWater) {
+        // Hop out of the water: enough lift to clear a one-tile bank.
+        this.vy = 9.6;
+        this.jumpBuffer = 0;
+        this.jumpCutArmed = true;
+        this.audio.sfx('jump');
       } else if (hasDoubleJump && this.jumpsUsed < 2) {
         this.vy = DOUBLE_JUMP_VEL;
         this.jumpsUsed = 2;
@@ -692,9 +706,14 @@ export class Player {
       this.fx.burst(this.x, this.y + 0.45, { count: 10, colors: ['#7ff7ff', '#c7ffff', '#ffffff'], speed: 4, life: 0.35, size: 0.2, angle: this.dashDir > 0 ? Math.PI : 0, spread: 1.4 });
     }
 
-    // Gravity (suspended during dash)
+    // Gravity (suspended during dash). Water buoys, the Zenith lowers gravity.
     if (this.dashTimer <= 0) {
-      this.vy = Math.max(-MAX_FALL, this.vy - GRAVITY * dt);
+      const grav = inWater ? GRAVITY * 0.3 : lowGrav ? GRAVITY * 0.45 : GRAVITY;
+      const maxFall = inWater ? 4.5 : lowGrav ? 14 : MAX_FALL;
+      this.vy = Math.max(-maxFall, this.vy - grav * dt);
+      if (inWater && jumpHeld && canControl && this.vy < 3.6) {
+        this.vy = Math.min(3.6, this.vy + 30 * dt);
+      }
     }
 
     stepBody(world, this, dt, {
@@ -705,7 +724,7 @@ export class Player {
     });
 
     // Landing feedback
-    if (!wasGrounded && this.grounded && fallSpeed < -8.5) {
+    if (!wasGrounded && this.grounded && fallSpeed < -8.5 && !inWater) {
       this.audio.sfx('land');
       this.fx.burst(this.x, this.y + 0.04, { count: 7, colors: ['#b5d8d8', '#7bd6cb', '#ffffff'], speed: 2.6, life: 0.32, size: 0.17, angle: Math.PI, spread: Math.PI, gravity: 4 });
     }

@@ -31,8 +31,17 @@ interface BuffChip { id: string; label: string; timeText: string; kind: 'warm' |
 interface PromptInfo { key?: string; text: string; locked?: boolean; }
 interface TileTipInfo { x: number; y: number; text: string; hard?: string; blocked?: boolean; }
 
-const TILE_COLORS_NORMAL = ['', '#684a3b', '#2fbf9b', '#414c67', '#262d4a', '#c79681', '#62ecf7', '#eab24e', '#8a5c3d', '#228f73', '#d6a25c', '#ffb055', '#e0a65e', '#ffcf5c'];
-const TILE_COLORS_BLOOM = ['', '#6d4a44', '#3fc191', '#454e6b', '#2a2c50', '#cf9b8e', '#7df0ff', '#f5bd58', '#8f5d45', '#c25a9e', '#e0ab68', '#ffb867', '#f0b56a', '#ffd97a'];
+// One colour per Tile enum value (index = Tile number, 0 = Air).
+const TILE_COLORS_NORMAL = [
+  '', '#684a3b', '#2fbf9b', '#414c67', '#262d4a', '#c79681', '#62ecf7', '#eab24e', '#8a5c3d', '#228f73', '#d6a25c', '#ffb055', '#e0a65e', '#ffcf5c',
+  '#e2c27a', '#c08a4a', '#2a2238', '#ff8a3a', '#e8f2ff', '#a8dcf5', '#5f86a8', '#7fd8ff', '#9a5cc0', '#4f6a4a', '#8fe05a', '#3c2f5c', '#6a2c78', '#ff6ee0',
+  '#7fe0c0', '#7f9cc0', '#ffd36b', '#6a7cf0', '#6a3a4a', '#ff6a3a', '#5a2a2c', '#ff7a2a', '#3f8fd0',
+];
+const TILE_COLORS_BLOOM = [
+  '', '#6d4a44', '#3fc191', '#454e6b', '#2a2c50', '#cf9b8e', '#7df0ff', '#f5bd58', '#8f5d45', '#c25a9e', '#e0ab68', '#ffb867', '#f0b56a', '#ffd97a',
+  '#e2c27a', '#c08a4a', '#2a2238', '#ff8a3a', '#e8f2ff', '#a8dcf5', '#5f86a8', '#7fd8ff', '#9a5cc0', '#4f6a4a', '#8fe05a', '#3c2f5c', '#6a2c78', '#ff6ee0',
+  '#7fe0c0', '#7f9cc0', '#ffd36b', '#6a7cf0', '#6a3a4a', '#ff6a3a', '#5a2a2c', '#ff7a2a', '#3f8fd0',
+];
 
 const HELP_HTML = `
   <div class="overlay-panel help-panel">
@@ -77,6 +86,11 @@ const HELP_HTML = `
           <li>When your backpack is full, pickups stay in the world and a warning appears. Store items in a chest or upgrade your pack.</li>
           <li>Right-click places the chosen block. Wooden platforms are one-way: jump up through them, hold <b>S + Space</b> to drop.</li>
           <li><b>Caves under the valley:</b> a glowing cave mouth in the western wilds drops into the Valley Caverns. Climb the zig-zag ledges inside the mouth (or build steps) to get back out. Inside are cave patches of Glowherb and Ember Cap, extra Astral Ore, three treasure chests (press <b>E</b>) and the Deepstone Golem.</li>
+          <li><b>Five surface biomes:</b> head east from the Verdant Expanse into the <b>Scorched Sands</b>, <b>Frostbound Peaks</b>, <b>Fungal Mire</b> and <b>Astral Scar</b>. Each has its own blocks, ore (Fire Ore, Frost Ore, Jungle Ore, Corruption Shards) and biome-coloured creatures that drop bonus materials. Ice is slick; mire ponds and deep cavern lakes can be swum (hold jump to rise).</li>
+          <li><b>Weather:</b> the outer biomes raise hazards on the surface: Glass Storm, Blizzard (shoves you sideways), Toxic Spores and Gravity Wells. Storms and spores do no harm under a solid roof — dig into a hill, stand under a floating rock, or build cover.</li>
+          <li><b>Strata:</b> every biome has five layers: the <b>Zenith</b> sky islands, the Surface, the Underground, the <b>Caverns</b> (rows 58-91: lakes, Abyssal Ore and hidden vaults) and the <b>Core</b> (magma pools, Ignis Ore and five Demon Brick halls).</li>
+          <li><b>Sky Gates:</b> each biome has one Sky Gate on the surface; press <b>E</b> to rise to its island in the Zenith (low gravity, Star Metal, and a treasure chest on two islands). Stand on the Descent Rune and press <b>E</b> to come back down.</li>
+          <li><b>Magma:</b> magma in the Core cannot be mined and burns for 10 damage. Bridge it with Dirt, or cross on the Demon Brick pillars and ledges.</li>
           <li>Death is forgiving: respawn at camp and recover your dropped gold and orbs from a tombstone where you fell. If you die again first, that pile is lost.</li>
           <li>Progress auto-saves after key moments. <b>Esc</b> opens the menu to save or return to title.</li>
         </ul>
@@ -134,6 +148,9 @@ export class UI {
   private tooltipEl!: HTMLElement;
   private minimapCanvas!: HTMLCanvasElement;
   private minimapCtx!: CanvasRenderingContext2D;
+  // Cached base map (1 pixel per tile), rebuilt only after a world edit or a Bloom change.
+  private mapBase: HTMLCanvasElement | null = null;
+  private mapBaseKey = '';
 
   private cache = new Map<string, string>();
   private hoverSlot: number | null = null;
@@ -378,7 +395,7 @@ export class UI {
     setText(dashLabel, dashReady ? 'AETHER DASH' : 'RECHARGING');
 
     setText(this.els['region-chip'], g.getRegionLabel());
-    setText(this.els['minimap-label'], state.flags.bloom ? 'The Bloom' : 'Verdant Expanse');
+    setText(this.els['minimap-label'], g.getRegionLabel());
 
     // Buffs
     const buffs = g.getActiveBuffs();
@@ -647,20 +664,38 @@ export class UI {
     const world = g.world;
     const bloom = g.state.flags.bloom;
     const palette = bloom ? TILE_COLORS_BLOOM : TILE_COLORS_NORMAL;
-    const sx = cw / WORLD_W;
-    const sy = ch / WORLD_H;
     ctx.clearRect(0, 0, cw, ch);
     ctx.fillStyle = 'rgba(4, 10, 20, 0.8)';
     ctx.fillRect(0, 0, cw, ch);
 
-    for (let row = 0; row < WORLD_H; row++) {
-      for (let col = 0; col < WORLD_W; col++) {
-        const t = world.tiles[row * WORLD_W + col];
-        if (t === Tile.Air || t >= cols) continue;
-        ctx.fillStyle = palette[t];
-        ctx.fillRect(col * sx, row * sy, Math.ceil(sx), Math.ceil(sy));
-      }
+    // Base terrain: draw the 512x128 tile grid into an offscreen ImageData once, then blit it.
+    const baseKey = `${world.revision}|${bloom ? 1 : 0}|${cols}`;
+    if (!this.mapBase) {
+      this.mapBase = document.createElement('canvas');
+      this.mapBase.width = WORLD_W;
+      this.mapBase.height = WORLD_H;
     }
+    if (this.mapBaseKey !== baseKey) {
+      this.mapBaseKey = baseKey;
+      const bctx = this.mapBase.getContext('2d')!;
+      const img = bctx.createImageData(WORLD_W, WORLD_H);
+      const data = img.data;
+      for (let row = 0; row < WORLD_H; row++) {
+        for (let col = 0; col < WORLD_W; col++) {
+          const t = world.tiles[row * WORLD_W + col];
+          if (t === Tile.Air || t >= cols) continue;
+          const hex = palette[t];
+          const o = (row * WORLD_W + col) * 4;
+          data[o] = parseInt(hex.slice(1, 3), 16);
+          data[o + 1] = parseInt(hex.slice(3, 5), 16);
+          data[o + 2] = parseInt(hex.slice(5, 7), 16);
+          data[o + 3] = 255;
+        }
+      }
+      bctx.putImageData(img, 0, 0);
+    }
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.mapBase, 0, 0, WORLD_W, WORLD_H, 0, 0, cw, ch);
 
     const now = performance.now() / 1000;
     const drawDiamond = (x: number, y: number, r: number, fill: string, stroke?: string, glow = 0) => {
