@@ -176,8 +176,9 @@ export class ProjectileSystem {
         }
       } else {
         p.x = nx; p.y = ny;
-        // Straight projectiles burst on solid terrain.
-        const solidHit = world.solidAtWorld(p.x, p.y) || world.solidAtWorld(p.x + Math.sign(p.vx) * p.r * 0.7, p.y + Math.sign(p.vy) * p.r * 0.7);
+        // Straight projectiles burst on solid terrain and on trees (trunks and canopies give cover).
+        const solidHit = world.blocksShotAt(p.x, p.y)
+          || world.blocksShotAt(p.x + Math.sign(p.vx) * p.r * 0.7, p.y + Math.sign(p.vy) * p.r * 0.7);
         if (solidHit) {
           const c = projCore(p.kind);
           fx.burst(p.x, p.y, { count: 6, colors: [c, '#ffffff'], speed: 2.5, life: 0.28, size: 0.15 });

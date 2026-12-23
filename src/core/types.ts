@@ -165,7 +165,8 @@ export const TILE_HARDNESS: Record<Tile, number> = {
 };
 
 // Two layers: foreground tiles fill the playfield and block movement. Background tiles (tree trunks
-// and canopies, Terraria-style) stand behind the player, never collide, and draw on their own layer.
+// and canopies, Terraria-style) stand behind the player and never collide, but they still give cover:
+// they stop projectiles, block ranged line of sight, and a canopy shelters from surface weather.
 const BACKGROUND_TILES: Tile[] = [Tile.Log, Tile.Leaves];
 export const BG_TILES: boolean[] = Array.from({ length: TILE_COUNT }, (_, i) => BACKGROUND_TILES.includes(i as Tile));
 // Non-solid tiles: every background tile, the one-way plank platform, campfires, chests, treasure and liquids.

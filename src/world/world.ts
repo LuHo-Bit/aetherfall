@@ -676,6 +676,16 @@ export class World {
     return SOLID_TILES[this.tiles[tileKey(col, row)]];
   }
 
+  // True when a point is solid or covered by a background tree (trunk or canopy). Movement passes
+  // through trees, but they stop projectiles and break ranged line of sight just like solid ground.
+  blocksShotAt(wx: number, wy: number): boolean {
+    const col = Math.floor(wx);
+    const row = yToRow(wy);
+    if (!this.isInside(col, row)) return true;
+    const t = this.tiles[tileKey(col, row)];
+    return SOLID_TILES[t] || BG_TILES[t];
+  }
+
   // Axis-aligned rectangle test. x,y = lower-left corner; w,h = size.
   solidRect(x: number, y: number, w: number, h: number): boolean {
     const eps = 0.0001;
@@ -757,11 +767,12 @@ export class World {
     return false;
   }
 
-  // True when a solid tile sits within `depth` rows above the cell (shelter from surface hazards).
+  // True when a solid tile or a tree canopy sits within `depth` rows above the cell (shelter from surface hazards).
   hasRoof(col: number, row: number, depth = 6): boolean {
     if (col < 0 || col >= WORLD_W) return false;
     for (let r = row - 1; r >= Math.max(0, row - depth); r--) {
-      if (SOLID_TILES[this.tiles[tileKey(col, r)]]) return true;
+      const t = this.tiles[tileKey(col, r)];
+      if (SOLID_TILES[t] || t === Tile.Leaves) return true;
     }
     return false;
   }

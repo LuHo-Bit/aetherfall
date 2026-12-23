@@ -58,11 +58,14 @@ function moveToward(v: number, target: number, maxDelta: number): number {
   return v + Math.sign(target - v) * maxDelta;
 }
 
-// Ranged creatures only cast when no solid tile blocks the line to the player.
+// Ranged creatures only cast when the shot can leave the muzzle and reach the player: solid tiles and
+// trees (trunks and canopies) block the line. Sampled at most 0.4 tiles apart so a 1-tile trunk cannot
+// be skipped, and both the muzzle and the player are sampled.
 function hasLineOfSight(ctx: EnemyContext, x0: number, y0: number, x1: number, y1: number): boolean {
-  for (let i = 1; i < 7; i++) {
-    const t = i / 7;
-    if (ctx.world.solidAtWorld(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)) return false;
+  const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.4));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    if (ctx.world.blocksShotAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)) return false;
   }
   return true;
 }
@@ -726,7 +729,7 @@ export class Enemy {
     const dy = player.centerY - (this.y + 0.36);
     const distX = Math.abs(dx);
     const inRange = !player.dead && distX < 12.5 && Math.abs(dy) < 6.5
-      && hasLineOfSight(ctx, this.x, this.y + 0.36, player.centerX, player.centerY);
+      && hasLineOfSight(ctx, this.x + this.facing * 0.55, this.y + 0.42, player.centerX, player.centerY);
 
     if (this.windup > 0) {
       this.windup -= dt;
@@ -840,7 +843,7 @@ export class Enemy {
         ctx.fx.ring(sx, sy, '#b79cff', 0.9, 0.3, 0.8);
         this.flash = 0.08;
       }
-    } else if (!player.dead && dist < 11.5 && hasLineOfSight(ctx, this.x, this.y, player.centerX, player.centerY)) {
+    } else if (!player.dead && dist < 11.5 && hasLineOfSight(ctx, this.x + this.facing * 0.34, this.y + 0.05, player.centerX, player.centerY)) {
       this.attackTimer -= dt;
       if (this.attackTimer <= 0) {
         this.attackTimer = 3.1 + Math.random() * 0.5;
@@ -980,7 +983,7 @@ export class Enemy {
     if (this.shardCooldown > 0) this.shardCooldown = Math.max(0, this.shardCooldown - dt);
     const playerInLair = player.centerX > 59.0 && player.centerX < 70.0;
     const engaged = !player.dead && playerInLair && distX < 11 && Math.abs(dy) < 5.5;
-    const hasLos = hasLineOfSight(ctx, this.x, this.y + 0.9, player.centerX, player.centerY);
+    const hasLos = hasLineOfSight(ctx, this.x + this.facing * 0.55, this.y + 1.0, player.centerX, player.centerY);
 
     if (this.slamState === 1) {
       // Wind-up: both arms rise, then the fists crash down in a short shockwave.
