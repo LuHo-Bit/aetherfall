@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  Tile, WORLD_W, WORLD_H, CAMP_SURFACE_ROW, ARENA_SURFACE_ROW, SOLID_TILES, PLATFORM_TILES,
+  Tile, WORLD_W, WORLD_H, CAMP_SURFACE_ROW, ARENA_SURFACE_ROW, SOLID_TILES, PLATFORM_TILES, BG_TILES,
   CAVERN_TOP_ROW, CORE_TOP_ROW,
   ALTAR_X, clamp, lerp, rowTopY, rowCenterY, yToRow, tileKey,
   type ItemKey, type OrbCounts,
@@ -65,6 +65,11 @@ interface TileInstance {
 const TILE_BOX = new THREE.BoxGeometry(1.02, 1.02, 0.86);
 const PLANK_BOX = new THREE.BoxGeometry(1.03, 0.26, 0.82);
 const LIQUID_BOX = new THREE.BoxGeometry(1.03, 0.8, 0.82);
+// Background-layer tiles (tree trunks and canopies) sit this far behind the foreground tile face,
+// so the player, creatures and foreground blocks always draw in front of them.
+const BG_TILE_Z = -0.86;
+// Slightly darker, cooler tint that reads as a layer behind the playfield.
+const BG_TINT: [number, number, number] = [0.85, 0.88, 0.93];
 
 const materialCache = new Map<string, THREE.MeshStandardMaterial>();
 const tuftCache = new Map<string, THREE.CanvasTexture>();
@@ -170,6 +175,8 @@ interface CampfireFlicker {
 
 export class World {
   readonly group = new THREE.Group();
+  // Background layer (trees): drawn behind the foreground tiles and never collides.
+  private bgRoot = new THREE.Group();
   private tileRoot = new THREE.Group();
   private decorRoot = new THREE.Group();
   private bloomRoot = new THREE.Group();
@@ -196,7 +203,7 @@ export class World {
   readonly gearDefs: [number, number][] = [[35, 1], [42, 2], [48, 1], [54, 2], [62, 1]];
 
   constructor(scene: THREE.Scene, diff: [number, number][] = [], bloom = false) {
-    this.group.add(this.tileRoot, this.decorRoot, this.bloomRoot);
+    this.group.add(this.bgRoot, this.tileRoot, this.decorRoot, this.bloomRoot);
     scene.add(this.group);
     this.reset(diff, bloom);
   }
@@ -789,6 +796,7 @@ export class World {
   // ---------- Rendering ----------
 
   rebuild(): void {
+    this.bgRoot.clear();
     this.tileRoot.clear();
     this.campfireFlickers = [];
     this.treasureFlickers = [];
@@ -825,6 +833,9 @@ export class World {
         } else if (t === Tile.Snow || t === Tile.Sand || t === Tile.SkyGrass || t === Tile.Mycelium || t === Tile.CorruptedCrust) {
           r = 0.97 + v * 0.06; g = 0.97 + v * 0.05; b = 0.97 + v * 0.05;
         }
+        if (BG_TILES[t]) {
+          r *= BG_TINT[0]; g *= BG_TINT[1]; b *= BG_TINT[2];
+        }
         bucket.push({ col, row, r, g, b });
       }
     }
@@ -832,6 +843,7 @@ export class World {
     for (const [tile, list] of buckets) {
       const isPlank = tile === Tile.Plank;
       const isLiquid = tile === Tile.Magma || tile === Tile.Water;
+      const isBg = BG_TILES[tile];
       const mesh = new THREE.InstancedMesh(
         isPlank ? PLANK_BOX : isLiquid ? LIQUID_BOX : TILE_BOX,
         getTileMaterial(tile, this.bloomActive),
@@ -846,6 +858,8 @@ export class World {
           dummy.scale.set(1, 1, 1);
         } else if (isLiquid) {
           dummy.position.set(inst.col + 0.5, rowTopY(inst.row) - 0.4, -0.43);
+        } else if (isBg) {
+          dummy.position.set(inst.col + 0.5, rowCenterY(inst.row), BG_TILE_Z);
         } else {
           dummy.position.set(inst.col + 0.5, rowCenterY(inst.row), -0.44);
         }
@@ -858,7 +872,7 @@ export class World {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.frustumCulled = false;
-      this.tileRoot.add(mesh);
+      (isBg ? this.bgRoot : this.tileRoot).add(mesh);
     }
 
     if (!this.campfireMat) {

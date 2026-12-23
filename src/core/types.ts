@@ -164,9 +164,13 @@ export const TILE_HARDNESS: Record<Tile, number> = {
   [Tile.Water]: 99,
 };
 
-// Tiles that do not block movement. Plank is a one-way platform; liquid and hazard tiles are non-solid too.
+// Two layers: foreground tiles fill the playfield and block movement. Background tiles (tree trunks
+// and canopies, Terraria-style) stand behind the player, never collide, and draw on their own layer.
+const BACKGROUND_TILES: Tile[] = [Tile.Log, Tile.Leaves];
+export const BG_TILES: boolean[] = Array.from({ length: TILE_COUNT }, (_, i) => BACKGROUND_TILES.includes(i as Tile));
+// Non-solid tiles: every background tile, the one-way plank platform, campfires, chests, treasure and liquids.
 const NON_SOLID_TILES: Tile[] = [
-  Tile.Air, Tile.Plank, Tile.Campfire, Tile.Chest, Tile.Treasure, Tile.Magma, Tile.Water,
+  Tile.Air, Tile.Plank, Tile.Campfire, Tile.Chest, Tile.Treasure, Tile.Magma, Tile.Water, ...BACKGROUND_TILES,
 ];
 export const SOLID_TILES: boolean[] = Array.from({ length: TILE_COUNT }, (_, i) => !NON_SOLID_TILES.includes(i as Tile));
 export const PLATFORM_TILES: boolean[] = Array.from({ length: TILE_COUNT }, (_, i) => i === Tile.Plank);

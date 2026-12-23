@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
-  Tile, TILE_NAMES, TILE_HARDNESS, WORLD_W, WORLD_H,
+  Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H,
   SPAWN_X, SPAWN_Y, ALTAR_X, ARENA_GROUND_Y, ARENA_LEFT, ARENA_RIGHT, RECIPE,
   HOTBAR_SIZE, HOTBAR_ITEMS, HOTBAR_TOOLS, HOTBAR_RESOURCE, RESOURCE_HOTBAR, createDefaultHotbar, hotbarKeyLabel,
   POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
@@ -916,7 +916,7 @@ export class Game {
     const open = cols.filter((col) => {
       const row = this.world.surfaceRows[col] ?? 22;
       const t = this.world.getTile(col, row);
-      if (t === Tile.Air || t === Tile.Log || t === Tile.Leaves || t === Tile.Campfire || t === Tile.Chest || t === Tile.Water) return false;
+      if (t === Tile.Air || t === Tile.Campfire || t === Tile.Chest || t === Tile.Water) return false;
       const above = this.world.getTile(col, row - 1);
       if (above !== Tile.Air && above !== Tile.Plank) return false;
       const x = col + 0.5;
@@ -1501,6 +1501,7 @@ export class Game {
       let hardText = '';
       if (tooHard) hardText = `Requires Power ${hard} — refine your pickaxe`;
       else if (!distOk) hardText = 'Out of reach';
+      else if (BG_TILES[tile]) hardText = 'Chop to fell the tree';
       else if (hard > 0) hardText = `Power ${hard} · ${(stats.interval / (1 + sumAffix(this.state.sword, 'miningPct') / 100)).toFixed(2)}s`;
       else hardText = 'Soft';
       return { x: mx, y: my, text: TILE_NAMES[tile], hard: hardText, blocked: tooHard || !distOk };
@@ -1508,7 +1509,7 @@ export class Game {
     const info = this.buildSlotInfo(slot);
     if (!info) return null;
     const existing = this.world.getTile(col, row);
-    if (existing !== Tile.Air) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'Space occupied', blocked: true };
+    if (existing !== Tile.Air) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: BG_TILES[existing] ? 'Chop the tree first' : 'Space occupied', blocked: true };
     if (this.world.isReservedCell(col, row)) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'Reserved ground', blocked: true };
     const cx = col + 0.5, cy = rowCenterY(row);
     if (Math.hypot(cx - p.centerX, cy - p.centerY) > 7.6) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'Out of reach', blocked: true };
@@ -2016,7 +2017,7 @@ export class Game {
     const oreBonus = hasRelic(this.state.relics, 'abyssalLodestone') ? 1 : 0;
 
     const treeId = this.world.treeIdAt(col, row);
-    if (treeId !== undefined && (tile === Tile.Log || tile === Tile.Leaves)) {
+    if (treeId !== undefined && BG_TILES[tile]) {
       return this.fellTree(treeId, col, row);
     }
 

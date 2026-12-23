@@ -937,7 +937,7 @@ export class Enemy {
     this.vy = Math.max(-22, this.vy - 30 * dt);
     const blocked = stepBody(world, this, dt, { usePlatforms: false, minX: 2.2, maxX: WORLD_W - 2.2 });
 
-    // A charge ends early against a wall or tree.
+    // A charge ends early against a wall.
     if (charging && blocked) {
       this.chargeState = 3;
       this.chargeTimer = 1.0;
