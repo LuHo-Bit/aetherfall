@@ -218,7 +218,9 @@ export class ProjectileSystem {
             const c = projCore(p.kind);
             fx.burst(p.x, p.y, { count: 8, colors: [c, '#ffffff'], speed: 3.5, life: 0.3, size: 0.16 });
             if (warded) {
-              fx.number(player.x + 0.5, player.y + 1.7, 'WARDED', '#9ff4ff', 0.34);
+              // Put the tag on the far side of the player from the shard's origin, clear of "-6" and the attacker's loot popups.
+              const side = p.vx > 0 ? 1 : -1;
+              fx.number(player.x + side * 0.5, player.y + 1.85, 'WARDED', '#9ff4ff', 0.34);
               fx.ring(player.x, player.y + 0.85, '#9ff4ff', 1.3, 0.25, 0.7);
             }
             hooks.shake(0.28);

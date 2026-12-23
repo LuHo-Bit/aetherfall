@@ -611,8 +611,8 @@ export class Enemy {
       this.vy = Math.max(this.vy, crit ? 6.6 : 4.8);
       this.grounded = false;
     }
-    // Glass-touched creatures of the Scorched Sands answer a sword hit by reflecting a glass shard.
-    if (this.hp > 0 && this.variant === 'desert' && ctx.glassified && this.reflectCooldown <= 0 && !ctx.player.dead) {
+    // Glass-touched creatures answer every sword hit — even a lethal one — by reflecting a glass shard.
+    if (this.variant === 'desert' && ctx.glassified && this.reflectCooldown <= 0 && !ctx.player.dead) {
       this.reflectCooldown = 2.4;
       const ox = this.x, oy = this.y + Math.min(this.h, 1.0) * 0.6;
       const dx = ctx.player.centerX - ox, dy = ctx.player.centerY - oy;
