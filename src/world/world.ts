@@ -55,6 +55,9 @@ const CAVE_SHAFT_LEDGES: [number, number][] = [
 ];
 // The cave mini-boss waits on the Deepstone Vault floor (row 43).
 export const CAVE_BOSS_SPAWN = { x: 65.5, floorRow: 43 };
+// Prismatic Shard spires that rise across glassified Scorched Sands (offsets from the desert's first column).
+// They stay clear of the Sky Gate, the Sunken Court and its pillars, the crystal clusters and the gather nodes.
+const PRISM_SURFACE_OFFSETS = [3, 16, 25, 74, 76, 83, 90, 98];
 
 interface TileInstance {
   col: number;
@@ -126,6 +129,14 @@ function getTileMaterial(tile: Tile, bloom: boolean): THREE.MeshStandardMaterial
     });
   } else if (tile === Tile.DemonBrick) {
     mat = new THREE.MeshStandardMaterial({ map, roughness: 0.82, metalness: 0.05, emissive: new THREE.Color('#3a120c'), emissiveIntensity: 0.4 });
+  } else if (tile === Tile.Glass) {
+    mat = new THREE.MeshStandardMaterial({
+      map, roughness: 0.2, metalness: 0.24, emissive: new THREE.Color('#3fb6d8'), emissiveMap: map, emissiveIntensity: 0.5,
+    });
+  } else if (tile === Tile.PrismaticShard) {
+    mat = new THREE.MeshStandardMaterial({
+      map, roughness: 0.34, metalness: 0.2, emissive: new THREE.Color('#8fe6ff'), emissiveMap: map, emissiveIntensity: 1.2,
+    });
   } else {
     mat = new THREE.MeshStandardMaterial({ map, roughness: 0.93, metalness: 0.02 });
   }
@@ -195,6 +206,8 @@ export class World {
   readonly starCols = [46, 68, 98, 151, 181, 251, 281, 351, 381, 451, 481];
   readonly skyGates: SkyGateDef[] = SKY_GATES;
   bloomActive = false;
+  // True once the Desert King has fallen: Scorched Sands is living glass and Prismatic Shards grow there.
+  glassActive = false;
   // Bumped on every rebuild so the survey map can cache its base image.
   revision = 0;
 
@@ -204,14 +217,15 @@ export class World {
 
   readonly gearDefs: [number, number][] = [[35, 1], [42, 2], [48, 1], [54, 2], [62, 1]];
 
-  constructor(scene: THREE.Scene, diff: [number, number][] = [], bloom = false) {
+  constructor(scene: THREE.Scene, diff: [number, number][] = [], bloom = false, glass = false) {
     this.group.add(this.bgRoot, this.tileRoot, this.decorRoot, this.bloomRoot);
     scene.add(this.group);
-    this.reset(diff, bloom);
+    this.reset(diff, bloom, glass);
   }
 
-  reset(diff: [number, number][] = [], bloom = false): void {
+  reset(diff: [number, number][] = [], bloom = false, glass = false): void {
     this.bloomActive = bloom;
+    this.glassActive = glass;
     this.diff = new Map<number, Tile>();
     for (const [k, v] of diff) this.diff.set(k, v as Tile);
     this.generate();
@@ -418,6 +432,13 @@ export class World {
           for (let r = h - height; r < h; r++) this.tiles[tileKey(col, r)] = Tile.Obsidian;
         }
       }
+      // The Sunken Court: three rows of platforms for the Desert King fight (same spacing as the Warden arena).
+      addPlatform(146, 157, 20);
+      addPlatform(168, 181, 20);
+      addPlatform(151, 165, 17);
+      addPlatform(172, 180, 17);
+      addPlatform(147, 158, 14);
+      addPlatform(165, 178, 14);
     }
 
     // Frostbound Peaks: Frost Ore veins, frozen machinery and ice spires.
@@ -589,6 +610,37 @@ export class World {
     for (const t of TREASURE_SPOTS) {
       this.tiles[tileKey(t.col, t.row)] = Tile.Treasure;
       this.treasureNodes.push({ col: t.col, row: t.row });
+    }
+
+    // ===== The Glassification: Scorched Sands turns to living glass and Prismatic Shards rise =====
+    if (this.glassActive) {
+      const desert = BIOMES[1];
+      for (let col = desert.c0; col <= desert.c1; col++) {
+        for (let row = 0; row < CAVERN_TOP_ROW; row++) {
+          const idx = tileKey(col, row);
+          if (this.tiles[idx] === Tile.Sand) this.tiles[idx] = Tile.Glass;
+        }
+      }
+      // Crystal spires standing on the glass dunes.
+      PRISM_SURFACE_OFFSETS.forEach((off, i) => {
+        const col = desert.c0 + off;
+        const h = this.surfaceRows[col];
+        if (this.getTile(col, h) !== Tile.Glass) return;
+        const height = 2 + (i % 2);
+        for (let k = 1; k <= height; k++) {
+          if (this.getTile(col, h - k) !== Tile.Air) break;
+          this.tiles[tileKey(col, h - k)] = Tile.PrismaticShard;
+        }
+      });
+      // Veins through the sandstone under the dunes.
+      for (let col = desert.c0 + 1; col < desert.c1; col++) {
+        const h = this.surfaceRows[col];
+        for (let row = h + 2; row <= h + 9; row++) {
+          const idx = tileKey(col, row);
+          if (this.tiles[idx] !== Tile.Sandstone) continue;
+          if (fbm2(col * 0.42 + 19, row * 0.46 + 7, 521, 2) > 0.735) this.tiles[idx] = Tile.PrismaticShard;
+        }
+      }
     }
 
     // Solid world borders at the far left and right columns, and the bedrock floor.
@@ -845,6 +897,10 @@ export class World {
           r = 0.94 + v * 0.1; g = 0.96 + v * 0.08; b = 0.96 + v * 0.08;
         } else if (t === Tile.Snow || t === Tile.Sand || t === Tile.SkyGrass || t === Tile.Mycelium || t === Tile.CorruptedCrust) {
           r = 0.97 + v * 0.06; g = 0.97 + v * 0.05; b = 0.97 + v * 0.05;
+        } else if (t === Tile.Glass) {
+          r = 0.94 + v * 0.12; g = 0.96 + v * 0.1; b = 1.0;
+        } else if (t === Tile.PrismaticShard) {
+          r = 0.97 + v * 0.08; g = 0.97 + v * 0.06; b = 1.0;
         }
         if (BG_TILES[t]) {
           r *= BG_TINT[0]; g *= BG_TINT[1]; b *= BG_TINT[2];
@@ -1010,6 +1066,35 @@ export class World {
         }
       }
     }
+
+    // The Glassification: prismatic shimmer and little glass sprigs across the glassified dunes.
+    if (this.glassActive) {
+      for (let col = 113; col <= 210; col += 2) {
+        const row = this.surfaceRows[col];
+        if (this.getTile(col, row) !== Tile.Glass || this.getTile(col, row - 1) !== Tile.Air) continue;
+        const v = hash2(col, 23, 97);
+        const glow = makeGlowSprite(v > 0.55 ? '#ffd9f2' : '#8fefff', 1.4 + v * 0.9, 0.2 + v * 0.16);
+        glow.position.set(col + 0.5, rowTopY(row) + 0.4, 0.16);
+        this.bloomRoot.add(glow);
+        if (v < 0.2) this.addGlassSprig(col, row, hash2(col, 29, 101));
+      }
+    }
+  }
+
+  private addGlassSprig(col: number, groundRow: number, seed: number): void {
+    const group = new THREE.Group();
+    const colors: [string, string][] = [['#9ff4ff', '#3fc8ea'], ['#ffd9f2', '#e878c0'], ['#fff0b8', '#e8b24a']];
+    for (let i = 0; i < 3; i++) {
+      const [c, e] = colors[(i + Math.floor(seed * 5)) % colors.length];
+      const mat = new THREE.MeshStandardMaterial({ color: c, emissive: e, emissiveIntensity: 1.5, roughness: 0.28, metalness: 0.15 });
+      const h = 0.3 + i * 0.16 + seed * 0.12;
+      const mesh = new THREE.Mesh(new THREE.ConeGeometry(0.08 + i * 0.012, h, 5), mat);
+      mesh.position.set((i - 1) * 0.13, h / 2, 0);
+      mesh.rotation.z = (i - 1) * 0.2;
+      group.add(mesh);
+    }
+    group.position.set(col + 0.5, rowTopY(groundRow), 0.3);
+    this.bloomRoot.add(group);
   }
 
   private addCrystalCluster(col: number, groundRow: number, color: string, emissive: string, glowColor: string): void {

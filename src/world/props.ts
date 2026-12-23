@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { World } from './world';
-import { ALTAR_X, ARENA_GROUND_Y, SPAWN_Y, POT_X, ALEMBIC_X, rowTopY, formatNumber } from '../core/types';
+import {
+  ALTAR_X, ARENA_GROUND_Y, SPAWN_Y, POT_X, ALEMBIC_X, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, rowTopY, formatNumber,
+} from '../core/types';
 import { makeGlowSprite, makeTextSprite } from './textures';
 import { BIOMES } from './biomes';
 
@@ -299,6 +301,72 @@ export function createAltarProp(scene: THREE.Scene, bloom: boolean): AltarProp {
   group.add(label);
   scene.add(group);
   return { group, crystal, crystalMat, glow, glowMat: glow.material as THREE.SpriteMaterial, label };
+}
+
+// The Sun Throne at the east end of the Sunken Court. The Desert King rises in front of it when woken.
+export interface SunThroneProp {
+  group: THREE.Group;
+  disc: THREE.Mesh;
+  crownMat: THREE.MeshStandardMaterial;
+  glowMat: THREE.SpriteMaterial;
+  label: THREE.Sprite;
+}
+
+export function createSunThroneProp(scene: THREE.Scene, glass: boolean): SunThroneProp {
+  const group = new THREE.Group();
+  group.position.set(DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, 0);
+  const obsidian = mat('#241c34', { roughness: 0.5, metalness: 0.35 });
+  const gold = mat('#d9a646', { roughness: 0.35, metalness: 0.7, emissive: '#5a3a10', emissiveIntensity: 0.6 });
+  const sandMat = mat('#c9954e', { roughness: 0.85 });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.28, 0.95), sandMat);
+  base.position.set(0, 0.14, 0.45);
+  group.add(base);
+  const step = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.28, 0.85), obsidian);
+  step.position.set(0, 0.42, 0.45);
+  group.add(step);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.34, 0.75), gold);
+  seat.position.set(0, 0.9, 0.52);
+  group.add(seat);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.5, 0.42), obsidian);
+  back.position.set(0, 1.8, 0.2);
+  group.add(back);
+  const backTrim = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.22, 0.5), gold);
+  backTrim.position.set(0, 3.08, 0.22);
+  group.add(backTrim);
+  for (const sx of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.9, 0.7), obsidian);
+    arm.position.set(sx * 0.95, 1.28, 0.5);
+    group.add(arm);
+    const armCap = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.78), gold);
+    armCap.position.set(sx * 0.95, 1.8, 0.5);
+    group.add(armCap);
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.9, 4), gold);
+    spike.position.set(sx * 1.28, 3.35, 0.2);
+    spike.rotation.z = sx * -0.12;
+    group.add(spike);
+  }
+  const crownMat = mat(glass ? '#9ff4ff' : '#ffd36b', {
+    emissive: glass ? '#4fd8f2' : '#ff9a2a', emissiveIntensity: 2.3, roughness: 0.25, metalness: 0.2,
+  });
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.16, 20), crownMat);
+  disc.rotation.x = Math.PI / 2;
+  disc.position.set(0, 3.75, 0.24);
+  group.add(disc);
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2;
+    const ray = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.42, 4), gold);
+    ray.position.set(Math.cos(a) * 0.68, 3.75 + Math.sin(a) * 0.68, 0.22);
+    ray.rotation.z = a - Math.PI / 2;
+    group.add(ray);
+  }
+  const glow = makeGlowSprite(glass ? '#8fefff' : '#ffb347', 3.2, 0.45);
+  glow.position.set(0, 3.75, 0.1);
+  group.add(glow);
+  const label = makeTextSprite('THE SUN THRONE', glass ? 'THE GLASS COURT RESTS' : 'WAKE THE DESERT KING', glass ? '#9ff4ff' : '#ffd36b', 0.32);
+  label.position.set(0, 5.0, 0.2);
+  group.add(label);
+  scene.add(group);
+  return { group, disc, crownMat, glowMat: glow.material as THREE.SpriteMaterial, label };
 }
 
 export function createTombstone(scene: THREE.Scene, x: number, y: number, gold: number, orbCount = 0): THREE.Group {

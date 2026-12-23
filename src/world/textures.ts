@@ -612,6 +612,87 @@ function makeObsidianTile(): HTMLCanvasElement {
   return canvas;
 }
 
+// Living Glass: the sand of Scorched Sands after the Glassification. Cool, glossy and full of glints.
+function makeGlassTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(1717, ['#7fd7e8', '#96e6f2', '#6cc4dc', '#b8f4fb'], 16);
+  ctx.fillStyle = 'rgba(240, 253, 255, 0.5)';
+  ctx.beginPath();
+  ctx.moveTo(5, 44);
+  ctx.lineTo(22, 10);
+  ctx.lineTo(32, 14);
+  ctx.lineTo(16, 50);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 226, 170, 0.4)';
+  ctx.beginPath();
+  ctx.moveTo(36, 52);
+  ctx.lineTo(50, 20);
+  ctx.lineTo(58, 26);
+  ctx.lineTo(44, 56);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.fillRect(20, 12, 3, 12);
+  ctx.fillRect(48, 27, 2, 8);
+  ctx.fillRect(8, 46, 2, 2);
+  ctx.strokeStyle = 'rgba(40, 104, 128, 0.5)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(14, 20);
+  ctx.lineTo(26, 26);
+  ctx.lineTo(30, 38);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(40, 12);
+  ctx.lineTo(46, 18);
+  ctx.stroke();
+  for (let i = 0; i < 10; i++) {
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 214, 150, 0.85)' : 'rgba(235, 255, 255, 0.85)';
+    ctx.fillRect(4 + Math.floor(rng() * 56), 4 + Math.floor(rng() * 54), 2, 2);
+  }
+  finishTile(ctx, 0.8);
+  return canvas;
+}
+
+// Prismatic Shard: a rainbow crystal cluster that grows only in glassified Scorched Sands.
+function makePrismaticShardTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(1818, ['#243048', '#2c3a58', '#1d2840', '#38486c'], 14);
+  const shards = [
+    { x: 26, y: 26, w: 13, h: 34, c: '#9ff4ff' },
+    { x: 10, y: 36, w: 9, h: 22, c: '#ffd9f2' },
+    { x: 42, y: 38, w: 11, h: 24, c: '#fff0b8' },
+    { x: 40, y: 16, w: 8, h: 18, c: '#c8b8ff' },
+  ];
+  for (const k of shards) {
+    const { x, y, w, h, c } = k;
+    ctx.beginPath();
+    ctx.moveTo(x + w / 2, y - h / 2);
+    ctx.lineTo(x + w, y - 2);
+    ctx.lineTo(x + w * 0.82, y + h / 2);
+    ctx.lineTo(x + w * 0.25, y + h / 2 + 3);
+    ctx.lineTo(x, y);
+    ctx.closePath();
+    ctx.fillStyle = c;
+    ctx.fill();
+    ctx.strokeStyle = '#3a6c9c';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x + w / 2, y - h / 2 + 2);
+    ctx.lineTo(x + w - 3, y - 1);
+    ctx.lineTo(x + w / 2 + 1, y + 1);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.fillRect(x + w * 0.45, y + 4, 2, 5);
+  }
+  ctx.fillStyle = 'rgba(180, 246, 255, 0.8)';
+  for (let i = 0; i < 7; i++) ctx.fillRect(4 + Math.floor(rng() * 56), 4 + Math.floor(rng() * 56), 2, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
 function makeSnowTile(): HTMLCanvasElement {
   const { canvas, ctx, rng } = tileBase(1515, ['#e8f1fb', '#f6fbff', '#d6e4f5', '#ffffff'], 36);
   ctx.fillStyle = 'rgba(150, 184, 224, 0.4)';
@@ -1051,6 +1132,8 @@ export function getTileTextureSet(bloom: boolean): TileTextureSet {
       [Tile.DemonBrick]: toTex(makeDemonBrickTile()),
       [Tile.Magma]: toTex(makeMagmaTile()),
       [Tile.Water]: toTex(makeWaterTile()),
+      [Tile.Glass]: toTex(makeGlassTile()),
+      [Tile.PrismaticShard]: toTex(makePrismaticShardTile()),
     },
     campfire: toTex(makeCampfireSprite()),
   };

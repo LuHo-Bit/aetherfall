@@ -30,6 +30,17 @@ export const ARENA_RIGHT = 109.5;
 export const BOSS_NAME = 'Overgrown Warden';
 export const BOSS_MAX_HP = 2500;
 
+// Scorched Sands: the Sunken Court, the arena of the Desert King (cols 143-183, flat surface row 23).
+export const DESERT_ARENA_COL0 = 143;
+export const DESERT_ARENA_COL1 = 183;
+export const DESERT_ARENA_ROW = 23;
+export const DESERT_ARENA_GROUND_Y = WORLD_H - DESERT_ARENA_ROW; // 105
+export const DESERT_ARENA_LEFT = DESERT_ARENA_COL0 + 0.5; // 143.5
+export const DESERT_ARENA_RIGHT = DESERT_ARENA_COL1 + 0.5; // 183.5
+export const DESERT_THRONE_X = 176.5;
+export const DESERT_KING_NAME = 'Desert King';
+export const DESERT_KING_MAX_HP = 3600;
+
 export const SAVE_KEY = 'aetherfall-save-v2';
 export const SAVE_VERSION = 3;
 
@@ -79,9 +90,12 @@ export enum Tile {
   DemonBrick = 34,
   Magma = 35,
   Water = 36,
+  // The Glassification
+  Glass = 37,
+  PrismaticShard = 38,
 }
 
-export const TILE_COUNT = 37;
+export const TILE_COUNT = 39;
 
 export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Air]: 'Air',
@@ -121,6 +135,8 @@ export const TILE_NAMES: Record<Tile, string> = {
   [Tile.DemonBrick]: 'Demon Brick',
   [Tile.Magma]: 'Magma',
   [Tile.Water]: 'Water',
+  [Tile.Glass]: 'Living Glass',
+  [Tile.PrismaticShard]: 'Prismatic Shard',
 };
 
 // Minimum pickaxe power needed to break a tile. Pickaxe power = 2 + upgrade level.
@@ -162,6 +178,8 @@ export const TILE_HARDNESS: Record<Tile, number> = {
   [Tile.DemonBrick]: 3,
   [Tile.Magma]: 99,
   [Tile.Water]: 99,
+  [Tile.Glass]: 1,
+  [Tile.PrismaticShard]: 2,
 };
 
 // Two layers: foreground tiles fill the playfield and block movement. Background tiles (tree trunks
@@ -241,6 +259,8 @@ export interface Resources {
   starMetal: number;
   abyssalOre: number;
   ignisOre: number;
+  glass: number;
+  prismShards: number;
 }
 
 // Everything that travels in the backpack (gold, stones and orbs are wallet currencies).
@@ -265,6 +285,8 @@ export interface WorldFlags {
   wardenDefeated: boolean;
   bloom: boolean;
   caveBossDefeated: boolean;
+  desertKingDefeated: boolean;
+  glassification: boolean;
 }
 
 export interface MasteryState {

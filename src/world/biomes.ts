@@ -1,7 +1,8 @@
 // The five surface biomes of Aetherfall and the layout that ties them to the world grid.
 // The Verdant Expanse keeps the original column numbers (0-111) so old builds and dungeons stay in place.
 import {
-  WORLD_W, CAMP_SURFACE_ROW, ARENA_SURFACE_ROW, ARENA_LEFT, ARENA_RIGHT, ZENITH_LOW_GRAVITY_Y, ARENA_SKY_Y, clamp, lerp,
+  WORLD_W, CAMP_SURFACE_ROW, ARENA_SURFACE_ROW, ARENA_LEFT, ARENA_RIGHT, ZENITH_LOW_GRAVITY_Y, ARENA_SKY_Y,
+  DESERT_ARENA_COL0, DESERT_ARENA_COL1, DESERT_ARENA_ROW, clamp, lerp,
 } from '../core/types';
 
 export type BiomeId = 'verdant' | 'desert' | 'snow' | 'mire' | 'astral';
@@ -77,14 +78,15 @@ export const BIOMES: BiomeDef[] = [
     hazard: 'sandstorm',
     hazardName: 'Glass Storm',
     hazardToast: 'Glass Storm! Get under solid cover or dash through the shards.',
-    pillarOffsets: [30, 34, 58, 62, 84, 91],
+    // Two pillars frame each end of the Sunken Court (offsets 29-30 and 72-73); the rest dot the dunes.
+    pillarOffsets: [6, 10, 22, 29, 72, 79, 88, 95],
     pondRanges: [],
     rockOffsets: [],
     shroomOffsets: [],
-    crystalOffsets: [24, 46, 72, 90],
-    spawnCols: [14, 23, 26, 37, 44, 48, 54, 66, 72, 80, 96],
+    crystalOffsets: [8, 24, 86, 93],
+    spawnCols: [8, 14, 23, 26, 74, 80, 90, 96],
     glowherbCols: [27, 75],
-    embercapCols: [50, 88],
+    embercapCols: [20, 84],
   },
   {
     id: 'snow',
@@ -218,6 +220,13 @@ const SURFACE_ROWS: number[] = (() => {
       for (let k = 1; k <= 4; k++) rows[seam - k] = Math.round(lerp(lv, rv, (5 - k) / 9));
     }
   }
+  // Scorched Sands: the Sunken Court — a flat arena floor (row 23) with a five-column ramp on each side.
+  const a0 = DESERT_ARENA_COL0, a1 = DESERT_ARENA_COL1, aRow = DESERT_ARENA_ROW;
+  const leftBase = rows[a0 - 6];
+  for (let col = a0 - 5; col < a0; col++) rows[col] = Math.round(lerp(leftBase, aRow, (col - (a0 - 6)) / 6));
+  for (let col = a0; col <= a1; col++) rows[col] = aRow;
+  const rightBase = rows[a1 + 6];
+  for (let col = a1 + 1; col <= a1 + 5; col++) rows[col] = Math.round(lerp(aRow, rightBase, (col - a1) / 6));
   return rows;
 })();
 
@@ -278,12 +287,13 @@ export interface SkyPalette {
   mistB: string;
 }
 
-export type SkyKey = BiomeId | 'verdantBloom' | 'zenith' | 'core';
+export type SkyKey = BiomeId | 'verdantBloom' | 'desertGlass' | 'zenith' | 'core';
 
 export const SKY_PALETTES: Record<SkyKey, SkyPalette> = {
   verdant: { sky: '#ffffff', planet: '#ffffff', mountain: '#ffffff', forest: '#ffffff', mistA: '#b8f2f2', mistB: '#c4b2ff' },
   verdantBloom: { sky: '#f6e4ff', planet: '#ffd6ef', mountain: '#dfcdff', forest: '#ffdcf1', mistA: '#ffbfe6', mistB: '#ffd6a8' },
   desert: { sky: '#ffe2b4', planet: '#ffd2a0', mountain: '#ffc890', forest: '#ffe4bc', mistA: '#ffbe78', mistB: '#ffcf9a' },
+  desertGlass: { sky: '#dff6ff', planet: '#ffe8cc', mountain: '#ffd9b8', forest: '#d6f4ff', mistA: '#9fe8ff', mistB: '#ffd0f0' },
   snow: { sky: '#cfe4ff', planet: '#d8ecff', mountain: '#c2dcff', forest: '#dff0ff', mistA: '#a9d6ff', mistB: '#cfe8ff' },
   mire: { sky: '#c8f0d0', planet: '#c0f0d8', mountain: '#a8e0b8', forest: '#c6f0b0', mistA: '#9fe8a8', mistB: '#d4f09a' },
   astral: { sky: '#e0ccff', planet: '#f0c8ff', mountain: '#c8a8f0', forest: '#d8b8f8', mistA: '#c48cff', mistB: '#ff9ee0' },

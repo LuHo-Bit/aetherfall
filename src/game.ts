@@ -8,6 +8,7 @@ import {
   SPAWN_X, SPAWN_Y, ALTAR_X, ARENA_GROUND_Y, ARENA_LEFT, ARENA_RIGHT, RECIPE,
   HOTBAR_SIZE, HOTBAR_ITEMS, HOTBAR_TOOLS, HOTBAR_RESOURCE, RESOURCE_HOTBAR, createDefaultHotbar, hotbarKeyLabel,
   POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
+  DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
   type SaveData, type HotbarSlot, type OrbCounts, type ItemKey, type ChestSave, type RelicId,
 } from './core/types';
@@ -30,11 +31,12 @@ import { Player } from './entities/player';
 import { Enemy, type EnemyKind, type EnemyContext } from './entities/enemies';
 import { ProjectileSystem, type ProjectileHooks } from './entities/projectiles';
 import { Boss, type BossHooks } from './entities/boss';
+import { DesertKing, type KingHooks } from './entities/desertKing';
 import {
-  createStarPickups, updateStarPickups, removeStarPickups, createSanctuaryProps, createAltarProp,
+  createStarPickups, updateStarPickups, removeStarPickups, createSanctuaryProps, createAltarProp, createSunThroneProp,
   createTombstone, createGatherNodes, updateGatherNodeVisuals, createWorkstations,
   createSkyGateProps, updateSkyGateVisuals,
-  type StarPickup, type AltarProp, type GatherNode, type Workstations, type SkyGateProp,
+  type StarPickup, type AltarProp, type SunThroneProp, type GatherNode, type Workstations, type SkyGateProp,
 } from './world/props';
 import { makeTextSprite } from './world/textures';
 import { UI, type VictoryData } from './ui/ui';
@@ -48,7 +50,7 @@ import {
 import {
   PROVISION_BY_ID, HOME_BY_ID, CONSUMABLE_META, type ConsumableKey, type HomeRecipeId,
 } from './systems/provisions';
-import { RELIC_BY_ID, hasRelic } from './systems/relics';
+import { RELIC_BY_ID, hasRelic, OUTER_RELICS } from './systems/relics';
 
 export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition' | 'inventory' | 'chest';
 type Zone = 'sanctuary' | 'wilds' | 'arena';
@@ -102,6 +104,7 @@ export class Game {
   readonly player: Player;
   readonly projectiles: ProjectileSystem;
   readonly boss: Boss;
+  readonly king: DesertKing;
   readonly enemies: Enemy[] = [];
   readonly ui: UI;
 
@@ -150,6 +153,7 @@ export class Game {
   private respawnQueued = false;
   private pendingVictory = false;
   private victoryTimer = 0;
+  private victoryBoss: 'warden' | 'king' = 'warden';
   private helpReturnMode: GameMode = 'playing';
   private workshopDirty = false;
   private chromaOn = false;
@@ -171,9 +175,11 @@ export class Game {
   private titleHintTimer = 0;
   private tombstone: { group: THREE.Group; x: number; y: number; gold: number; orbs: OrbCounts } | null = null;
   private altarProp: AltarProp;
+  private throneProp: SunThroneProp;
   private elaraOrbs: THREE.Mesh[];
   private enemyCtx: EnemyContext;
   private bossHooks: BossHooks;
+  private kingHooks: KingHooks;
   private projectileHooks: ProjectileHooks;
   private lastFrame = 0;
 
@@ -218,7 +224,8 @@ export class Game {
     this.fx = new Effects(this.scene);
     this.background = new Background(this.scene);
     const loadedBloom = !!loaded && (loaded.flags.bloom || loaded.flags.wardenDefeated);
-    this.world = new World(this.scene, loaded?.tileDiff ?? [], loadedBloom);
+    const loadedGlass = !!loaded && !!loaded.flags.glassification;
+    this.world = new World(this.scene, loaded?.tileDiff ?? [], loadedBloom, loadedGlass);
     this.background.setBiome(loadedBloom ? 'verdantBloom' : 'verdant', 0, true);
     this.background.setMood(loadedBloom);
     this.player = new Player(this.scene, this.audio, this.fx);
@@ -226,10 +233,13 @@ export class Game {
     this.projectiles = new ProjectileSystem(this.scene);
     this.boss = new Boss(this.scene, this.audio, this.fx, this.projectiles);
     if (loaded?.flags.wardenDefeated) this.boss.setDefeated();
+    this.king = new DesertKing(this.scene, this.audio, this.fx, this.projectiles);
+    if (loaded?.flags.desertKingDefeated) this.king.setDefeated();
 
     const sanctuary = createSanctuaryProps(this.scene);
     this.elaraOrbs = sanctuary.elaraOrbs;
     this.altarProp = createAltarProp(this.scene, loadedBloom);
+    this.throneProp = createSunThroneProp(this.scene, loadedGlass);
     this.gatherNodes = createGatherNodes(this.scene, this.world);
     this.skyGateProps = createSkyGateProps(this.scene, this.world);
     this.workstations = createWorkstations(this.scene);
@@ -257,6 +267,7 @@ export class Game {
       player: this.player,
       onEnemyKilled: (kind, x, y, crit, variant) => this.onEnemyKilled(kind, x, y, crit, variant),
       spawnProjectile: (kind, x, y, vx, vy) => this.projectiles.spawn(kind, x, y, vx, vy),
+      glassified: loadedGlass,
     };
 
     this.bossHooks = {
@@ -264,6 +275,14 @@ export class Game {
       onPhaseChange: (phase) => this.onBossPhase(phase),
       onDefeated: () => this.onBossDefeated(),
       spawnDrones: (x, y, count) => this.spawnDrones(x, y, count),
+      shake: (amount) => this.addShake(amount),
+      hitstop: (sec) => this.addHitstop(sec),
+    };
+
+    this.kingHooks = {
+      onIntroStart: () => this.onKingIntro(),
+      onPhaseChange: (phase) => this.onKingPhase(phase),
+      onDefeated: () => this.onKingDefeated(),
       shake: (amount) => this.addShake(amount),
       hitstop: (sec) => this.addHitstop(sec),
     };
@@ -296,7 +315,10 @@ export class Game {
 
   private titleInfoFromSave(save: SaveData | null): { label: string; bloom: boolean } | null {
     if (!save) return null;
-    const status = save.flags.bloom ? 'The Bloom has begun' : save.flags.wardenDefeated ? 'Warden felled' : 'Warden slumbers';
+    const status = save.flags.glassification ? 'The Glassification shines'
+      : save.flags.desertKingDefeated ? 'Desert King felled'
+        : save.flags.bloom ? 'The Bloom has begun'
+          : save.flags.wardenDefeated ? 'Warden felled' : 'Warden slumbers';
     return {
       label: `Melee Lv ${save.mastery.level} · Sword +${save.sword.upgradeLevel} · ${formatNumber(save.resources.gold)} gold · ${status}`,
       bloom: save.flags.bloom,
@@ -353,6 +375,11 @@ export class Game {
       if (z === 'wilds') return this.state.flags.bloom ? 'Blooming Wilds' : 'Verdant Wilds';
       return 'Sanctuary';
     }
+    if (this.areaBiome === 'desert') {
+      const glass = this.state.flags.glassification;
+      if (p.x > DESERT_ARENA_LEFT && p.x < DESERT_ARENA_RIGHT) return glass ? 'The Glass Court' : 'The Sunken Court';
+      return glass ? 'The Glass Dunes' : b.name;
+    }
     return b.name;
   }
 
@@ -376,6 +403,7 @@ export class Game {
   // Verdant's surface keeps its old zone banners; every other area has its own key.
   private areaBannerKey(band: DepthBand, biome: BiomeId, x: number): string {
     if (band === 'surface' && biome === 'verdant') return `zone:${this.zoneFor(x)}`;
+    if (band === 'surface' && biome === 'desert' && x > DESERT_ARENA_LEFT && x < DESERT_ARENA_RIGHT) return 'zone:desertCourt';
     return `${band}:${biome}`;
   }
 
@@ -395,6 +423,9 @@ export class Game {
     if (this.areaBiome === 'verdant') {
       this.background.setBiome(bloom ? 'verdantBloom' : 'verdant', depth);
       this.background.setMood(bloom);
+    } else if (this.areaBiome === 'desert' && this.state.flags.glassification) {
+      this.background.setBiome('desertGlass', depth);
+      this.background.setMood(false);
     } else {
       this.background.setBiome(this.areaBiome, depth);
       this.background.setMood(false);
@@ -411,8 +442,22 @@ export class Game {
       this.ui.showAreaBanner(b.cavernKicker, b.cavernName.toUpperCase(), 'Abyssal Ore and underground lakes fill the deep caverns — lost vaults hold treasure');
     } else if (band === 'underground') {
       this.ui.showAreaBanner(`${b.name.toUpperCase()} UNDERGROUND`, b.undergroundName.toUpperCase(), b.undergroundSub);
+    } else if (biome === 'desert' && this.state.flags.glassification) {
+      this.ui.showAreaBanner('SCORCHED SANDS', 'THE GLASSIFICATION', 'The dunes shine as living glass — Prismatic Shards rise where the Desert King fell');
     } else {
       this.ui.showAreaBanner(b.banner.kicker, b.banner.title, b.banner.sub);
+    }
+  }
+
+  private showDesertCourtBanner(): void {
+    if (this.state.flags.glassification) {
+      this.ui.showAreaBanner('THE SUNKEN COURT', 'THE GLASS COURT', 'Living glass covers the court where the Desert King fell');
+    } else if (this.state.flags.desertKingDefeated) {
+      this.ui.showAreaBanner('THE SUNKEN COURT', 'THE SILENT THRONE', 'The Desert King is gone. The throne waits for what comes next');
+    } else if (!this.throneSealReason()) {
+      this.ui.showAreaBanner('THE SUNKEN COURT', 'THE DESERT KING WAKES', 'Press E at the Sun Throne to wake the Desert King');
+    } else {
+      this.ui.showAreaBanner('THE SUNKEN COURT', 'THE SEALED THRONE', 'The Sun Throne sleeps. The Bloom and the four outer-biome relics wake it');
     }
   }
 
@@ -424,14 +469,15 @@ export class Game {
     this.areaBiome = area.biome;
     this.areaBand = area.band;
     const key = this.areaBannerKey(area.band, area.biome, p.x);
-    const zoneKey = key.startsWith('zone:') ? this.zoneFor(p.x) : null;
+    const court = key === 'zone:desertCourt';
+    const zoneKey = key.startsWith('zone:') && !court ? this.zoneFor(p.x) : null;
     if (zoneKey) this.lastZone = zoneKey;
     if (key === this.bannerKey) {
       this.bannerPending = '';
       this.bannerTime = 0;
       return;
     }
-    const canBanner = !this.pendingVictory && !this.boss.isFightActive() && !p.dead && this.mode === 'playing';
+    const canBanner = !this.pendingVictory && !this.bossFightActive && !p.dead && this.mode === 'playing';
     if (!force) {
       if (!canBanner) return;
       if (this.bannerPending !== key) {
@@ -446,9 +492,15 @@ export class Game {
     this.bannerTime = 0;
     this.applyAreaEnvironment();
     if (canBanner || force) {
-      if (zoneKey) this.showZoneBanner(this.lastZone);
+      if (court) this.showDesertCourtBanner();
+      else if (zoneKey) this.showZoneBanner(this.lastZone);
       else this.showAreaBannerForArea(area.band, area.biome);
     }
+  }
+
+  // True while either three-phase boss fight runs: the Warden's arena or the Desert King's court.
+  get bossFightActive(): boolean {
+    return this.boss.isFightActive() || this.king.isFightActive();
   }
 
   addShake(amount: number): void {
@@ -503,6 +555,8 @@ export class Game {
     const state = this.state;
     // A save taken at the victory screen already has the Warden felled; finish the Bloom on continue.
     if (state.flags.wardenDefeated && !state.flags.bloom) state.flags.bloom = true;
+    // Likewise, a save taken on the Desert King's victory screen still owes the Glassification.
+    if (state.flags.desertKingDefeated && !state.flags.glassification) state.flags.glassification = true;
     this.hasStarted = true;
     this.clearRuntime();
     this.pendingVictory = false;
@@ -534,8 +588,9 @@ export class Game {
     this.hotPrevCounts = this.snapshotHotCounts();
     state.collectedStars = Array.isArray(state.collectedStars) ? state.collectedStars : [];
 
-    this.world.reset(state.tileDiff, state.flags.bloom);
+    this.world.reset(state.tileDiff, state.flags.bloom, state.flags.glassification);
     this.player.bindWorld(this.world);
+    this.enemyCtx.glassified = state.flags.glassification;
     this.background.setMood(state.flags.bloom);
     this.syncChests();
     for (const n of this.gatherNodes) {
@@ -547,6 +602,8 @@ export class Game {
     this.spawnInitialEnemies();
     this.applyAltarVisual();
     if (state.flags.wardenDefeated) this.boss.setDefeated(); else this.boss.resetDormant();
+    if (state.flags.desertKingDefeated) this.king.setDefeated(); else this.king.resetDormant();
+    this.applyThroneVisual();
     this.fx.clear();
 
     if (isNew) {
@@ -623,8 +680,9 @@ export class Game {
     this.ui.showDeath(false);
     this.clearRuntime();
     this.fx.clear();
-    this.world.reset(this.state.tileDiff, this.state.flags.bloom);
+    this.world.reset(this.state.tileDiff, this.state.flags.bloom, this.state.flags.glassification);
     this.player.bindWorld(this.world);
+    this.enemyCtx.glassified = this.state.flags.glassification;
     this.areaBiome = 'verdant';
     this.areaBand = 'surface';
     this.bannerKey = '';
@@ -632,6 +690,8 @@ export class Game {
     this.background.setMood(this.state.flags.bloom);
     this.applyAltarVisual();
     if (this.state.flags.wardenDefeated) this.boss.setDefeated(); else this.boss.resetDormant();
+    if (this.state.flags.desertKingDefeated) this.king.setDefeated(); else this.king.resetDormant();
+    this.applyThroneVisual();
     this.player.setMaxHp(100, false);
     this.player.reset(SPAWN_X, SPAWN_Y, 100);
     this.refreshPlayerStats(false);
@@ -752,15 +812,21 @@ export class Game {
 
     this.setCameraView(15.2);
     const p = this.player;
-    const bossBias = this.boss.isFightActive() ? (this.boss.x - p.x) * 0.13 : 0;
+    const kingFightOn = this.king.isFightActive();
+    const bossBias = (this.boss.isFightActive() ? (this.boss.x - p.x) * 0.13 : 0)
+      + (kingFightOn ? (this.king.x - p.x) * 0.13 : 0);
     const lookX = p.x + p.facing * 0.85 + bossBias;
     let targetX: number;
     if (this.halfW * 2 >= WORLD_W) targetX = WORLD_W / 2;
     else targetX = clamp(lookX, this.halfW, WORLD_W - this.halfW);
     const inArena = p.x > ARENA_LEFT && p.x < ARENA_RIGHT;
-    const fightOn = this.boss.isFightActive();
+    const inCourt = p.x > DESERT_ARENA_LEFT && p.x < DESERT_ARENA_RIGHT;
+    const fightOn = this.boss.isFightActive() || kingFightOn;
     let targetY = p.y + 2.0;
     if (inArena) targetY = Math.max(p.y + (fightOn ? 4.8 : 3.5), ARENA_GROUND_Y + 4.7);
+    // The King stands on the ground, so the court camera keeps the floor, the King and all platform rows in view
+    // (and keeps the Zenith sky islands above the court out of frame).
+    else if (inCourt) targetY = Math.max(DESERT_ARENA_GROUND_Y + 4.7, Math.min(p.y + (kingFightOn ? 3.0 : 2.5), DESERT_ARENA_GROUND_Y + 5.3));
 
     if (this.snapCameraNext) {
       this.camX = targetX;
@@ -804,6 +870,8 @@ export class Game {
     this.altarProp.crystal.position.y = 1.85 + Math.sin(this.time * 2.0) * 0.11;
     this.altarProp.glowMat.opacity = 0.42 + 0.1 * Math.sin(this.time * 3.4);
     this.altarProp.label.visible = !this.boss.isFightActive();
+    this.throneProp.glowMat.opacity = 0.36 + 0.12 * Math.sin(this.time * 2.6);
+    this.throneProp.label.visible = !this.bossFightActive;
     for (let i = 0; i < this.elaraOrbs.length; i++) {
       const orb = this.elaraOrbs[i];
       const ph = orb.userData.phase as number;
@@ -839,6 +907,34 @@ export class Game {
     a.group.remove(oldLabel);
     a.group.add(label);
     a.label = label;
+  }
+
+  private applyThroneVisual(): void {
+    const glass = this.state.flags.glassification;
+    const t = this.throneProp;
+    t.crownMat.color.set(glass ? '#9ff4ff' : '#ffd36b');
+    t.crownMat.emissive.set(glass ? '#4fd8f2' : '#ff9a2a');
+    t.glowMat.color.set(glass ? '#8fefff' : '#ffb347');
+    const oldLabel = t.label;
+    const label = makeTextSprite('THE SUN THRONE', glass ? 'THE GLASS COURT RESTS' : 'WAKE THE DESERT KING', glass ? '#9ff4ff' : '#ffd36b', 0.32);
+    label.position.copy(oldLabel.position);
+    t.group.remove(oldLabel);
+    t.group.add(label);
+    t.label = label;
+  }
+
+  // The Sun Throne wakes only after the Bloom has begun and the four outer-biome relics are forged.
+  private throneSealReason(): string | null {
+    if (!this.state.flags.bloom) return 'Sun Throne — sealed; witness the Bloom first';
+    if (!OUTER_RELICS.every((relic) => hasRelic(this.state.relics, relic.id))) {
+      return `Sun Throne — sealed; forge all ${OUTER_RELICS.length} outer-biome relics first`;
+    }
+    return null;
+  }
+
+  private atSunThrone(): boolean {
+    const p = this.player;
+    return Math.abs(p.x - DESERT_THRONE_X) < 2.6 && Math.abs(p.y - DESERT_ARENA_GROUND_Y) < 4.0;
   }
 
   // ---------- Stars, enemies, tombstone ----------
@@ -1261,6 +1357,13 @@ export class Game {
       if (p.x < lockL) { p.x = lockL; if (p.vx < 0) p.vx = 0; }
       else if (p.x > lockR) { p.x = lockR; if (p.vx > 0) p.vx = 0; }
     }
+    // The Sunken Court seals the same way while the Desert King is awake.
+    if (this.king.isFightActive()) {
+      const lockL = DESERT_ARENA_LEFT + 0.4;
+      const lockR = DESERT_ARENA_RIGHT - 0.4;
+      if (p.x < lockL) { p.x = lockL; if (p.vx < 0) p.vx = 0; }
+      else if (p.x > lockR) { p.x = lockR; if (p.vx > 0) p.vx = 0; }
+    }
 
     // Magma burns on contact (i-frames set the rate); surface hazards run on their own timers.
     if (!p.dead && control && (this.world.isMagmaAt(p.x, p.y + 0.3) || this.world.isMagmaAt(p.x, p.centerY))) {
@@ -1322,9 +1425,10 @@ export class Game {
 
     // Boss simulation
     this.boss.update(dt, this.time, p, this.world, this.bossHooks);
+    this.king.update(dt, this.time, p, this.world, this.kingHooks);
 
     // Projectiles
-    if (this.boss.isFightActive() || this.projectiles.activeCount() > 0) {
+    if (this.bossFightActive || this.projectiles.activeCount() > 0) {
       this.projectiles.update(dt, this.time, this.world, p, this.fx, this.audio, this.projectileHooks);
     }
 
@@ -1344,7 +1448,7 @@ export class Game {
       return;
     }
 
-    if (!p.dead && !this.boss.isFightActive() && !this.pendingVictory) this.updateWildRespawns(dt);
+    if (!p.dead && !this.bossFightActive && !this.pendingVictory) this.updateWildRespawns(dt);
 
     updateStarPickups(this.starPickups, dt, this.time);
     this.updateGatherRespawns(dt);
@@ -1355,8 +1459,8 @@ export class Game {
     // Area tracking: region label, background palette and area banners.
     this.updateArea(dt);
 
-    // Blossom world tint
-    this.setChromaState(state.flags.bloom || (this.boss.isFightActive() && this.boss.phase >= 3));
+    // Blossom world tint, and the final phase of either boss
+    this.setChromaState(state.flags.bloom || (this.boss.isFightActive() && this.boss.phase >= 3) || (this.king.isFightActive() && this.king.phase >= 3));
 
     // Victory countdown (boss death animation plays out first)
     if (this.pendingVictory) {
@@ -1366,7 +1470,7 @@ export class Game {
     }
 
     // Autosave
-    if (!this.boss.isFightActive()) {
+    if (!this.bossFightActive) {
       this.autosaveTimer += dt;
       if (this.autosaveTimer >= AUTOSAVE_INTERVAL) {
         this.autosaveTimer = 0;
@@ -1413,7 +1517,7 @@ export class Game {
 
   getPrompt(): PromptInfo | null {
     if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return null;
-    if (this.boss.isFightActive()) return null;
+    if (this.bossFightActive) return null;
     const p = this.player;
     const atAltar = Math.abs(p.x - ALTAR_X) < 2.9 && Math.abs(p.y - ARENA_GROUND_Y) < 4.0;
     if (atAltar) {
@@ -1453,6 +1557,17 @@ export class Game {
     const treasure = this.world.nearestTile(p.x, p.y + 0.4, 2.0, Tile.Treasure);
     if (treasure) {
       out.push({ d: Math.hypot(p.x - treasure.x, p.y + 0.4 - treasure.y), prompt: { key: 'E', text: 'Open Treasure Chest' }, run: () => this.openTreasure(treasure.col, treasure.row) });
+    }
+    // Sun Throne: wakes the Desert King once the Bloom has begun and the outer-biome relics are forged.
+    if (this.atSunThrone() && !this.king.isFightActive()) {
+      const dx = Math.abs(p.x - DESERT_THRONE_X);
+      if (this.state.flags.desertKingDefeated) {
+        out.push({ d: dx, prompt: { text: 'The Sun Throne rests beneath living glass. Its King is gone.', locked: true }, run: () => {} });
+      } else {
+        const sealed = this.throneSealReason();
+        if (sealed) out.push({ d: dx, prompt: { text: sealed, locked: true }, run: () => {} });
+        else out.push({ d: dx, prompt: { key: 'E', text: 'Wake the Desert King — the Sunken Court will seal' }, run: () => this.offerKing() });
+      }
     }
     // Sky Gates (surface to Zenith) and Descent Runes (Zenith to surface), one pair per biome.
     const here = this.computeArea(p.x, p.y);
@@ -1590,7 +1705,7 @@ export class Game {
     this.fx.hideGravityWell();
     const area = this.computeArea(p.x, p.y);
     const b = biomeById(area.biome);
-    const eligible = area.band === 'surface' && b.hazard !== null && control && !p.dead && !this.boss.isFightActive();
+    const eligible = area.band === 'surface' && b.hazard !== null && control && !p.dead && !this.bossFightActive;
     if (!eligible) {
       if (this.hazardTimeLeft > 0) {
         this.hazardTimeLeft = 0;
@@ -1697,7 +1812,7 @@ export class Game {
   // ---------- Interact / services ----------
 
   private tryInteract(): void {
-    if (this.pendingVictory || this.boss.isFightActive()) return;
+    if (this.pendingVictory || this.bossFightActive) return;
     const p = this.player;
     const atAltar = Math.abs(p.x - ALTAR_X) < 2.9 && Math.abs(p.y - ARENA_GROUND_Y) < 4.0;
     if (atAltar) {
@@ -1792,7 +1907,7 @@ export class Game {
 
   private handleSword(stats: SwordStats): void {
     if (this.input.mouse.left) {
-      this.player.tryAttack(stats.interval, this.boss.isFightActive());
+      this.player.tryAttack(stats.interval, this.bossFightActive);
     }
     if (this.player.consumeSwingHit()) this.resolveSwordHit(stats);
   }
@@ -1845,6 +1960,22 @@ export class Game {
         hitAny = true;
       }
     }
+
+    const kb = this.king.tryMelee(x0, x1, y0, y1);
+    if (kb) {
+      const crit = Math.random() < stats.critChance;
+      const res = this.king.takeDamage(stats.damage, kb.weak, crit, this.kingHooks);
+      if (res.dealt > 0) {
+        const strong = kb.weak || crit;
+        this.fx.number(kb.x, kb.y + 0.55, strong ? `${res.dealt}!` : `${res.dealt}`, kb.weak ? '#ffe08a' : '#ffffff', strong ? 0.76 : 0.62, strong);
+        this.fx.burst(kb.x, kb.y, {
+          count: kb.weak ? 18 : 10, colors: ['#ffffff', '#ffd36b', '#9ff4ff'], speed: kb.weak ? 8 : 6, life: 0.4, size: 0.22, angle: dir > 0 ? 0 : Math.PI, spread: 2.1,
+        });
+        if (kb.weak) this.fx.number(kb.x, kb.y + 1.25, 'SUN DISC', '#ffd36b', 0.42);
+        this.audio.sfx(strong ? 'crit' : 'hit');
+        hitAny = true;
+      }
+    }
     if (hitAny) this.addShake(0.1);
   }
 
@@ -1887,6 +2018,8 @@ export class Game {
       case Tile.StarMetal: return ['#ffd36b', '#ffe9a8', '#fffbe0'];
       case Tile.AbyssalOre: return ['#7a8cff', '#aab6ff', '#e0e6ff'];
       case Tile.IgnisOre: return ['#ff7e3a', '#ffb06a', '#fff0c0'];
+      case Tile.Glass: return ['#9fe9f4', '#6cc4dc', '#ffffff'];
+      case Tile.PrismaticShard: return ['#ffd9f2', '#9ff4ff', '#fff0b8'];
       default: return ['#ffffff'];
     }
   }
@@ -2075,6 +2208,12 @@ export class Game {
       case Tile.SkyStone: case Tile.Corestone: case Tile.DemonBrick: case Tile.Obsidian: case Tile.Ice:
         key = 'stoneBlocks'; count = 1 * mult; label = TILE_NAMES[tile]; color = '#c6d2e3';
         break;
+      case Tile.Glass:
+        key = 'glass'; count = 1 * mult; label = 'Living Glass'; color = '#9fe9f4';
+        break;
+      case Tile.PrismaticShard:
+        key = 'prismShards'; count = 1 * mult + oreBonus; label = 'Prismatic Shard'; color = '#ffd9f2';
+        break;
       case Tile.FireOre:
         key = 'fireOre'; count = 1 * mult + oreBonus; label = 'Fire Ore'; color = '#ff9a4a';
         break;
@@ -2118,7 +2257,7 @@ export class Game {
       this.fx.ring(cx, cy, '#62ecf7', 1.9, 0.42, 0.85);
       this.audio.sfx('pickup');
     } else if (tile === Tile.FireOre || tile === Tile.FrostOre || tile === Tile.JungleOre || tile === Tile.CorruptionShard
-      || tile === Tile.StarMetal || tile === Tile.AbyssalOre || tile === Tile.IgnisOre) {
+      || tile === Tile.StarMetal || tile === Tile.AbyssalOre || tile === Tile.IgnisOre || tile === Tile.PrismaticShard) {
       this.fx.ring(cx, cy, color, 1.9, 0.42, 0.85);
       this.audio.sfx('pickup');
     } else if (tile === Tile.GearOre) {
@@ -2413,6 +2552,7 @@ export class Game {
     const state = this.state;
     if (this.pendingVictory) return;
     this.pendingVictory = true;
+    this.victoryBoss = 'warden';
     this.victoryTimer = 1.6;
     state.flags.wardenDefeated = true;
     state.hasAwakening = false;
@@ -2456,12 +2596,14 @@ export class Game {
     this.input.reset();
     this.saveGame(false);
     const data: VictoryData = {
+      boss: this.victoryBoss,
       timeText: formatTime(state.playTime),
       kills: state.enemiesKilled,
       masteryLevel: state.mastery.level,
       swordLevel: state.sword.upgradeLevel,
       deaths: this.deaths,
       bloomPending: !state.flags.bloom,
+      glassPending: !state.flags.glassification,
     };
     this.ui.showVictory(data);
   }
@@ -2472,11 +2614,14 @@ export class Game {
     this.audio.sfx('click');
     this.ui.closeVictory();
     const state = this.state;
-    const freshBloom = !state.flags.bloom;
+    const kingVictory = this.victoryBoss === 'king';
+    const freshBloom = !kingVictory && !state.flags.bloom;
+    const freshGlass = kingVictory && !state.flags.glassification;
     if (freshBloom) this.applyBloom();
+    if (freshGlass) this.applyGlassification();
     this.mode = 'playing';
-    this.audio.setMusic('bloom');
-    this.setChromaState(true);
+    this.audio.setMusic(kingVictory ? (state.flags.bloom ? 'bloom' : 'explore') : 'bloom');
+    this.setChromaState(state.flags.bloom);
     this.input.reset();
     this.pendingVictory = false;
     this.victoryTimer = 0;
@@ -2485,6 +2630,9 @@ export class Game {
     if (freshBloom) {
       this.ui.toast('The Bloom sweeps the Verdant Expanse. Blossoms rise, and Bloomlings stir in the wilds.', 'bloom', 5200);
       this.ui.showAreaBanner('THE BLOOM', 'THE EXPANSE REMEMBERS', 'Blossoms glow, Bloomlings roam, the sky turns warm', true);
+    } else if (freshGlass) {
+      this.ui.toast('The Glassification sweeps the Scorched Sands. The dunes turn to living glass, Prismatic Shards rise, and glass-touched creatures answer sword hits with shards.', 'bloom', 5600);
+      this.ui.showAreaBanner('THE GLASSIFICATION', 'SCORCHED SANDS REMEMBERS', 'The dunes turn to living glass — Prismatic Shards rise from the shine', true);
     }
   }
 
@@ -2509,6 +2657,100 @@ export class Game {
     this.fx.ring(p.x, p.y + 0.6, '#ffe38c', 3.0, 0.65, 0.85);
     this.fx.burst(p.x, p.y + 0.8, { count: 44, colors: ['#ff8fd6', '#ffe38c', '#7ff7ff', '#ffffff'], speed: 8, life: 1.2, size: 0.24, gravity: -1.4, drag: 1.1 });
     this.ui.flashPhase(2);
+    this.audio.sfx('phase');
+    this.audio.sfx('victory');
+  }
+
+  // ---------- The Desert King & the Glassification ----------
+
+  private offerKing(): void {
+    if (this.king.state !== 'dormant' || this.state.flags.desertKingDefeated) return;
+    if (this.throneSealReason()) return;
+    this.audio.sfx('click');
+    const swordIdx = this.state.hotbar.indexOf('sword');
+    if (this.heldSlot !== 'sword' && this.heldSlot !== 'pickaxe' && swordIdx >= 0) this.selectSlot(swordIdx);
+    this.input.reset();
+    this.useCooldown = 0;
+    this.king.startFight(this.kingHooks);
+  }
+
+  private onKingIntro(): void {
+    this.audio.setMusic('boss1');
+    this.audio.sfx('bossRoar');
+    this.addShake(0.5);
+    this.resetHazards();
+    this.fx.ring(DESERT_THRONE_X, DESERT_ARENA_GROUND_Y + 1.5, '#ffc45c', 7.5, 0.9, 1);
+    this.ui.hideAreaBanner();
+    this.ui.showAreaBanner('THE DESERT KING', 'THE SUNKEN COURT WAKES', 'Phase I — the court seals. Read the gold warnings, jump for the sun disc and dash through glass');
+    this.ui.toast('The Sun Throne ignites — the Desert King rises from the sand!', 'danger', 3200);
+    this.saveGame(false);
+  }
+
+  private onKingPhase(phase: number): void {
+    this.audio.setMusic(phase === 2 ? 'boss2' : 'boss3');
+    this.ui.flashPhase(phase);
+    this.ui.hideAreaBanner();
+    if (phase === 2) {
+      this.ui.showAreaBanner('PHASE II', 'THE SHATTERING SANDS', 'Sweeping charges, falling glass and fan volleys — keep moving');
+      this.ui.toast('Phase II — The Shattering Sands!', 'danger', 2600);
+    } else {
+      this.ui.showAreaBanner('PHASE III', "THE SUN'S LAST EDICT", 'Ring bursts, double glass rain and glowing shards — dash through danger');
+      this.ui.toast("Phase III — The Sun's Last Edict! Final stand.", 'danger', 2800);
+      this.setChromaState(true);
+    }
+  }
+
+  private onKingDefeated(): void {
+    const state = this.state;
+    if (this.pendingVictory) return;
+    this.pendingVictory = true;
+    this.victoryBoss = 'king';
+    this.victoryTimer = 1.7;
+    state.flags.desertKingDefeated = true;
+    state.resources.gold += 1000;
+    state.resources.stones += 4;
+    state.orbs.transmutation += 1;
+    state.orbs.augmentation += 1;
+    state.orbs.exalted += 1;
+    addMasteryXp(state.mastery, 800);
+    if (bagSlotsUsed(state.resources) > this.bagCapacity()) {
+      this.ui.toast('Backpack overflowing — store items in a chest or craft a Leather Satchel at the Forge → Provisions.', 'danger', 4600);
+    }
+    if (this.player.dead) {
+      // A simultaneous knockout still counts as a victory.
+      this.player.dead = false;
+      this.player.hp = Math.max(1, this.player.maxHp);
+      this.player.invuln = 1.5;
+    }
+    this.refreshPlayerStats();
+    this.projectiles.clear(true);
+    this.input.reset();
+    this.audio.setMusic('none');
+    this.addShake(0.8);
+    this.ui.hideAreaBanner();
+    this.ui.toast('The Desert King shatters! His crown hums with sunlight.', 'gold', 3400);
+    this.fx.ring(this.king.x, DESERT_ARENA_GROUND_Y + 2, '#ffd36b', 8, 0.9, 1);
+    this.fx.ring(this.king.x, DESERT_ARENA_GROUND_Y + 2, '#8fefff', 5, 0.6, 0.9);
+    this.ui.flashPhase(3);
+  }
+
+  // The Glassification: Sand becomes Living Glass across Scorched Sands, Prismatic Shards rise,
+  // desert creatures reflect glass shards, and the sky turns to pale, shining glass.
+  private applyGlassification(): void {
+    const state = this.state;
+    if (state.flags.glassification) return;
+    state.flags.glassification = true;
+    this.enemyCtx.glassified = true;
+    this.world.reset(state.tileDiff, state.flags.bloom, true);
+    this.player.bindWorld(this.world);
+    this.resetHazards();
+    this.applyAreaEnvironment();
+    this.applyThroneVisual();
+    const p = this.player;
+    this.fx.ring(p.x, p.y + 0.6, '#9ff4ff', 5.0, 1.0, 0.95);
+    this.fx.ring(p.x, p.y + 0.6, '#ffd9a0', 3.4, 0.75, 0.9);
+    this.fx.burst(p.x, p.y + 0.8, { count: 60, colors: ['#9ff4ff', '#ffd9f2', '#fff0b8', '#ffffff'], speed: 9, life: 1.3, size: 0.26, gravity: 3, drag: 1.1 });
+    this.ui.flashPhase(1);
     this.audio.sfx('phase');
     this.audio.sfx('victory');
   }
@@ -2563,7 +2805,8 @@ export class Game {
   private respawnAtCamp(): void {
     this.clearDrones();
     this.projectiles.clear(true);
-    this.boss.resetDormant();
+    if (this.state.flags.wardenDefeated) this.boss.setDefeated(); else this.boss.resetDormant();
+    if (this.state.flags.desertKingDefeated) this.king.setDefeated(); else this.king.resetDormant();
     this.fx.clear();
     const p = this.player;
     p.revive(SPAWN_X, SPAWN_Y);
@@ -2634,9 +2877,9 @@ export class Game {
 
   openWorkshop(tab: WorkshopTab = 'refine', item: 'sword' | 'pickaxe' = 'sword'): void {
     if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
-    if (this.boss.isFightActive()) {
+    if (this.bossFightActive) {
       this.audio.sfx('click');
-      this.ui.toast('No time to forge — survive the Warden first!', 'danger', 2400);
+      this.ui.toast('No time to forge — finish the fight first!', 'danger', 2400);
       return;
     }
     this.workshopDirty = false;
@@ -2687,9 +2930,9 @@ export class Game {
 
   openInventory(): void {
     if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
-    if (this.boss.isFightActive()) {
+    if (this.bossFightActive) {
       this.audio.sfx('click');
-      this.ui.toast('No time to rummage — survive the Warden first!', 'danger', 2200);
+      this.ui.toast('No time to rummage — finish the fight first!', 'danger', 2200);
       return;
     }
     this.mode = 'inventory';
@@ -2702,7 +2945,7 @@ export class Game {
 
   openChest(key: number): void {
     if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
-    if (this.boss.isFightActive()) return;
+    if (this.bossFightActive) return;
     const chest = this.ensureChest(key);
     if (!chest) return;
     this.mode = 'chest';
@@ -2989,8 +3232,8 @@ export class Game {
   // The World Thread button asks the UI which Forge tab fits the current step.
   questAction(tab: WorkshopTab = 'refine'): void {
     if (this.mode !== 'playing' || this.pendingVictory) return;
-    if (this.boss.isFightActive()) {
-      this.ui.toast('No time to forge — survive the Warden first!', 'danger', 2200);
+    if (this.bossFightActive) {
+      this.ui.toast('No time to forge — finish the fight first!', 'danger', 2200);
       return;
     }
     this.openWorkshop(tab, 'sword');

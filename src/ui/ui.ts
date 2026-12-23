@@ -1,13 +1,15 @@
 import type { Game } from '../game';
 import {
   HOTBAR_SIZE, WORLD_W, WORLD_H, Tile, ALTAR_X, SANCTUARY_X, ARENA_GROUND_Y, SPAWN_Y,
+  DESERT_THRONE_X, DESERT_ARENA_GROUND_Y,
   formatNumber, clamp, hotbarKeyLabel, type ItemKey, type RelicId,
 } from '../core/types';
+import { PHASE_LABELS as KING_PHASE_LABELS } from '../entities/desertKing';
 import {
   computeSwordStats, computePickaxeStats, sumAffix,
 } from '../systems/items';
 import type { ConsumableKey, HomeRecipeId } from '../systems/provisions';
-import { OUTER_RELICS, RELICS, hasRelic } from '../systems/relics';
+import { OUTER_RELICS, hasRelic } from '../systems/relics';
 import { DEEPSTONE_VAULT_CHEST } from '../world/world';
 import { ICONS } from './icons';
 import {
@@ -16,12 +18,14 @@ import {
 import { renderStorageHTML, hotbarSlotMeta, type StorageView, type StorageNote } from './storage';
 
 export interface VictoryData {
+  boss: 'warden' | 'king';
   timeText: string;
   kills: number;
   masteryLevel: number;
   swordLevel: number;
   deaths: number;
   bloomPending: boolean;
+  glassPending: boolean;
 }
 
 type DragPayload =
@@ -38,11 +42,13 @@ const TILE_COLORS_NORMAL = [
   '', '#684a3b', '#2fbf9b', '#414c67', '#262d4a', '#c79681', '#62ecf7', '#eab24e', '#8a5c3d', '#228f73', '#d6a25c', '#ffb055', '#e0a65e', '#ffcf5c',
   '#e2c27a', '#c08a4a', '#2a2238', '#ff8a3a', '#e8f2ff', '#a8dcf5', '#5f86a8', '#7fd8ff', '#9a5cc0', '#4f6a4a', '#8fe05a', '#3c2f5c', '#6a2c78', '#ff6ee0',
   '#7fe0c0', '#7f9cc0', '#ffd36b', '#6a7cf0', '#6a3a4a', '#ff6a3a', '#5a2a2c', '#ff7a2a', '#3f8fd0',
+  '#9fe9f4', '#ffd9f2',
 ];
 const TILE_COLORS_BLOOM = [
   '', '#6d4a44', '#3fc191', '#454e6b', '#2a2c50', '#cf9b8e', '#7df0ff', '#f5bd58', '#8f5d45', '#c25a9e', '#e0ab68', '#ffb867', '#f0b56a', '#ffd97a',
   '#e2c27a', '#c08a4a', '#2a2238', '#ff8a3a', '#e8f2ff', '#a8dcf5', '#5f86a8', '#7fd8ff', '#9a5cc0', '#4f6a4a', '#8fe05a', '#3c2f5c', '#6a2c78', '#ff6ee0',
   '#7fe0c0', '#7f9cc0', '#ffd36b', '#6a7cf0', '#6a3a4a', '#ff6a3a', '#5a2a2c', '#ff7a2a', '#3f8fd0',
+  '#9fe9f4', '#ffd9f2',
 ];
 
 const HELP_HTML = `
@@ -78,7 +84,8 @@ const HELP_HTML = `
         <p><b>2. Forge.</b> Press <b>B</b> anywhere to open the Sanctuary Forge. Refine gear from +0 to +9: +1→+5 are safe, +6→+9 can downgrade to +5, and +9 awakens the item. Elara can rewrite weapon affixes with orbs.</p>
         <p><b>3. Awaken the Warden.</b> Forge <b>Warden's Awakening</b> (10 gears, 50 wood, 1 Fallen Star) and offer it at the eastern altar.</p>
         <p><b>4. Read the fight.</b> Every attack is telegraphed: red pillar = Root Slam, red lane = dash, red sightline = laser lock. <b>Shift-dash through bullets and beams</b> — you are invulnerable for 0.24s. Hit the glowing eye for double damage.</p>
-        <p><b>5. The Bloom.</b> Victory reshapes the Verdant Expanse and grants the Overgrown Thrusters (double jump). Bloomlings now drop Refinement Stones for the optional +9 chase. The World Thread card then points to the Deepstone Golem, the outer-biome relics and the next boss.</p>
+        <p><b>5. The Bloom.</b> Victory reshapes the Verdant Expanse and grants the Overgrown Thrusters (double jump). Bloomlings now drop Refinement Stones for the optional +9 chase. The World Thread card then points to the Deepstone Golem, the outer-biome relics and the Desert King.</p>
+        <p><b>6. The Desert King.</b> Forge all four outer-biome relics, then wake the King at the <b>Sun Throne</b> in the Sunken Court of Scorched Sands (press <b>E</b>). Jump to strike the <b>sun disc</b> on his chest for double damage. Victory brings <b>the Glassification</b>: the desert sand turns to living glass, Prismatic Shards rise from the dunes, and glass-touched creatures answer sword hits with a glass shard.</p>
       </div>
       <div class="help-section">
         <h4>Survival Notes</h4>
@@ -88,7 +95,7 @@ const HELP_HTML = `
           <li>When your backpack is full, pickups stay in the world and a warning appears. Store items in a chest or upgrade your pack.</li>
           <li>Right-click places the chosen block. Wooden platforms are one-way: jump up through them, hold <b>S + Space</b> to drop.</li>
           <li><b>Caves under the valley:</b> a glowing cave mouth in the western wilds drops into the Valley Caverns. Climb the zig-zag ledges inside the mouth (or build steps) to get back out. Inside are cave patches of Glowherb and Ember Cap, extra Astral Ore, three treasure chests (press <b>E</b>) and the Deepstone Golem.</li>
-          <li><b>Five surface biomes:</b> head east from the Verdant Expanse into the <b>Scorched Sands</b>, <b>Frostbound Peaks</b>, <b>Fungal Mire</b> and <b>Astral Scar</b>. Each has its own blocks, ore (Fire Ore, Frost Ore, Jungle Ore, Corruption Shards) and biome-coloured creatures that drop bonus materials. Ice is slick; mire ponds and deep cavern lakes can be swum (hold jump to rise). The biome ores forge permanent relics at the Forge.</li>
+          <li><b>Five surface biomes:</b> head east from the Verdant Expanse into the <b>Scorched Sands</b>, <b>Frostbound Peaks</b>, <b>Fungal Mire</b> and <b>Astral Scar</b>. Each has its own blocks, ore (Fire Ore, Frost Ore, Jungle Ore, Corruption Shards) and biome-coloured creatures that drop bonus materials. Ice is slick; mire ponds and deep cavern lakes can be swum (hold jump to rise). The biome ores forge permanent relics at the Forge. Defeating the <b>Desert King</b> turns the Scorched Sands to living glass.</li>
           <li><b>Weather:</b> the outer biomes raise hazards on the surface: Glass Storm, Blizzard (shoves you sideways), Toxic Spores and Gravity Wells. Storms and spores do no harm under a solid roof — dig into a hill, stand under a floating rock, or build cover.</li>
           <li><b>Strata:</b> every biome has five layers: the <b>Zenith</b> sky islands, the Surface, the Underground, the <b>Caverns</b> (rows 58-91: lakes, Abyssal Ore and hidden vaults) and the <b>Core</b> (magma pools, Ignis Ore and five Demon Brick halls).</li>
           <li><b>Sky Gates:</b> each biome has one Sky Gate on the surface; press <b>E</b> to rise to its island in the Zenith (low gravity, Star Metal, and a treasure chest on two islands). Stand on the Descent Rune and press <b>E</b> to come back down.</li>
@@ -117,14 +124,18 @@ const HELP_HTML = `
           <li><b>Brambleback</b> — winds up, then charges. Jump over it or dash aside; it hits hard and always drops Aether Dust.</li>
           <li>After the <b>Bloom</b>, Bloomlings join the wilds and drop Refinement Stones.</li>
           <li><b>Deepstone Golem</b> — the cave mini-boss that guards the Deepstone Vault and never leaves it. It raises both arms before a quake slam and lobs crystal shards in an arc. Dash through the shards, punish the slam recovery, and take the treasure chest it guards.</li>
+          <li><b>Glass-touched creatures</b> — after the Glassification, desert creatures in the Scorched Sands reflect a glass shard back at you when your sword hits them (about once every two seconds). Watch for the REFLECT flash and dash aside.</li>
         </ul>
       </div>
       <div class="help-section">
-        <h4>Warden Cheat Sheet</h4>
+        <h4>Boss Cheat Sheets</h4>
         <ul>
-          <li><b>Phase I</b> — Spore volleys and Root Slam. Jump, strafe, and punish the recovery.</li>
-          <li><b>Phase II</b> — Radial bursts, summoned Drones, and lane dashes. Clear drones or dash through their shots.</li>
-          <li><b>Phase III</b> — Locking laser sweep and bouncing Despair orbs. Dash through the beam or stand between sweeps.</li>
+          <li><b>Warden, Phase I</b> — Spore volleys and Root Slam. Jump, strafe, and punish the recovery.</li>
+          <li><b>Warden, Phase II</b> — Radial bursts, summoned Drones, and lane dashes. Clear drones or dash through their shots.</li>
+          <li><b>Warden, Phase III</b> — Locking laser sweep and bouncing Despair orbs. Dash through the beam or stand between sweeps.</li>
+          <li><b>Desert King, Phase I</b> — Glass fan volleys (follow the gold aim line) and triple shockwave columns (stand in a gap, jump or dash). Jump to hit the sun disc on his chest for double damage.</li>
+          <li><b>Desert King, Phase II</b> — Sweeping charges (jump over or dash through), falling glass paths (step off the beams) and double volleys.</li>
+          <li><b>Desert King, Phase III</b> — Radial ring bursts, double glass rain and faster charges. Dash through the rings and stay between the beams.</li>
         </ul>
         <div style="margin-top:10px"><button class="btn btn-primary" type="button" data-action="close-help" style="width:100%">Back to the Journey</button></div>
       </div>
@@ -184,7 +195,7 @@ export class UI {
       'btn-new', 'btn-new-label', 'btn-new-ico', 'btn-continue', 'title-save-meta',
       'hp-fill', 'hp-text', 'dash-fill', 'dash-label', 'buff-tray', 'region-chip',
       'resource-row', 'quest-step', 'quest-title', 'quest-list', 'quest-footer', 'quest-btn',
-      'boss-bar', 'boss-fill', 'boss-phase', 'boss-hp-text', 'boss-name', 'toasts',
+      'boss-bar', 'boss-fill', 'boss-phase', 'boss-hp-text', 'boss-name', 'boss-meta', 'toasts',
       'miniboss-bar', 'miniboss-fill', 'miniboss-hp-text',
       'world-prompt', 'area-banner', 'area-kicker', 'area-title', 'area-sub',
       'minimap-label', 'tile-tip', 'autosave', 'fx-hurt', 'fx-phase', 'fx-chroma',
@@ -446,7 +457,7 @@ export class UI {
     const hotSig = [
       state.selectedSlot, state.hotbar.map((s) => s ?? '-').join(','), sword.upgradeLevel, pick.upgradeLevel, state.mastery.level, affixSig,
       r.dirt, r.planks, r.campfires, r.chests, r.soup, r.stew, r.flask, r.elixir,
-      g.boss.isFightActive() ? 1 : 0,
+      g.bossFightActive ? 1 : 0,
     ].join('|');
     if (this.cache.get('hotbar') !== hotSig) {
       this.cache.set('hotbar', hotSig);
@@ -458,25 +469,31 @@ export class UI {
     const mini = g.getEngagedMiniboss();
     this.updateQuest(mini !== null);
 
-    // Boss bar
+    // Boss bar (the Warden or the Desert King, whichever fight is running)
     const bossBar = this.els['boss-bar'];
-    const fightOn = g.boss.isFightActive();
+    const kingOn = g.king.isFightActive();
+    const fightOn = g.boss.isFightActive() || kingOn;
     const hudEl = this.els['hud'];
     if (hudEl.classList.contains('boss-active') !== fightOn) hudEl.classList.toggle('boss-active', fightOn);
     const bossShown = !bossBar.classList.contains('hidden');
     if (fightOn !== bossShown) bossBar.classList.toggle('hidden', !fightOn);
     if (fightOn) {
-      const ratio = clamp(g.boss.hpRatio(), 0, 1);
+      const boss = kingOn ? g.king : g.boss;
+      const ratio = clamp(boss.hpRatio(), 0, 1);
       const fill = this.els['boss-fill'];
       fill.style.width = `${(ratio * 100).toFixed(1)}%`;
-      fill.classList.toggle('phase-2', g.boss.phase === 2);
-      fill.classList.toggle('phase-3', g.boss.phase === 3);
-      const phaseText = g.boss.phase === 1 ? 'PHASE I — THE AWAKENING' : g.boss.phase === 2 ? 'PHASE II — THE OVERGROWTH' : 'PHASE III — THE RESONANCE LEAK';
-      const phaseSig = `${g.boss.phase}|${Math.ceil(g.boss.hp)}`;
+      fill.classList.toggle('phase-2', boss.phase === 2);
+      fill.classList.toggle('phase-3', boss.phase === 3);
+      const phaseText = kingOn
+        ? KING_PHASE_LABELS[boss.phase] ?? ''
+        : boss.phase === 1 ? 'PHASE I — THE AWAKENING' : boss.phase === 2 ? 'PHASE II — THE OVERGROWTH' : 'PHASE III — THE RESONANCE LEAK';
+      const phaseSig = `${kingOn ? 'k' : 'w'}|${boss.phase}|${Math.ceil(boss.hp)}`;
       if (this.cache.get('boss') !== phaseSig) {
         this.cache.set('boss', phaseSig);
+        setText(this.els['boss-name'], kingOn ? 'DESERT KING' : 'OVERGROWN WARDEN');
+        setText(this.els['boss-meta'], kingOn ? 'Ancient sun king · Lord of the Scorched Sands' : 'Ancient Zenith core · Warden of the slumber');
         setText(this.els['boss-phase'], phaseText);
-        setText(this.els['boss-hp-text'], `${Math.ceil(g.boss.hp)} / ${g.boss.maxHp}`);
+        setText(this.els['boss-hp-text'], `${Math.ceil(boss.hp)} / ${boss.maxHp}`);
       }
     }
 
@@ -607,7 +624,7 @@ export class UI {
     });
     let step: string;
     let title: string;
-    let items: { text: string; done: boolean; ready?: boolean; soon?: boolean }[];
+    let items: { text: string; done: boolean; ready?: boolean }[];
     let footer: string;
     let btn: string;
     let tab: WorkshopTab;
@@ -654,6 +671,20 @@ export class UI {
       footer = 'After the Bloom, the Deepstone Golem waits in the vault below the valley.';
       btn = 'Open Forge';
       tab = 'refine';
+    } else if (flags.desertKingDefeated) {
+      // The World Thread's ending, shown ahead of any optional step: the King is down and the Glassification remakes Scorched Sands.
+      step = stepLabel(6);
+      title = flags.glassification ? 'The Glassification' : 'The Desert King Falls';
+      items = [
+        { text: 'The Desert King is felled in the Sunken Court', done: true },
+        { text: 'The Glassification — the sands of Scorched Sands turn to living glass', done: flags.glassification, ready: !flags.glassification },
+        { text: 'Prismatic Shards rise from the glass dunes', done: flags.glassification },
+      ];
+      footer = flags.glassification
+        ? 'The World Thread is complete. Roam the glass dunes of Scorched Sands and mine their Prismatic Shards.'
+        : 'Claim your victory at the court — the Glassification is about to begin.';
+      btn = 'Open Forge';
+      tab = 'craft';
     } else {
       // The Deepstone Vault chest is opened when its cell no longer holds the treasure tile.
       const vaultOpen = g.world.getTile(DEEPSTONE_VAULT_CHEST.col, DEEPSTONE_VAULT_CHEST.row) !== Tile.Treasure;
@@ -682,25 +713,24 @@ export class UI {
           tab = 'craft';
         } else {
           step = stepLabel(6);
-          title = 'The Next Boss';
-          const relicsForged = RELICS.filter((relic) => hasRelic(state.relics, relic.id)).length;
-          const deepLeft = RELICS.length - relicsForged;
+          title = 'The Desert King';
+          const kingFight = g.king.isFightActive();
           items = [
-            { text: 'Deepstone Golem felled and its vault treasure claimed', done: true },
-            { text: `All ${OUTER_RELICS.length} outer-biome relics forged`, done: true },
-            { text: 'The Desert King wakes in Scorched Sands — the next boss, not in the game yet', done: false, soon: true },
+            { text: `All ${OUTER_RELICS.length} outer-biome relics forged — the Sun Throne's seal is broken`, done: true },
+            { text: 'Travel to the Sunken Court in Scorched Sands and wake the Desert King at the Sun Throne', done: kingFight, ready: !kingFight },
+            { text: 'Defeat the Desert King — victory brings the Glassification', done: false, ready: kingFight },
           ];
-          footer = deepLeft > 0
-            ? `All outer-biome goals are done. ${relicsForged}/${RELICS.length} relics forged — the rest wait in the Zenith, the Caverns and the Core.`
-            : 'All outer-biome goals are done. Every relic is forged — your save is ready for the next boss.';
-          btn = 'Open Forge';
-          tab = 'craft';
+          footer = kingFight
+            ? 'The court is sealed. Jump to strike the sun disc for double damage, and dash through glass shards.'
+            : 'Scorched Sands lies east of the Verdant Expanse. The Sunken Court and its Sun Throne are marked on the Survey Map.';
+          btn = 'Refine Gear';
+          tab = 'refine';
         }
       }
     }
 
     this.questTab = tab;
-    const sig = `${step}|${title}|${items.map((i) => `${i.text}|${i.done}|${i.ready ?? ''}|${i.soon ?? ''}`).join(';')}|${footer}|${btn}`;
+    const sig = `${step}|${title}|${items.map((i) => `${i.text}|${i.done}|${i.ready ?? ''}`).join(';')}|${footer}|${btn}`;
     if (this.cache.get('quest') === sig) return;
     this.cache.set('quest', sig);
     setText(this.els['quest-step'], step);
@@ -709,7 +739,7 @@ export class UI {
     const btnEl = this.els['quest-btn'] as HTMLButtonElement;
     btnEl.innerHTML = `${btn} <span>B</span>`;
     this.els['quest-list'].innerHTML = items.map((it) => {
-      const cls = [it.done ? 'done' : '', it.ready && !it.done ? 'ready' : '', it.soon ? 'soon' : ''].filter(Boolean).join(' ');
+      const cls = [it.done ? 'done' : '', it.ready && !it.done ? 'ready' : ''].filter(Boolean).join(' ');
       return `<li class="${cls}"><span class="tick">${ICONS.check}</span><span>${it.text}</span></li>`;
     }).join('');
   }
@@ -858,6 +888,30 @@ export class UI {
       ctx.fillStyle = 'rgba(255, 110, 231, 0.55)';
       ctx.beginPath(); ctx.arc(bx, by, 2.6, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
+    }
+
+    // Desert King / Sun Throne in the Sunken Court
+    {
+      const courtY = this.mapY(DESERT_ARENA_GROUND_Y + 2.6, ch);
+      if (g.king.isFightActive()) {
+        const kx = this.mapX(g.king.x, cw);
+        const ky = this.mapY(DESERT_ARENA_GROUND_Y + 3.4, ch);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 196, 92, 0.6)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(kx, ky, 6 + pulse * 3, 0, Math.PI * 2); ctx.stroke();
+        drawDiamond(kx, ky, 5.2, '#ffc45c', '#3a1c08', 12);
+        ctx.restore();
+      } else {
+        const tx = this.mapX(DESERT_THRONE_X, cw);
+        const glass = g.state.flags.glassification;
+        ctx.save();
+        ctx.strokeStyle = glass ? 'rgba(159, 244, 255, 0.7)' : 'rgba(255, 196, 92, 0.75)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(tx, courtY, 5 + pulse * 2, 0, Math.PI * 2); ctx.stroke();
+        drawDiamond(tx, courtY, 3.4, glass ? '#9ff4ff' : '#ffc45c', '#3a1c08', 8);
+        ctx.restore();
+      }
     }
 
     // Living cave mini-boss
@@ -1241,21 +1295,34 @@ export class UI {
   }
 
   showVictory(data: VictoryData): void {
-    const btnLabel = data.bloomPending ? 'Witness the Bloom' : 'Continue Journey';
-    const loot = [
-      ['core', "Warden's Core", 'Trophy of the Verdant Expanse'],
-      ['thruster', 'Overgrown Thrusters', 'Double jump in mid-air'],
-      ['stone', 'Refinement Stones ×3', 'Fuel for the final refinements'],
-      ['mastery', '+500 Melee XP', 'The Warden\'s Epiphany'],
-      ['crest', data.bloomPending ? 'The Bloom' : 'The Bloom (Active)', 'The world changes with you'],
-    ].map(([icon, name, desc]) =>
+    const king = data.boss === 'king';
+    const btnLabel = king
+      ? (data.glassPending ? 'Witness the Glassification' : 'Continue Journey')
+      : (data.bloomPending ? 'Witness the Bloom' : 'Continue Journey');
+    const loot = (king
+      ? [
+        ['crest', 'The Glassification', 'Scorched Sands turns to living glass'],
+        ['prism', 'Prismatic Shards ×∞', 'New crystal nodes rise across the glass dunes'],
+        ['stone', 'Refinement Stones ×4', 'Fuel for the final refinements'],
+        ['mastery', '+800 Melee XP', 'The Sun King\'s Epiphany'],
+        ['gold', '+1,000 Gold', 'Tribute of the Sunken Court'],
+      ]
+      : [
+        ['core', "Warden's Core", 'Trophy of the Verdant Expanse'],
+        ['thruster', 'Overgrown Thrusters', 'Double jump in mid-air'],
+        ['stone', 'Refinement Stones ×3', 'Fuel for the final refinements'],
+        ['mastery', '+500 Melee XP', 'The Warden\'s Epiphany'],
+        ['crest', data.bloomPending ? 'The Bloom' : 'The Bloom (Active)', 'The world changes with you'],
+      ]).map(([icon, name, desc]) =>
       `<div class="loot-card">${ICONS[icon]}<div class="loot-name">${name}</div><div class="loot-desc">${desc}</div></div>`).join('');
     this.victoryEl.innerHTML = `
       <div class="overlay-panel victory-panel">
         <div class="victory-body">
-          <div class="victory-kicker">Victory · Verdant Expanse</div>
-          <h2 class="victory-title">WARDEN FELLED</h2>
-          <p class="victory-quote">The Overgrown Warden collapses into luminous petals. Its core still hums in your hands &mdash; and beneath the roots, something older begins to bloom.</p>
+          <div class="victory-kicker">Victory · ${king ? 'Scorched Sands' : 'Verdant Expanse'}</div>
+          <h2 class="victory-title">${king ? 'DESERT KING FELLED' : 'WARDEN FELLED'}</h2>
+          <p class="victory-quote">${king
+            ? 'The Desert King shatters into a thousand sunlit shards. Where his crown fell, the dunes begin to shine &mdash; and the glass begins to sing.'
+            : 'The Overgrown Warden collapses into luminous petals. Its core still hums in your hands &mdash; and beneath the roots, something older begins to bloom.'}</p>
           <div class="loot-grid">${loot}</div>
           <div class="victory-stats">
             <div><b>${data.timeText}</b>Time in the Wilds</div>

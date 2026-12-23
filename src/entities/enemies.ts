@@ -18,7 +18,9 @@ export interface EnemyContext {
   audio: AudioEngine;
   player: Player;
   onEnemyKilled(kind: EnemyKind, x: number, y: number, crit: boolean, variant: EnemyVariantId | null): void;
-  spawnProjectile(kind: 'thorn' | 'wispbolt' | 'shard', x: number, y: number, vx: number, vy: number): void;
+  spawnProjectile(kind: 'thorn' | 'wispbolt' | 'shard' | 'glass', x: number, y: number, vx: number, vy: number): void;
+  // True once the Desert King has fallen: glass-touched desert creatures reflect a shard when struck.
+  glassified: boolean;
 }
 
 const STATS: Record<EnemyKind, { hp: number; contact: number }> = {
@@ -126,6 +128,8 @@ export class Enemy {
   private shardCooldown = 0;
   private armL: THREE.Group | null = null;
   private armR: THREE.Group | null = null;
+  // The Glassification: cooldown between reflected glass shards for desert creatures.
+  private reflectCooldown = 0;
 
   constructor(scene: THREE.Scene, kind: EnemyKind, x: number, y: number, variant: EnemyVariantId | null = null) {
     this.kind = kind;
@@ -607,6 +611,18 @@ export class Enemy {
       this.vy = Math.max(this.vy, crit ? 6.6 : 4.8);
       this.grounded = false;
     }
+    // Glass-touched creatures of the Scorched Sands answer a sword hit by reflecting a glass shard.
+    if (this.hp > 0 && this.variant === 'desert' && ctx.glassified && this.reflectCooldown <= 0 && !ctx.player.dead) {
+      this.reflectCooldown = 2.4;
+      const ox = this.x, oy = this.y + Math.min(this.h, 1.0) * 0.6;
+      const dx = ctx.player.centerX - ox, dy = ctx.player.centerY - oy;
+      const d = Math.hypot(dx, dy) || 1;
+      ctx.spawnProjectile('glass', ox, oy, (dx / d) * 9.5, (dy / d) * 9.5);
+      ctx.fx.ring(ox, oy, '#9ff4ff', 1.5, 0.3, 0.8);
+      ctx.fx.burst(ox, oy, { count: 8, colors: ['#9ff4ff', '#ffd9f2', '#ffffff'], speed: 4, life: 0.32, size: 0.16 });
+      ctx.fx.number(ox, this.y + this.h + 0.98, 'REFLECT', '#9ff4ff', 0.34);
+      ctx.audio.sfx('shield');
+    }
     if (this.hp <= 0) {
       this.alive = false;
       this.group.visible = false;
@@ -637,6 +653,7 @@ export class Enemy {
   update(dt: number, time: number, ctx: EnemyContext): void {
     if (!this.alive) return;
     this.visualTime += dt;
+    if (this.reflectCooldown > 0) this.reflectCooldown = Math.max(0, this.reflectCooldown - dt);
     if (this.flash > 0) {
       this.flash = Math.max(0, this.flash - dt);
       this.bodyMat.emissive.set('#ffffff');

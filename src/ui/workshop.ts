@@ -144,9 +144,11 @@ function refineTab(game: Game, view: WorkshopViewState): string {
     : `Failure: <b>none</b> — refinement is guaranteed up to +5.`;
   const nextBonus = maxed ? 0 : Math.round(UPGRADE_BONUS[lvl + 1] * 100);
   const curBonus = Math.round(UPGRADE_BONUS[lvl] * 100);
-  const quote = state.flags.bloom
-    ? 'The anvil is singing again. The Bloom changed the forest — and Bloomlings now carry Refinement Stones. Bring them to me.'
-    : 'You want +9? Bring me Refinement Stones and pray to whatever gods are left.';
+  const quote = state.flags.glassification
+    ? 'The anvil is singing a glass note. The Desert King is gone, and every shard of his dunes hums. Bring me what you mine.'
+    : state.flags.bloom
+      ? 'The anvil is singing again. The Bloom changed the forest — and Bloomlings now carry Refinement Stones. Bring them to me.'
+      : 'You want +9? Bring me Refinement Stones and pray to whatever gods are left.';
 
   const action = maxed
     ? `
@@ -362,15 +364,17 @@ function craftTab(game: Game, view: WorkshopViewState): string {
             <span>${mastery.xp} / ${need} XP</span>
             <span>+${Math.round(masteryBonusFor(mastery.level) * 100)}% sword damage</span>
           </div>
-          <div class="box-sub" style="margin:9px 0 0">Melee kills grant Mastery XP; the Warden grants a +500 Epiphany. Each level adds +2% sword damage. ${state.enemiesKilled} creature${state.enemiesKilled === 1 ? '' : 's'} felled · ${minutes}m ${seconds.toString().padStart(2, '0')}s in the wilds.</div>
+          <div class="box-sub" style="margin:9px 0 0">Melee kills grant Mastery XP; the Warden grants a +500 Epiphany and the Desert King +800. Each level adds +2% sword damage. ${state.enemiesKilled} creature${state.enemiesKilled === 1 ? '' : 's'} felled · ${minutes}m ${seconds.toString().padStart(2, '0')}s in the wilds.</div>
         </div>
 
         <div class="card-box">
           <div class="box-title">${ICONS.crest} World Thread</div>
-          <div class="box-sub" style="margin-bottom:6px"><b style="color:${flags.bloom ? '#ff9be0' : '#ffe2a0'}">${flags.bloom ? 'The Bloom' : 'The Slumber'}</b></div>
-          <div class="box-sub" style="margin-bottom:0">${flags.bloom
-            ? 'The Verdant Expanse has mutated. Blossoms glow on every hill, new Bloomling creatures roam the wilds, and the sky is warmer. The world remembers your victory.'
-            : 'The Overgrown Warden sleeps above the eastern altar, sealing something old beneath the roots. Waking it will change the forest forever.'}</div>
+          <div class="box-sub" style="margin-bottom:6px"><b style="color:${flags.glassification ? '#9ff4ff' : flags.bloom ? '#ff9be0' : '#ffe2a0'}">${flags.glassification ? 'The Glassification' : flags.bloom ? 'The Bloom' : 'The Slumber'}</b></div>
+          <div class="box-sub" style="margin-bottom:0">${flags.glassification
+            ? 'Scorched Sands has turned to living glass. Prismatic Shards rise from the dunes, sandstone veins shine under the surface, and glass-touched creatures answer sword hits with a glass shard. The World Thread is complete.'
+            : flags.bloom
+              ? 'The Verdant Expanse has mutated. Blossoms glow on every hill, new Bloomling creatures roam the wilds, and the sky is warmer. Forge the four outer-biome relics, then wake the Desert King at the Sun Throne in Scorched Sands.'
+              : 'The Overgrown Warden sleeps above the eastern altar, sealing something old beneath the roots. Waking it will change the forest forever.'}</div>
         </div>
       </div>
     </div>

@@ -152,6 +152,8 @@ export function createDefaultResources(): Resources {
     starMetal: 0,
     abyssalOre: 0,
     ignisOre: 0,
+    glass: 0,
+    prismShards: 0,
   };
 }
 
@@ -160,7 +162,7 @@ export function createDefaultBag(): BagState {
 }
 
 export function createDefaultFlags(): WorldFlags {
-  return { wardenDefeated: false, bloom: false, caveBossDefeated: false };
+  return { wardenDefeated: false, bloom: false, caveBossDefeated: false, desertKingDefeated: false, glassification: false };
 }
 
 export function createDefaultSave(): SaveData {
@@ -515,6 +517,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     campfires: 0, chests: 0, soup: 0, stew: 0, flask: 0, elixir: 0, ironOre: 0,
     astralOre: 0, stoneBlocks: 0, cores: 0, glowherb: 0, embercap: 0, aetherDust: 0,
     fireOre: 0, frostOre: 0, jungleOre: 0, corruptionShards: 0, starMetal: 0, abyssalOre: 0, ignisOre: 0,
+    glass: 0, prismShards: 0,
   };
   const resources: Resources = { ...emptyRes };
   for (const key of Object.keys(resources) as (keyof Resources)[]) {
@@ -532,6 +535,8 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     wardenDefeated: cleanBool(rawFlags.wardenDefeated, base.flags.wardenDefeated),
     bloom: cleanBool(rawFlags.bloom, base.flags.bloom),
     caveBossDefeated: cleanBool(rawFlags.caveBossDefeated, base.flags.caveBossDefeated),
+    desertKingDefeated: cleanBool(rawFlags.desertKingDefeated, base.flags.desertKingDefeated),
+    glassification: cleanBool(rawFlags.glassification, base.flags.glassification),
   };
 
   const rawMastery = isRecord(raw.mastery) ? raw.mastery : {};
