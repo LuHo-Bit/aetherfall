@@ -9,7 +9,8 @@ import {
 import {
   PROVISION_RECIPES, HOME_RECIPES, type ProvisionRecipe, type HomeRecipe,
 } from '../systems/provisions';
-import { ITEM_DEFS, bagCapacity, bagSlotsUsed, CHEST_SLOTS } from '../systems/storage';
+import { ITEM_DEFS, bagCapacity, CHEST_SLOTS } from '../systems/storage';
+import { packUsed, packOverflow } from '../systems/inventory';
 import { RELICS, hasRelic } from '../systems/relics';
 import { ICONS } from './icons';
 
@@ -349,7 +350,7 @@ function craftTab(game: Game, view: WorkshopViewState): string {
             <div class="slot-mini">
               ${ICONS.core}
               <div><b>Warden's Core</b><span>Trophy of the Verdant Expanse. Proof that the old seal is broken.</span></div>
-              <span class="tag ${res.cores > 0 ? '' : 'locked'}">${res.cores > 0 ? `×${res.cores}` : 'Locked'}</span>
+              <span class="tag ${state.flags.wardenDefeated || res.cores > 0 ? '' : 'locked'}">${res.cores > 0 ? `×${res.cores}` : state.flags.wardenDefeated ? 'Claimed' : 'Locked'}</span>
             </div>
           </div>
         </div>
@@ -391,7 +392,9 @@ function provisionsTab(game: Game, view: WorkshopViewState): string {
   const state = game.state;
   const res = state.resources;
   const cap = bagCapacity(state.bag);
-  const used = bagSlotsUsed(res);
+  const used = packUsed(state.pack, cap);
+  const overflow = packOverflow(state.pack, cap);
+  const packLabel = `${used}/${cap} slots${overflow > 0 ? ` (+${overflow} over)` : ''}`;
 
   const recipeCard = (recipe: ProvisionRecipe): string => {
     const lacking = recipe.cost.some(([k, n]) => res[k] < n);
@@ -459,7 +462,7 @@ function provisionsTab(game: Game, view: WorkshopViewState): string {
       <div class="provisions-grid">
         <div class="card-box">
           <div class="box-title">${ICONS.pot} Cooking Pot <span class="station-tag">Cook</span></div>
-          <div class="box-sub">Glowherb and Ember Cap regrow in the wilds; Aether Dust drops from creatures. Drag meals and elixirs onto the hotbar from your backpack (I), then use them with LMB.</div>
+          <div class="box-sub">Glowherb and Ember Cap regrow in the wilds; Aether Dust drops from creatures. Put meals and elixirs on the hotbar from your inventory (I), then use them with LMB.</div>
           <div class="recipe-list">${cook}</div>
         </div>
         <div class="card-box">
@@ -469,8 +472,8 @@ function provisionsTab(game: Game, view: WorkshopViewState): string {
         </div>
       </div>
       <div class="card-box">
-        <div class="box-title">${ICONS.chest} Pack &amp; Storage <span class="station-tag">Backpack ${used}/${cap} stacks</span></div>
-        <div class="box-sub">A backpack stack holds up to 99 items. Storage chests hold ${CHEST_SLOTS} stacks and open with E.</div>
+        <div class="box-title">${ICONS.chest} Pack &amp; Storage <span class="station-tag">Pack ${packLabel}</span></div>
+        <div class="box-sub">Each pack slot holds up to 99 items; tools use one slot each. Storage chests hold ${CHEST_SLOTS} slots and open with E. The hotbar adds 10 more slots.</div>
         <div class="home-list">${home}</div>
       </div>
     </div>`;

@@ -1,8 +1,7 @@
 import type { Game } from '../game';
 import {
-  HOTBAR_SIZE, WORLD_W, WORLD_H, Tile, ALTAR_X, SANCTUARY_X, ARENA_GROUND_Y, SPAWN_Y,
-  DESERT_THRONE_X, DESERT_ARENA_GROUND_Y,
-  formatNumber, clamp, hotbarKeyLabel, type ItemKey, type RelicId,
+  HOTBAR_SIZE, WORLD_W, WORLD_H, Tile,
+  formatNumber, clamp, hotbarKeyLabel, type InvKey, type InvStack, type RelicId,
 } from '../core/types';
 import { PHASE_LABELS as KING_PHASE_LABELS } from '../entities/desertKing';
 import {
@@ -11,11 +10,18 @@ import {
 import type { ConsumableKey, HomeRecipeId } from '../systems/provisions';
 import { OUTER_RELICS, hasRelic } from '../systems/relics';
 import { DEEPSTONE_VAULT_CHEST } from '../world/world';
+import { randomSeed } from '../world/mapgen';
 import { ICONS } from './icons';
 import {
   renderWorkshopHTML, type WorkshopTab, type WorkshopResult, type WorkshopViewState,
 } from './workshop';
-import { renderStorageHTML, hotbarSlotMeta, type StorageView, type StorageNote } from './storage';
+import { renderStorageHTML, slotMeta, cursorHTML, detailHTML, type StorageView, type StorageNote } from './storage';
+import {
+  MapRenderer, MINIMAP_ZOOM_LEVELS, MINIMAP_ZOOM_LABELS, MAP_MAX_ZOOM,
+  fitWorldZoom, locationLabel, playerMapPos, type MapView,
+} from './map';
+import { invKeyDef } from '../systems/storage';
+import type { SlotKind } from '../systems/inventory';
 
 export interface VictoryData {
   boss: 'warden' | 'king';
@@ -28,28 +34,10 @@ export interface VictoryData {
   glassPending: boolean;
 }
 
-type DragPayload =
-  | { kind: 'bag'; key: ItemKey; count: number; slotIndex: number }
-  | { kind: 'hotbar'; index: number }
-  | { kind: 'chest'; slot: number };
-
 interface BuffChip { id: string; label: string; timeText: string; kind: 'warm' | 'food' | 'ward' | 'elixir'; }
 interface PromptInfo { key?: string; text: string; locked?: boolean; }
 interface TileTipInfo { x: number; y: number; text: string; hard?: string; blocked?: boolean; }
-
-// One colour per Tile enum value (index = Tile number, 0 = Air).
-const TILE_COLORS_NORMAL = [
-  '', '#684a3b', '#2fbf9b', '#414c67', '#262d4a', '#c79681', '#62ecf7', '#eab24e', '#8a5c3d', '#228f73', '#d6a25c', '#ffb055', '#e0a65e', '#ffcf5c',
-  '#e2c27a', '#c08a4a', '#2a2238', '#ff8a3a', '#e8f2ff', '#a8dcf5', '#5f86a8', '#7fd8ff', '#9a5cc0', '#4f6a4a', '#8fe05a', '#3c2f5c', '#6a2c78', '#ff6ee0',
-  '#7fe0c0', '#7f9cc0', '#ffd36b', '#6a7cf0', '#6a3a4a', '#ff6a3a', '#5a2a2c', '#ff7a2a', '#3f8fd0',
-  '#9fe9f4', '#ffd9f2',
-];
-const TILE_COLORS_BLOOM = [
-  '', '#6d4a44', '#3fc191', '#454e6b', '#2a2c50', '#cf9b8e', '#7df0ff', '#f5bd58', '#8f5d45', '#c25a9e', '#e0ab68', '#ffb867', '#f0b56a', '#ffd97a',
-  '#e2c27a', '#c08a4a', '#2a2238', '#ff8a3a', '#e8f2ff', '#a8dcf5', '#5f86a8', '#7fd8ff', '#9a5cc0', '#4f6a4a', '#8fe05a', '#3c2f5c', '#6a2c78', '#ff6ee0',
-  '#7fe0c0', '#7f9cc0', '#ffd36b', '#6a7cf0', '#6a3a4a', '#ff6a3a', '#5a2a2c', '#ff7a2a', '#3f8fd0',
-  '#9fe9f4', '#ffd9f2',
-];
+interface MapDragState { pointerId: number; lastX: number; lastY: number; }
 
 const HELP_HTML = `
   <div class="overlay-panel help-panel">
@@ -72,8 +60,9 @@ const HELP_HTML = `
         <div class="help-row"><span>Place block / platform</span><span class="keys"><span class="key">RMB</span></span></div>
         <div class="help-row"><span>Swap pickaxe / sword</span><span class="keys"><span class="key">Q</span></span></div>
         <div class="help-row"><span>Pick a hotbar slot</span><span class="keys"><span class="key">1</span>–<span class="key">9</span><span class="key">0</span><span>or wheel</span></span></div>
-        <div class="help-row"><span>Open backpack</span><span class="keys"><span class="key">I</span><span>or</span><span class="key">Tab</span></span></div>
-        <div class="help-row"><span>Move items in pack &amp; hotbar</span><span class="keys"><span>Drag</span><span>in the backpack</span></span></div>
+        <div class="help-row"><span>Open inventory</span><span class="keys"><span class="key">I</span><span>or</span><span class="key">Tab</span></span></div>
+        <div class="help-row"><span>Move items in the inventory</span><span class="keys"><span>Click</span><span>·</span><span>Right-click</span><span>·</span><span>Shift-click</span></span></div>
+        <div class="help-row"><span>World Map</span><span class="keys"><span class="key">N</span><span>or click the minimap</span></span></div>
         <div class="help-row"><span>Interact / chests / treasure / stations / rest</span><span class="keys"><span class="key">E</span></span></div>
         <div class="help-row"><span>Sanctuary Forge &amp; Provisions</span><span class="keys"><span class="key">B</span></span></div>
         <div class="help-row"><span>Pause / mute</span><span class="keys"><span class="key">Esc</span><span class="key">M</span></span></div>
@@ -92,7 +81,7 @@ const HELP_HTML = `
         <ul>
           <li>Stand near a campfire for <b>Warmth</b> (regeneration). Press <b>E</b> at one to heal fully, gain <b>Well Fed</b>, and save.</li>
           <li>Meals and elixirs are used from the hotbar with <b>LMB</b>. Active buffs show under your health bar with their timers.</li>
-          <li>When your backpack is full, pickups stay in the world and a warning appears. Store items in a chest or upgrade your pack.</li>
+          <li>When your inventory is full (pack and hotbar), pickups stay in the world and a warning appears. Store items in a chest or upgrade your pack.</li>
           <li>Right-click places the chosen block. Wooden platforms are one-way: jump up through them, hold <b>S + Space</b> to drop.</li>
           <li><b>Caves under the valley:</b> a glowing cave mouth in the western wilds drops into the Valley Caverns. Climb the zig-zag ledges inside the mouth (or build steps) to get back out. Inside are cave patches of Glowherb and Ember Cap, extra Astral Ore, three treasure chests (press <b>E</b>) and the Deepstone Golem.</li>
           <li><b>Five surface biomes:</b> head east from the Verdant Expanse into the <b>Scorched Sands</b>, <b>Frostbound Peaks</b>, <b>Fungal Mire</b> and <b>Astral Scar</b>. Each has its own blocks, ore (Fire Ore, Frost Ore, Jungle Ore, Corruption Shards) and biome-coloured creatures that drop bonus materials. Ice is slick; mire ponds and deep cavern lakes float you at the surface (hold jump to swim up, hold <b>S</b> to dive, and press jump at the surface to leap out). The biome ores forge permanent relics at the Forge. Defeating the <b>Desert King</b> turns the Scorched Sands to living glass.</li>
@@ -108,11 +97,13 @@ const HELP_HTML = `
       <div class="help-section">
         <h4>Provisions &amp; Pack</h4>
         <ul>
-          <li><b>Backpack:</b> press <b>I</b> or <b>Tab</b> to see every stack (99 items per slot). The base pack holds 20 stacks; craft a <b>Leather Satchel</b> (30) and <b>Aether-Weave Backpack</b> (50) in Forge → Provisions. Drag stacks to reorder the pack, and drag them onto the hotbar strip to equip them there.</li>
-          <li><b>Hotbar:</b> 10 positions, and only filled positions show in the HUD. Drag items between the backpack and the hotbar or swap positions in the backpack view. Drag a hotbar item off the strip to return it to the pack; the pickaxe and sword always stay. A stack that runs out leaves the hotbar, and newly gained items join the first empty position.</li>
-          <li><b>Storage Chests:</b> drag a Storage Chest onto the hotbar, select it, right-click to place it, then press <b>E</b> to store 24 stacks. Breaking a chest returns its contents. Gold, stones and orbs sit in your wallet and never take slots.</li>
+          <li><b>Inventory:</b> press <b>I</b> or <b>Tab</b> to open the Terraria-style inventory: 10 hotbar slots plus a pack of 20 slots, upgraded to 30 with a <b>Leather Satchel</b> and 50 with an <b>Aether-Weave Backpack</b> (Forge → Provisions). Every material, meal, chest and both tools live in real slots; a stack holds up to 99 items and each tool uses one slot.</li>
+          <li><b>Moving items:</b> <b>left-click</b> picks up a stack, then click a slot to place, swap or merge it; <b>right-click</b> picks up half or places one item. With a chest open, <b>Shift-click</b> quick-moves a stack. <b>Sort Pack</b> merges and sorts the pack; the hotbar stays as you arranged it. Closing the inventory returns a carried stack safely. Gold, stones and orbs sit in your wallet and never take slots.</li>
+          <li><b>Hotbar:</b> all 10 positions are always visible; keys <b>1</b>–<b>9</b> and <b>0</b> or the mouse wheel select them. Put a stack in a hotbar slot to use it (right-click places blocks, <b>LMB</b> uses meals and tools). Pickups fill the pack from the bottom-right, then use empty hotbar slots.</li>
+          <li><b>Storage Chests:</b> craft a Storage Chest, put it on the hotbar, select it and right-click to place it, then press <b>E</b> to open 24 slots. Click or Shift-click to move stacks; Sort Chest, Deposit All and Take All tidy up. Breaking a chest returns its contents.</li>
+          <li><b>Map &amp; minimap:</b> the player-centred minimap stays at the bottom-right (also on small screens); click it or press <b>N</b> (or the map icon) to open the World Map. Drag to pan, wheel or +/− to zoom, Center on Me and Fit World recentre it, and hover for biome, stratum, column and row. Markers show you, the Sanctuary, altars, Sky Gates, bosses, gear nodes and unopened treasure once their area is revealed. The map stays black where you have not been; it fills in as you explore and your discoveries are saved.</li>
           <li><b>Cooking Pot &amp; Alchemy Table</b> at the sanctuary (or Forge → Provisions): <b>Swiftness Soup</b> (+15% speed, 60s), <b>Hearty Stew</b> (+30 max HP and +1.5 HP/s, 120s), <b>Aegis Flask</b> (absorbs the next hit, then recharges every 30s, 120s), <b>Tesla Elixir</b> (melee hits chain lightning to 3 nearby foes, 60s).</li>
-          <li><b>Ingredients:</b> Glowherb and Ember Cap regrow in the wilds and on cave floors under the valley; Aether Dust drops from creatures. Drag meals and elixirs onto the hotbar, then use them with <b>LMB</b>.</li>
+          <li><b>Ingredients:</b> Glowherb and Ember Cap regrow in the wilds and on cave floors under the valley; Aether Dust drops from creatures. Put meals and elixirs on the hotbar, then use them with <b>LMB</b>.</li>
         </ul>
       </div>
       <div class="help-section">
@@ -157,6 +148,7 @@ export class UI {
   private hudEl!: HTMLElement;
   private workshopEl!: HTMLElement;
   private storageEl!: HTMLElement;
+  private mapEl!: HTMLElement;
   private pauseEl!: HTMLElement;
   private helpEl!: HTMLElement;
   private victoryEl!: HTMLElement;
@@ -166,9 +158,15 @@ export class UI {
   private tooltipEl!: HTMLElement;
   private minimapCanvas!: HTMLCanvasElement;
   private minimapCtx!: CanvasRenderingContext2D;
-  // Cached base map (1 pixel per tile), rebuilt only after a world edit or a Bloom change.
-  private mapBase: HTMLCanvasElement | null = null;
-  private mapBaseKey = '';
+  private minimapZoom = 1;
+  private mapRenderer = new MapRenderer();
+  private mapView: MapView = { cx: WORLD_W / 2, cy: WORLD_H / 2, zoom: 4 };
+  private mapCanvasEl: HTMLCanvasElement | null = null;
+  private mapDrag: MapDragState | null = null;
+  private mapCssW = 0;
+  private mapCssH = 0;
+  private mapDpr = 1;
+  private mapHoverText = '';
 
   private cache = new Map<string, string>();
   private hoverSlot: number | null = null;
@@ -177,8 +175,10 @@ export class UI {
   // The Forge tab the World Thread button opens for the step currently shown.
   private questTab: WorkshopTab = 'refine';
   private storageView: StorageView = { kind: 'bag', key: -1, note: '', tone: '' };
-  private dragPayload: DragPayload | null = null;
+  private cursorX = 0;
+  private cursorY = 0;
   private mapLastDraw = 0;
+  private mapLastFrame = 0;
   private toastTimers: number[] = [];
   private bannerTimer = 0;
   private hurtTimer = 0;
@@ -190,9 +190,10 @@ export class UI {
   constructor(game: Game) {
     this.game = game;
     for (const id of [
-      'title-screen', 'hud', 'workshop', 'storage', 'pause', 'help', 'victory', 'death-screen', 'fade',
-      'hotbar', 'item-tooltip', 'minimap', 'sigil', 'btn-help', 'btn-sound', 'btn-menu',
+      'title-screen', 'hud', 'workshop', 'storage', 'map', 'pause', 'help', 'victory', 'death-screen', 'fade',
+      'hotbar', 'item-tooltip', 'minimap', 'sigil', 'btn-map', 'btn-help', 'btn-sound', 'btn-menu', 'minimap-zoom',
       'btn-new', 'btn-new-label', 'btn-new-ico', 'btn-continue', 'title-save-meta',
+      'seed-input', 'btn-seed-random',
       'hp-fill', 'hp-text', 'dash-fill', 'dash-label', 'buff-tray', 'region-chip',
       'resource-row', 'quest-step', 'quest-title', 'quest-list', 'quest-footer', 'quest-btn',
       'boss-bar', 'boss-fill', 'boss-phase', 'boss-hp-text', 'boss-name', 'boss-meta', 'toasts',
@@ -207,6 +208,7 @@ export class UI {
     this.hudEl = this.els['hud'];
     this.workshopEl = this.els['workshop'];
     this.storageEl = this.els['storage'];
+    this.mapEl = this.els['map'];
     this.pauseEl = this.els['pause'];
     this.helpEl = this.els['help'];
     this.victoryEl = this.els['victory'];
@@ -218,6 +220,8 @@ export class UI {
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
 
     this.els['sigil'].innerHTML = ICONS.crest;
+    this.els['btn-map'].innerHTML = ICONS.map;
+    this.els['minimap-zoom'].textContent = MINIMAP_ZOOM_LABELS[this.minimapZoom];
     this.els['btn-help'].innerHTML = ICONS.help;
     this.els['btn-sound'].innerHTML = ICONS.soundOn;
     this.els['btn-menu'].innerHTML = ICONS.menu;
@@ -232,6 +236,40 @@ export class UI {
     const g = this.game;
     this.els['btn-new'].addEventListener('click', () => { g.newGame(); });
     this.els['btn-continue'].addEventListener('click', () => { g.continueGame(); });
+    const seedInput = this.els['seed-input'] as HTMLInputElement;
+    seedInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        g.newGame(seedInput.value);
+      }
+    });
+    this.els['btn-seed-random'].addEventListener('click', () => {
+      this.setSeedInputValue(String(randomSeed()));
+      seedInput.focus();
+      seedInput.select();
+    });
+    this.els['btn-map'].addEventListener('click', () => { g.openMap(); });
+    this.mapEl.addEventListener('click', (e) => {
+      const close = (e.target as Element).closest('[data-action="close-map"]') as HTMLElement | null;
+      if (close) { g.closeMap(); return; }
+      const btn = (e.target as Element).closest('[data-map-action]') as HTMLElement | null;
+      if (btn) this.onMapAction(btn.dataset.mapAction ?? '');
+    });
+    window.addEventListener('resize', () => {
+      if (g.mode !== 'map') return;
+      this.resizeMapCanvas();
+      this.clampMapView();
+      this.drawWorldMap();
+    });
+    this.els['minimap-zoom'].addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.minimapZoom = (this.minimapZoom + 1) % MINIMAP_ZOOM_LEVELS.length;
+      this.els['minimap-zoom'].textContent = MINIMAP_ZOOM_LABELS[this.minimapZoom];
+      this.mapLastDraw = 0;
+      g.audio.sfx('click');
+    });
+    this.minimapCanvas.addEventListener('click', () => { g.openMap(); });
     this.els['btn-help'].addEventListener('click', () => { g.openHelp(); });
     this.els['btn-sound'].addEventListener('click', () => { g.toggleSound(); });
     this.els['btn-menu'].addEventListener('click', () => { g.openPause(); });
@@ -265,57 +303,23 @@ export class UI {
       this.onWorkshopAction(btn.dataset.action ?? '', btn.dataset);
     });
     this.storageEl.addEventListener('click', (e) => {
+      const slotEl = (e.target as Element).closest('[data-slot-kind]') as HTMLElement | null;
+      if (slotEl) {
+        this.onStorageSlot(slotEl.dataset.slotKind as SlotKind, Number(slotEl.dataset.slotIndex), e.shiftKey, false);
+        return;
+      }
       const btn = (e.target as Element).closest('[data-action]') as HTMLElement | null;
       if (!btn || (btn as HTMLButtonElement).disabled) return;
       this.onStorageAction(btn);
     });
-    this.storageEl.addEventListener('dragstart', (e) => {
-      const src = (e.target as Element).closest('[data-drag-kind]') as HTMLElement | null;
-      if (!src) return;
-      const kind = src.dataset.dragKind;
-      if (kind === 'bag') {
-        this.dragPayload = {
-          kind: 'bag', key: src.dataset.item as ItemKey, count: Number(src.dataset.count) || 1,
-          slotIndex: Number(src.dataset.index),
-        };
-      } else if (kind === 'hotbar') {
-        this.dragPayload = { kind: 'hotbar', index: Number(src.dataset.index) };
-      } else if (kind === 'chest') {
-        this.dragPayload = { kind: 'chest', slot: Number(src.dataset.slot) };
-      } else {
-        return;
-      }
-      src.classList.add('dragging');
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = 'move';
-        try { e.dataTransfer.setData('text/plain', kind); } catch { /* Some browsers restrict drag data. */ }
-      }
-    });
-    this.storageEl.addEventListener('dragover', (e) => {
-      const payload = this.dragPayload;
-      if (!payload) return;
-      const over = this.storageDropTarget(e.target);
-      // Hotbar items can be dropped anywhere in the panel to return them to the backpack.
-      if (!over && payload.kind !== 'hotbar') return;
+    this.storageEl.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-      this.clearDropHighlight();
-      if (over) over.classList.add('drag-over');
+      const slotEl = (e.target as Element).closest('[data-slot-kind]') as HTMLElement | null;
+      if (!slotEl) return;
+      this.onStorageSlot(slotEl.dataset.slotKind as SlotKind, Number(slotEl.dataset.slotIndex), false, true);
     });
-    this.storageEl.addEventListener('drop', (e) => {
-      const payload = this.dragPayload;
-      if (!payload) return;
-      e.preventDefault();
-      const over = this.storageDropTarget(e.target);
-      this.dragPayload = null;
-      this.clearDropHighlight();
-      this.handleStorageDrop(payload, over);
-    });
-    this.storageEl.addEventListener('dragend', () => {
-      this.dragPayload = null;
-      this.clearDropHighlight();
-      this.storageEl.querySelectorAll('.dragging').forEach((el) => el.classList.remove('dragging'));
-    });
+    this.storageEl.addEventListener('mousemove', (e) => this.onStorageMouseMove(e));
+    this.storageEl.addEventListener('mouseleave', () => this.resetStorageDetail());
     const overlayDelegate = (root: HTMLElement) => {
       root.addEventListener('click', (e) => {
         const btn = (e.target as Element).closest('[data-action]') as HTMLElement | null;
@@ -335,15 +339,29 @@ export class UI {
 
   // ---------- Title ----------
 
+  getSeedInputValue(): string {
+    const el = this.els['seed-input'] as HTMLInputElement | undefined;
+    return el ? el.value.trim() : '';
+  }
+
+  setSeedInputValue(value: string): void {
+    const el = this.els['seed-input'] as HTMLInputElement | undefined;
+    if (el) el.value = value;
+  }
+
   showTitle(hasSave: boolean, metaHtml: string, newLabel: string): void {
     window.clearTimeout(this.titleHideTimer);
     this.titleEl.classList.remove('hidden', 'closing');
     this.els['btn-new-label'].textContent = newLabel;
     this.els['btn-continue'].classList.toggle('hidden', !hasSave);
     this.els['title-save-meta'].innerHTML = metaHtml;
+    this.setSeedInputValue('');
     this.hudEl.classList.add('hidden');
     this.workshopEl.classList.add('hidden');
     this.storageEl.classList.add('hidden');
+    this.mapEl.classList.add('hidden');
+    this.mapEl.innerHTML = '';
+    this.mapCanvasEl = null;
     this.pauseEl.classList.add('hidden');
     this.helpEl.classList.add('hidden');
     this.victoryEl.classList.add('hidden');
@@ -385,6 +403,9 @@ export class UI {
     this.hudEl.classList.add('hidden');
     this.workshopEl.classList.add('hidden');
     this.storageEl.classList.add('hidden');
+    this.mapEl.classList.add('hidden');
+    this.mapEl.innerHTML = '';
+    this.mapCanvasEl = null;
     this.pauseEl.classList.add('hidden');
     this.helpEl.classList.add('hidden');
     this.victoryEl.classList.add('hidden');
@@ -455,8 +476,8 @@ export class UI {
     const pick = state.pickaxe;
     const affixSig = `${sword.affixes.prefix?.id ?? ''}${sword.affixes.prefix?.value ?? ''}${sword.affixes.suffix?.id ?? ''}${sword.affixes.suffix?.value ?? ''}`;
     const hotSig = [
-      state.selectedSlot, state.hotbar.map((s) => s ?? '-').join(','), sword.upgradeLevel, pick.upgradeLevel, state.mastery.level, affixSig,
-      r.dirt, r.planks, r.campfires, r.chests, r.soup, r.stew, r.flask, r.elixir,
+      state.selectedSlot, state.hotbar.map((s) => (s ? `${s.key}:${s.count}` : '-')).join(','),
+      sword.upgradeLevel, pick.upgradeLevel, state.mastery.level, affixSig, state.relics.join(','),
       g.bossFightActive ? 1 : 0,
     ].join('|');
     if (this.cache.get('hotbar') !== hotSig) {
@@ -545,64 +566,70 @@ export class UI {
       tipEl.classList.add('hidden');
     }
 
-    // Minimap
+    // Minimap (player-centred local view) + World Map animation while open
     const now = performance.now();
     if (now - this.mapLastDraw > 170) {
       this.mapLastDraw = now;
-      this.drawMinimap();
+      this.mapRenderer.drawMinimap(this.minimapCtx, this.minimapCanvas.width, this.minimapCanvas.height, g, MINIMAP_ZOOM_LEVELS[this.minimapZoom], now / 1000);
+    }
+    if (g.mode === 'map' && now - this.mapLastFrame > 50) {
+      this.mapLastFrame = now;
+      this.drawWorldMap();
     }
   }
 
   private renderHotbar(): void {
     const state = this.game.state;
-    const html = state.hotbar.map((slot, i) => {
-      if (!slot) return '';
-      const meta = hotbarSlotMeta(state, slot);
+    const html = state.hotbar.map((stack, i) => {
+      const selected = i === state.selectedSlot ? 'selected' : '';
+      const keyLabel = hotbarKeyLabel(i);
+      if (!stack) {
+        return `<button class="slot empty ${selected}" type="button" data-index="${i}" title="Hotbar slot ${keyLabel} — empty" aria-label="Hotbar slot ${keyLabel} (empty)"><span class="slot-key">${keyLabel}</span></button>`;
+      }
+      const meta = slotMeta(state, stack);
       const badgeHtml = meta.badge
         ? `<span class="slot-badge ${meta.awake ? 'awake' : ''}">${meta.awake ? '✦' : ''}${meta.badge}</span>`
         : '';
-      return `<button class="slot ${i === state.selectedSlot ? 'selected' : ''} ${meta.dim ? 'dim' : ''}" type="button" data-index="${i}" title="${meta.title}" aria-label="${meta.title}">
-        <span class="slot-key">${hotbarKeyLabel(i)}</span>${meta.icon}${badgeHtml}${meta.count ? `<span class="slot-count">${meta.count}</span>` : ''}
+      return `<button class="slot ${selected}" type="button" data-index="${i}" title="${meta.title}" aria-label="${meta.title}">
+        <span class="slot-key">${keyLabel}</span>${meta.icon}${badgeHtml}${meta.count ? `<span class="slot-count">${meta.count}</span>` : ''}
       </button>`;
     }).join('');
     this.hotbarEl.innerHTML = html;
   }
 
   private refreshTooltip(slotOverride?: number): void {
-    const g = this.game;
-    const state = g.state;
-    const r = state.resources;
+    const state = this.game.state;
     const idx = clamp(slotOverride ?? state.selectedSlot, 0, HOTBAR_SIZE - 1);
-    const slot = state.hotbar[idx] ?? null;
-    if (!slot) {
+    const stack: InvStack | null = state.hotbar[idx] ?? null;
+    if (!stack) {
       this.tooltipEl.classList.remove('show');
       return;
     }
     let html = '';
-    if (slot === 'pickaxe') {
+    if (stack.key === 'pickaxe') {
       const pick = state.pickaxe;
       const s = computePickaxeStats(pick, state.relics);
       const mineInterval = s.interval / (1 + sumAffix(state.sword, 'miningPct') / 100);
       html = `<span class="tip-name">${pick.name}</span><span class="tip-level ${s.isAwakened ? 'awake' : ''}">+${pick.upgradeLevel}${s.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">Power ${s.power} · ${mineInterval.toFixed(2)}s${s.isAwakened ? ' · 2×2 digs, ×2 ore' : ''}</span>`;
-    } else if (slot === 'sword') {
+    } else if (stack.key === 'sword') {
       const st = computeSwordStats(state.sword, state.mastery, state.relics);
       html = `<span class="tip-name">${state.sword.name}</span><span class="tip-level ${st.isAwakened ? 'awake' : ''}">+${state.sword.upgradeLevel}${st.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">DMG ${Math.round(st.damage)} · ${st.displaySpeed.toFixed(2)}s · Crit ${Math.round(st.critChance * 100)}%</span>`;
-    } else if (slot === 'dirt') {
-      html = `<span class="tip-name">Dirt Block</span><span class="tip-sep"></span><span class="tip-stat">×${r.dirt} · Right-click to place</span>`;
-    } else if (slot === 'plank') {
-      html = `<span class="tip-name">Wooden Platform</span><span class="tip-sep"></span><span class="tip-stat">×${r.planks} · one-way, right-click to place</span>`;
-    } else if (slot === 'campfire') {
-      html = `<span class="tip-name">Campfire</span><span class="tip-sep"></span><span class="tip-stat">×${r.campfires} · warmth aura, rest with E</span>`;
-    } else if (slot === 'chest') {
-      html = `<span class="tip-name">Storage Chest</span><span class="tip-sep"></span><span class="tip-stat">×${r.chests} · right-click to place, E to open (24 stacks)</span>`;
-    } else if (slot === 'soup') {
-      html = `<span class="tip-name">Swiftness Soup</span><span class="tip-sep"></span><span class="tip-stat">×${r.soup} · LMB: +15% speed for 60s</span>`;
-    } else if (slot === 'stew') {
-      html = `<span class="tip-name">Hearty Stew</span><span class="tip-sep"></span><span class="tip-stat">×${r.stew} · LMB: +30 max HP and +1.5 HP/s for 120s</span>`;
-    } else if (slot === 'flask') {
-      html = `<span class="tip-name">Aegis Flask</span><span class="tip-sep"></span><span class="tip-stat">×${r.flask} · LMB: absorbs the next hit (recharges 30s, lasts 120s)</span>`;
-    } else if (slot === 'elixir') {
-      html = `<span class="tip-name">Tesla Elixir</span><span class="tip-sep"></span><span class="tip-stat">×${r.elixir} · LMB: melee hits chain lightning for 60s</span>`;
+    } else {
+      const meta = slotMeta(state, stack);
+      const shorts: Partial<Record<InvKey, string>> = {
+        dirt: 'Right-click to place',
+        planks: 'one-way, right-click to place',
+        campfires: 'warmth aura, rest with E',
+        chests: 'right-click to place, E to open (24 slots)',
+        soup: 'LMB: +15% speed for 60s',
+        stew: 'LMB: +30 max HP and +1.5 HP/s for 120s',
+        flask: 'LMB: absorbs the next hit (recharges 30s, lasts 120s)',
+        elixir: 'LMB: melee hits chain lightning for 60s',
+      };
+      const def = invKeyDef(stack.key);
+      const first = def.desc.split('. ')[0];
+      const line = shorts[stack.key] ?? (first.endsWith('.') ? first : `${first}.`);
+      html = `<span class="tip-name">${meta.name}</span><span class="tip-sep"></span><span class="tip-stat">×${stack.count} · ${line}</span>`;
     }
     if (this.cache.get('tooltip') !== html) {
       this.cache.set('tooltip', html);
@@ -700,7 +727,7 @@ export class UI {
           { text: 'Open the vault\'s treasure chest', done: vaultOpen, ready: flags.caveBossDefeated && !vaultOpen },
           optionalAwakened(true),
         ];
-        footer = 'Go down the glowing cave mouth in the western wilds to reach the vault. The Survey Map marks the Golem and its chest.';
+        footer = 'Go down the glowing cave mouth in the western wilds to reach the vault. The Golem and its chest appear on the World Map once you travel there.';
         btn = 'Refine Gear';
         tab = 'refine';
       } else {
@@ -726,7 +753,7 @@ export class UI {
           ];
           footer = kingFight
             ? 'The court is sealed. Jump to strike the sun disc for double damage, and dash through glass shards.'
-            : 'Scorched Sands lies east of the Verdant Expanse. The Sunken Court and its Sun Throne are marked on the Survey Map.';
+            : 'Scorched Sands lies east of the Verdant Expanse. The Sunken Court and its Sun Throne appear on the World Map once you travel there.';
           btn = 'Refine Gear';
           tab = 'refine';
         }
@@ -748,202 +775,221 @@ export class UI {
     }).join('');
   }
 
-  // ---------- Minimap ----------
+  // ---------- World Map overlay ----------
 
-  private mapX(wx: number, cw: number): number {
-    return clamp((wx / WORLD_W) * cw, 3, cw - 3);
-  }
-  private mapY(wy: number, ch: number): number {
-    return clamp(((WORLD_H - wy) / WORLD_H) * ch, 3, ch - 3);
-  }
-
-  private drawMinimap(): void {
+  openMap(): void {
     const g = this.game;
-    const ctx = this.minimapCtx;
-    const cw = this.minimapCanvas.width;
-    const ch = this.minimapCanvas.height;
-    const cols = TILE_COLORS_NORMAL.length;
-    const world = g.world;
-    const bloom = g.state.flags.bloom;
-    const palette = bloom ? TILE_COLORS_BLOOM : TILE_COLORS_NORMAL;
-    ctx.clearRect(0, 0, cw, ch);
-    ctx.fillStyle = 'rgba(4, 10, 20, 0.8)';
-    ctx.fillRect(0, 0, cw, ch);
+    this.mapEl.innerHTML = `
+      <div class="overlay-panel map-panel">
+        <div class="modal-head">
+          <div>
+            <div class="modal-kicker">World Atlas · ${g.getRegionLabel()}</div>
+            <h2 class="modal-title">World Map</h2>
+            <div class="modal-sub">Drag to pan and use the wheel or buttons to zoom. Unexplored ground stays black until you travel there. Live markers show you, the Sanctuary, altars, Sky Gates, bosses, unopened treasure, remaining gear nodes and placed chests once their area is revealed.</div>
+          </div>
+          <button class="modal-close" type="button" data-action="close-map" aria-label="Close map">${ICONS.close}</button>
+        </div>
+        <div class="map-toolbar">
+          <div class="map-tools">
+            <button class="map-tool" type="button" data-map-action="zoom-out" title="Zoom out">−</button>
+            <span class="map-zoom-label" id="map-zoom-label">6.0×</span>
+            <button class="map-tool" type="button" data-map-action="zoom-in" title="Zoom in">+</button>
+            <button class="map-tool wide" type="button" data-map-action="center">Center on Me</button>
+            <button class="map-tool wide" type="button" data-map-action="fit">Fit World</button>
+          </div>
+          <div class="map-hover" id="map-hover">Hover the map for a location readout</div>
+        </div>
+        <div class="map-stage"><canvas id="world-map" aria-label="World map"></canvas></div>
+        <div class="map-legend">
+          <span><i class="legend-dot" style="background:#f6cf7a"></i>Gear</span>
+          <span><i class="legend-dot" style="background:#ffd24a"></i>Treasure</span>
+          <span><i class="legend-dot" style="background:#ffb65c"></i>Sanctuary</span>
+          <span><i class="legend-dot" style="background:#ff6ee7"></i>Warden</span>
+          <span><i class="legend-dot" style="background:#ffc45c"></i>Sun Throne</span>
+          <span><i class="legend-dot" style="background:#ffb347"></i>Golem</span>
+          <span><i class="legend-dot" style="background:#8ff7ff"></i>Sky Gate</span>
+          <span><i class="legend-dot" style="background:#f0b56a"></i>Storage</span>
+          <span><i class="legend-dot" style="background:#7ff7ff"></i>You</span>
+          <span><i class="legend-dot legend-unexplored"></i>Unexplored</span>
+        </div>
+      </div>`;
+    this.mapEl.classList.remove('hidden');
+    const p = playerMapPos(g);
+    this.mapView = { cx: p.x, cy: p.y, zoom: 6 };
+    this.mapDrag = null;
+    this.mapHoverText = '';
+    this.resizeMapCanvas();
+    const fit = fitWorldZoom(this.mapCssW, this.mapCssH);
+    this.mapView.zoom = clamp(Math.max(fit * 2.4, 5), 2.5, 10);
+    this.clampMapView();
+    this.bindMapCanvas();
+    this.updateMapReadouts();
+    this.drawWorldMap();
+    this.mapLastFrame = performance.now();
+  }
 
-    // Base terrain: draw the 512x128 tile grid into an offscreen ImageData once, then blit it.
-    const baseKey = `${world.revision}|${bloom ? 1 : 0}|${cols}`;
-    if (!this.mapBase) {
-      this.mapBase = document.createElement('canvas');
-      this.mapBase.width = WORLD_W;
-      this.mapBase.height = WORLD_H;
-    }
-    if (this.mapBaseKey !== baseKey) {
-      this.mapBaseKey = baseKey;
-      const bctx = this.mapBase.getContext('2d')!;
-      const img = bctx.createImageData(WORLD_W, WORLD_H);
-      const data = img.data;
-      for (let row = 0; row < WORLD_H; row++) {
-        for (let col = 0; col < WORLD_W; col++) {
-          const t = world.tiles[row * WORLD_W + col];
-          if (t === Tile.Air || t >= cols) continue;
-          const hex = palette[t];
-          const o = (row * WORLD_W + col) * 4;
-          data[o] = parseInt(hex.slice(1, 3), 16);
-          data[o + 1] = parseInt(hex.slice(3, 5), 16);
-          data[o + 2] = parseInt(hex.slice(5, 7), 16);
-          data[o + 3] = 255;
+  closeMap(): void {
+    this.mapEl.classList.add('hidden');
+    this.mapEl.innerHTML = '';
+    this.mapCanvasEl = null;
+    this.mapDrag = null;
+    this.mapHoverText = '';
+  }
+
+  private resizeMapCanvas(): void {
+    const canvas = this.mapEl.querySelector<HTMLCanvasElement>('#world-map');
+    if (!canvas) return;
+    // clientWidth/clientHeight ignore the panel's scale-in transform, so the backing store is
+    // sized to the final layout instead of being ~1.5% blurry until the next resize.
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (w < 10 || h < 10) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.mapCssW = w;
+    this.mapCssH = h;
+    this.mapDpr = dpr;
+    canvas.width = Math.max(1, Math.round(w * dpr));
+    canvas.height = Math.max(1, Math.round(h * dpr));
+  }
+
+  private minMapZoom(): number {
+    // Always allow the exact Fit World zoom on narrow screens, plus a little room to zoom out further.
+    return Math.max(0.3, fitWorldZoom(this.mapCssW, this.mapCssH) * 0.82);
+  }
+
+  private clampMapView(): void {
+    const cw = this.mapCssW, ch = this.mapCssH;
+    if (!cw || !ch) return;
+    this.mapView.zoom = clamp(this.mapView.zoom, this.minMapZoom(), MAP_MAX_ZOOM);
+    const halfW = cw / (2 * this.mapView.zoom);
+    const halfH = ch / (2 * this.mapView.zoom);
+    const margin = 12;
+    const minX = -margin + halfW, maxX = WORLD_W + margin - halfW;
+    this.mapView.cx = minX > maxX ? WORLD_W / 2 : clamp(this.mapView.cx, minX, maxX);
+    const minY = -margin + halfH, maxY = WORLD_H + margin - halfH;
+    this.mapView.cy = minY > maxY ? WORLD_H / 2 : clamp(this.mapView.cy, minY, maxY);
+  }
+
+  private bindMapCanvas(): void {
+    const canvas = this.mapEl.querySelector<HTMLCanvasElement>('#world-map');
+    if (!canvas) return;
+    this.mapCanvasEl = canvas;
+    const local = (e: MouseEvent): { x: number; y: number } => {
+      const r = canvas.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.button !== 1) return;
+      e.preventDefault();
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* pointer capture can fail on some browsers */ }
+      this.mapDrag = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
+      canvas.classList.add('dragging');
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      const { x, y } = local(e);
+      const drag = this.mapDrag;
+      if (drag && drag.pointerId === e.pointerId) {
+        const dx = e.clientX - drag.lastX;
+        const dy = e.clientY - drag.lastY;
+        drag.lastX = e.clientX;
+        drag.lastY = e.clientY;
+        if (dx !== 0 || dy !== 0) {
+          this.mapView.cx -= dx / this.mapView.zoom;
+          this.mapView.cy -= dy / this.mapView.zoom;
+          this.clampMapView();
+          this.drawWorldMap();
         }
       }
-      bctx.putImageData(img, 0, 0);
-    }
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.mapBase, 0, 0, WORLD_W, WORLD_H, 0, 0, cw, ch);
-
-    const now = performance.now() / 1000;
-    const drawDiamond = (x: number, y: number, r: number, fill: string, stroke?: string, glow = 0) => {
-      ctx.save();
-      if (glow > 0) { ctx.shadowColor = fill; ctx.shadowBlur = glow; }
-      ctx.beginPath();
-      ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y);
-      ctx.closePath();
-      ctx.fillStyle = fill;
-      ctx.fill();
-      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.4; ctx.stroke(); }
-      ctx.restore();
+      this.updateMapHover(x, y);
+    });
+    const end = (e: PointerEvent): void => {
+      if (!this.mapDrag || this.mapDrag.pointerId !== e.pointerId) return;
+      this.mapDrag = null;
+      canvas.classList.remove('dragging');
+      try { if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+    canvas.addEventListener('pointerleave', () => {
+      this.mapHoverText = '';
+      this.updateMapReadouts();
+    });
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (e.deltaY === 0) return;
+      const { x, y } = local(e);
+      const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16;
+      this.zoomMapAt(x, y, this.mapView.zoom * factor);
+    }, { passive: false });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
 
-    // Sanctuary marker
-    ctx.save();
-    ctx.fillStyle = '#ffb65c';
-    ctx.shadowColor = '#ffb65c'; ctx.shadowBlur = 8;
-    ctx.beginPath(); ctx.arc(this.mapX(SANCTUARY_X, cw), this.mapY(SPAWN_Y + 1, ch), 3.5, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
+  private zoomMapAt(mx: number, my: number, targetZoom: number): void {
+    if (!this.mapCssW || !this.mapCssH) return;
+    const z = clamp(targetZoom, this.minMapZoom(), MAP_MAX_ZOOM);
+    const beforeX = this.mapView.cx + (mx - this.mapCssW / 2) / this.mapView.zoom;
+    const beforeY = this.mapView.cy + (my - this.mapCssH / 2) / this.mapView.zoom;
+    this.mapView.zoom = z;
+    this.mapView.cx = beforeX - (mx - this.mapCssW / 2) / z;
+    this.mapView.cy = beforeY - (my - this.mapCssH / 2) / z;
+    this.clampMapView();
+    this.updateMapHover(mx, my);
+    this.drawWorldMap();
+  }
 
-    // Gear nodes still in the ground
-    for (const node of world.remainingGearNodes()) {
-      const x = this.mapX(node.col + 0.5, cw);
-      const y = this.mapY(WORLD_H - node.row - 0.5, ch);
-      drawDiamond(x, y, 4.2 + Math.sin(now * 3 + node.col) * 0.6, '#f6cf7a', '#2b1c08', 8);
+  private onMapAction(action: string): void {
+    const g = this.game;
+    if (!this.mapCssW || !this.mapCssH) return;
+    if (action === 'zoom-in' || action === 'zoom-out') {
+      const factor = action === 'zoom-in' ? 1.3 : 1 / 1.3;
+      this.zoomMapAt(this.mapCssW / 2, this.mapCssH / 2, this.mapView.zoom * factor);
+      g.audio.sfx('click');
+    } else if (action === 'center') {
+      const p = playerMapPos(g);
+      this.mapView.cx = p.x;
+      this.mapView.cy = p.y;
+      this.clampMapView();
+      this.mapHoverText = '';
+      this.updateMapReadouts();
+      this.drawWorldMap();
+      g.audio.sfx('click');
+    } else if (action === 'fit') {
+      this.mapView.zoom = fitWorldZoom(this.mapCssW, this.mapCssH);
+      this.mapView.cx = WORLD_W / 2;
+      this.mapView.cy = WORLD_H / 2;
+      this.clampMapView();
+      this.mapHoverText = '';
+      this.updateMapReadouts();
+      this.drawWorldMap();
+      g.audio.sfx('click');
     }
+  }
 
-    // Unopened cave treasure chests: a small gold chest box, distinct from the gear diamonds.
-    const pulse = 0.5 + 0.5 * Math.sin(now * 4);
-    for (const t of world.remainingTreasureNodes()) {
-      const x = this.mapX(t.col + 0.5, cw);
-      const y = this.mapY(WORLD_H - t.row - 0.5, ch);
-      const w = 7.4 + pulse * 1.0, h = 5.8 + pulse * 0.8;
-      ctx.save();
-      ctx.shadowColor = '#ffd24a';
-      ctx.shadowBlur = 7 + pulse * 5;
-      ctx.fillStyle = '#ffd24a';
-      ctx.strokeStyle = '#3a2008';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.rect(x - w / 2, y - h / 2, w, h);
-      ctx.fill();
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = '#7a4a12';
-      ctx.fillRect(x - w / 2 + 0.8, y - 1.0, w - 1.6, 1.3);
-      ctx.fillStyle = '#fff3c4';
-      ctx.fillRect(x - 0.9, y - 1.9, 1.8, 2.6);
-      ctx.restore();
-    }
+  private drawWorldMap(): void {
+    const canvas = this.mapCanvasEl ?? this.mapEl.querySelector<HTMLCanvasElement>('#world-map');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx || !this.mapCssW || !this.mapCssH) return;
+    this.mapCanvasEl = canvas;
+    ctx.setTransform(this.mapDpr, 0, 0, this.mapDpr, 0, 0);
+    this.mapRenderer.drawWorldMap(ctx, this.mapCssW, this.mapCssH, this.game, this.mapView, performance.now() / 1000);
+    this.updateMapReadouts();
+  }
 
-    // Uncollected Fallen Stars
-    for (const s of g.starPickups) {
-      if (s.collected) continue;
-      const x = this.mapX(s.x, cw);
-      const y = this.mapY(s.y + 0.6, ch);
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(now * 0.7);
-      drawDiamond(0, 0, 4.6 + pulse * 1.2, '#ffe08a', '#fff9e2', 10);
-      ctx.restore();
-    }
+  private updateMapReadouts(): void {
+    const zoomEl = this.mapEl.querySelector<HTMLElement>('#map-zoom-label');
+    if (zoomEl) zoomEl.textContent = `${this.mapView.zoom.toFixed(1)}×`;
+    const hoverEl = this.mapEl.querySelector<HTMLElement>('#map-hover');
+    if (hoverEl) hoverEl.textContent = this.mapHoverText || 'Hover the map for a location readout';
+  }
 
-    // Altar / Warden
-    const altarX = this.mapX(ALTAR_X, cw);
-    if (g.state.flags.wardenDefeated) {
-      const ax = altarX;
-      const ay = this.mapY(ARENA_GROUND_Y + 2.2, ch);
-      ctx.save();
-      ctx.translate(ax, ay);
-      ctx.rotate(now * 0.5);
-      drawDiamond(0, 0, 5.5, '#ff7ad9', '#fff0fb', 12);
-      ctx.restore();
-    } else if (g.boss.isFightActive()) {
-      const bx = this.mapX(g.boss.x, cw);
-      const by = this.mapY(g.boss.y, ch);
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255, 110, 231, 0.5)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(bx, by, 6 + pulse * 3, 0, Math.PI * 2); ctx.stroke();
-      ctx.fillStyle = '#ff6ee7'; ctx.shadowColor = '#ff6ee7'; ctx.shadowBlur = 12;
-      ctx.beginPath(); ctx.arc(bx, by, 4.6, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    } else {
-      const bx = altarX;
-      const by = this.mapY(ARENA_GROUND_Y + 7.4, ch);
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255, 110, 231, 0.75)';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath(); ctx.arc(bx, by, 5.5 + pulse * 2, 0, Math.PI * 2); ctx.stroke();
-      ctx.fillStyle = 'rgba(255, 110, 231, 0.55)';
-      ctx.beginPath(); ctx.arc(bx, by, 2.6, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    }
-
-    // Desert King / Sun Throne in the Sunken Court
-    {
-      const courtY = this.mapY(DESERT_ARENA_GROUND_Y + 2.6, ch);
-      if (g.king.isFightActive()) {
-        const kx = this.mapX(g.king.x, cw);
-        const ky = this.mapY(DESERT_ARENA_GROUND_Y + 3.4, ch);
-        ctx.save();
-        ctx.strokeStyle = 'rgba(255, 196, 92, 0.6)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.arc(kx, ky, 6 + pulse * 3, 0, Math.PI * 2); ctx.stroke();
-        drawDiamond(kx, ky, 5.2, '#ffc45c', '#3a1c08', 12);
-        ctx.restore();
-      } else {
-        const tx = this.mapX(DESERT_THRONE_X, cw);
-        const glass = g.state.flags.glassification;
-        ctx.save();
-        ctx.strokeStyle = glass ? 'rgba(159, 244, 255, 0.7)' : 'rgba(255, 196, 92, 0.75)';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath(); ctx.arc(tx, courtY, 5 + pulse * 2, 0, Math.PI * 2); ctx.stroke();
-        drawDiamond(tx, courtY, 3.4, glass ? '#9ff4ff' : '#ffc45c', '#3a1c08', 8);
-        ctx.restore();
-      }
-    }
-
-    // Living cave mini-boss
-    const mini = g.getMiniboss();
-    if (mini) {
-      const mx = this.mapX(mini.x, cw);
-      const my = this.mapY(mini.y + 0.8, ch);
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255, 190, 100, 0.6)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(mx, my, 5 + pulse * 2.2, 0, Math.PI * 2); ctx.stroke();
-      drawDiamond(mx, my, 4.2, '#ffb347', '#3a1c08', 10);
-      ctx.restore();
-    }
-
-    // Player marker
-    const px = this.mapX(g.player.x, cw);
-    const py = this.mapY(g.player.y + 0.45, ch);
-    ctx.save();
-    ctx.strokeStyle = 'rgba(160, 250, 255, 0.45)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.arc(px, py, 8 + pulse * 2, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = '#9ffaff';
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
-    ctx.shadowColor = '#7ff7ff'; ctx.shadowBlur = 10;
-    ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.restore();
+  private updateMapHover(mx: number, my: number): void {
+    if (!this.mapCssW || !this.mapCssH) return;
+    const z = this.mapView.zoom;
+    const tx = this.mapView.cx + (mx - this.mapCssW / 2) / z;
+    const ty = this.mapView.cy + (my - this.mapCssH / 2) / z;
+    this.mapHoverText = locationLabel(this.game, tx, ty);
+    this.updateMapReadouts();
   }
 
   // ---------- Banners, toasts and screen FX ----------
@@ -1076,7 +1122,7 @@ export class UI {
           <button class="btn" type="button" data-action="help">How to Play</button>
           <button class="btn" type="button" data-action="title">Return to Title</button>
           <button class="btn btn-danger" type="button" data-action="reset">Reset Journey</button>
-          <div class="pause-note">${ICONS.crest ? '' : ''}Aetherfall prototype · Verdant Expanse</div>
+          <div class="pause-note">${ICONS.crest ? '' : ''}Aetherfall prototype · Verdant Expanse<br/>World seed ${this.game.state.seed}</div>
         </div>
       </div>`;
     this.pauseEl.classList.remove('hidden');
@@ -1214,71 +1260,87 @@ export class UI {
     }
   }
 
-  // ---------- Backpack & chest overlay ----------
+  // ---------- Inventory & chest overlay ----------
 
   openStorage(view: StorageView): void {
     this.storageView = { ...view };
-    this.dragPayload = null;
     this.storageEl.classList.remove('hidden');
     this.renderStorage();
+    this.cursorX = window.innerWidth / 2;
+    this.cursorY = window.innerHeight / 2;
+    this.positionCursor();
   }
 
   closeStorage(): void {
     this.storageEl.classList.add('hidden');
     this.storageEl.innerHTML = '';
-    this.dragPayload = null;
     this.storageView = { kind: 'bag', key: -1, note: '', tone: '' };
-  }
-
-  private storageDropTarget(target: EventTarget | null): HTMLElement | null {
-    return target instanceof Element ? target.closest('[data-drop]') as HTMLElement | null : null;
-  }
-
-  private clearDropHighlight(): void {
-    this.storageEl.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'));
-  }
-
-  private handleStorageDrop(payload: DragPayload, over: HTMLElement | null): void {
-    const g = this.game;
-    const drop = over?.dataset.drop ?? '';
-    const targetIndex = over && over.dataset.index !== undefined ? Number(over.dataset.index) : NaN;
-    let note: StorageNote | null = null;
-    if (payload.kind === 'bag') {
-      if (drop === 'hotbar' && !Number.isNaN(targetIndex)) note = g.storageBagToHotbar(payload.key, targetIndex);
-      else if (drop === 'bag-slot' && !Number.isNaN(targetIndex)) note = g.storageMoveBagStack(payload.slotIndex, targetIndex);
-      else if (drop === 'chest' && over?.dataset.slot !== undefined) note = g.storageBagToChest(payload.key, payload.count, Number(over.dataset.slot));
-      else if (drop === 'chest-area') note = g.storageBagToChest(payload.key, payload.count);
-    } else if (payload.kind === 'hotbar') {
-      if (drop === 'hotbar' && !Number.isNaN(targetIndex)) note = g.storageHotbarSwap(payload.index, targetIndex);
-      else if (drop !== 'hotbar-area') note = g.storageHotbarToBag(payload.index);
-    } else if (payload.kind === 'chest') {
-      if (drop === 'bag-slot' && !Number.isNaN(targetIndex)) note = g.storageChestToBag(payload.slot, targetIndex);
-      else if (drop === 'bag-area') note = g.storageChestToBag(payload.slot);
-      else if (drop === 'chest' && over?.dataset.slot !== undefined) note = g.storageSwapChestSlots(payload.slot, Number(over.dataset.slot));
-    }
-    if (!note || !note.text) return;
-    this.storageView = { ...this.storageView, note: note.text, tone: note.tone };
-    this.renderStorage(true);
   }
 
   private renderStorage(keepScroll = false): void {
     const oldBody = this.storageEl.querySelector('.storage-body');
     const prevTop = keepScroll && oldBody ? oldBody.scrollTop : 0;
-    // The chest and backpack grids scroll inside their columns; keep their place too when the panel re-renders.
-    const prevGrids = keepScroll
-      ? Array.from(this.storageEl.querySelectorAll<HTMLElement>('.chest-grid, .bag-grid')).map((el) => el.scrollTop)
-      : [];
+    const prevPack = keepScroll ? this.storageEl.querySelector<HTMLElement>('.pack-grid')?.scrollTop ?? 0 : 0;
+    const prevChest = keepScroll ? this.storageEl.querySelector<HTMLElement>('.chest-grid')?.scrollTop ?? 0 : 0;
     this.storageEl.innerHTML = renderStorageHTML(this.game, this.storageView);
     if (keepScroll) {
       const body = this.storageEl.querySelector('.storage-body');
       if (body) body.scrollTop = prevTop;
-      this.storageEl.querySelectorAll<HTMLElement>('.chest-grid, .bag-grid').forEach((el, i) => {
-        if (prevGrids[i] !== undefined) el.scrollTop = prevGrids[i];
-      });
-      // Re-renders after a drop or click must not replay the panel entrance animation.
+      const pack = this.storageEl.querySelector<HTMLElement>('.pack-grid');
+      if (pack) pack.scrollTop = prevPack;
+      const chest = this.storageEl.querySelector<HTMLElement>('.chest-grid');
+      if (chest) chest.scrollTop = prevChest;
+      // Re-renders after a click must not replay the panel entrance animation.
       const panel = this.storageEl.querySelector<HTMLElement>('.overlay-panel');
       if (panel) panel.style.animation = 'none';
     }
+    this.positionCursor();
+  }
+
+  private positionCursor(): void {
+    const el = this.storageEl.querySelector<HTMLElement>('#inv-cursor');
+    if (!el) return;
+    const cur = this.game.cursor;
+    if (!cur || cur.count <= 0) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+    el.innerHTML = cursorHTML(this.game.state, cur);
+    el.classList.remove('hidden');
+    el.style.left = `${this.cursorX}px`;
+    el.style.top = `${this.cursorY}px`;
+  }
+
+  private resetStorageDetail(): void {
+    const detailEl = this.storageEl.querySelector<HTMLElement>('#inv-detail');
+    if (!detailEl) return;
+    detailEl.textContent = 'Hover a slot to see item details. Click to pick up a stack; click again to place it.';
+  }
+
+  private onStorageMouseMove(e: MouseEvent): void {
+    this.cursorX = e.clientX;
+    this.cursorY = e.clientY;
+    this.positionCursor();
+    const slotEl = (e.target as Element).closest('[data-slot-kind]') as HTMLElement | null;
+    if (!slotEl) {
+      this.resetStorageDetail();
+      return;
+    }
+    const detailEl = this.storageEl.querySelector<HTMLElement>('#inv-detail');
+    if (!detailEl) return;
+    const kind = slotEl.dataset.slotKind as SlotKind;
+    const index = Number(slotEl.dataset.slotIndex);
+    if (Number.isNaN(index)) return;
+    const stack = this.game.slotAt(kind, index);
+    detailEl.innerHTML = detailHTML(this.game.state, kind, index, stack, false);
+  }
+
+  private onStorageSlot(kind: SlotKind, index: number, shift: boolean, right: boolean): void {
+    if (Number.isNaN(index)) return;
+    const note = this.game.invSlotClick(kind, index, { shift, right });
+    this.storageView = { ...this.storageView, note: note.text, tone: note.tone };
+    this.renderStorage(true);
   }
 
   private onStorageAction(btn: HTMLElement): void {
@@ -1289,11 +1351,11 @@ export class UI {
       return;
     }
     let note: StorageNote | null = null;
-    if (action === 'bag-to-chest') note = g.storageBagToChest(btn.dataset.item as ItemKey);
-    else if (action === 'chest-to-bag') note = g.storageChestToBag(Number(btn.dataset.slot));
+    if (action === 'sort-pack') note = g.sortPack();
+    else if (action === 'sort-chest') note = g.sortChest();
     else if (action === 'deposit-all') note = g.storageDepositAll();
     else if (action === 'take-all') note = g.storageTakeAll();
-    if (!note || !note.text) return;
+    if (!note) return;
     this.storageView = { ...this.storageView, note: note.text, tone: note.tone };
     this.renderStorage(true);
   }

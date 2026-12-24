@@ -53,6 +53,7 @@
         <div class="hud-top-right">
           <div class="resource-row" id="resource-row"></div>
           <div class="icon-buttons">
+            <button class="icon-btn" id="btn-map" type="button" title="World Map (N)" aria-label="Open World Map"></button>
             <button class="icon-btn" id="btn-help" type="button" title="Help &amp; controls" aria-label="Help and controls"></button>
             <button class="icon-btn" id="btn-sound" type="button" title="Toggle sound" aria-label="Toggle sound"></button>
             <button class="icon-btn" id="btn-menu" type="button" title="Menu (Esc)" aria-label="Open menu"></button>
@@ -99,10 +100,13 @@
 
         <section class="minimap-wrap panel-glass">
           <div class="minimap-head">
-            <span>Survey Map</span>
-            <span id="minimap-label">Verdant Expanse</span>
+            <span>Minimap</span>
+            <span class="minimap-tools">
+              <button class="minimap-zoom" id="minimap-zoom" type="button" title="Cycle minimap zoom">Wide</button>
+              <span id="minimap-label">Verdant Expanse</span>
+            </span>
           </div>
-          <canvas id="minimap" width="448" height="112"></canvas>
+          <canvas id="minimap" width="224" height="148" title="Click to open the World Map (N)"></canvas>
           <div class="minimap-legend">
             <span><i class="legend-dot" style="background:#f6cf7a"></i>Gear</span>
             <span><i class="legend-dot" style="background:#ffd24a"></i>Chest</span>
@@ -112,6 +116,7 @@
             <span><i class="legend-dot" style="background:#ffc45c"></i>King</span>
             <span><i class="legend-dot" style="background:#ffe08a"></i>Star</span>
           </div>
+          <div class="minimap-hint"><span class="key">N</span> or click the map to open the World Map</div>
         </section>
 
         <div class="hotbar-wrap">
@@ -131,7 +136,8 @@
             <span class="key">RMB</span><span class="label">Build</span>
             <span class="key">E</span><span class="label">Interact</span>
             <span class="key">B</span><span class="label">Forge</span>
-            <span class="key">I</span><span class="label">Pack</span>
+            <span class="key">I</span><span class="label">Inventory</span>
+            <span class="key">N</span><span class="label">Map</span>
           </div>
         </div>
 
@@ -145,9 +151,9 @@
           <h1 class="title-logo">AETHER<span class="logo-accent">FALL</span></h1>
           <div class="title-sub">WARDEN OF THE VERDANT EXPANSE</div>
           <p class="title-copy">
-            Five biomes and five strata, from the floating Zenith islands to the magma Core. Mine the wilds, forge
-            your blade, refine it to <b>+9</b>, then face the Overgrown Warden &mdash; and watch the world bloom. Then
-            forge the outer-biome relics, wake the <b>Desert King</b> in the Sunken Court, and watch Scorched Sands turn to living glass.
+            Five biomes and five strata, from the Zenith sky islands to the magma Core. Each journey grows a fresh
+            world from a seed. Mine, forge, refine to <b>+9</b>, face the Overgrown Warden &mdash; then wake the
+            <b>Desert King</b> in the Sunken Court and watch Scorched Sands turn to living glass.
           </p>
           <div class="title-actions">
             <button id="btn-new" class="btn btn-primary btn-lg" type="button">
@@ -155,6 +161,12 @@
               <span class="btn-ico" id="btn-new-ico"></span>
             </button>
             <button id="btn-continue" class="btn btn-ghost btn-lg hidden" type="button">Continue Journey</button>
+          </div>
+          <div class="title-seed">
+            <label for="seed-input">World seed</label>
+            <input id="seed-input" type="text" maxlength="24" placeholder="Random" autocomplete="off" spellcheck="false" aria-describedby="seed-hint" />
+            <button id="btn-seed-random" class="seed-btn" type="button" title="Fill in a random seed">Random</button>
+            <span id="seed-hint" class="seed-hint">Same seed = same map. Leave empty for a new random world. Seed 20261222 replays the classic world.</span>
           </div>
           <div class="title-meta" id="title-save-meta"></div>
           <div class="title-features">
@@ -182,7 +194,8 @@
             <span class="key">LMB</span><span>Use</span>
             <span class="key">RMB</span><span>Build</span>
             <span class="key">Q</span><span>Swap</span>
-            <span class="key">I</span><span>Pack</span>
+            <span class="key">I</span><span>Inventory</span>
+            <span class="key">N</span><span>Map</span>
             <span class="key">B</span><span>Forge</span>
             <span class="ver">Prototype 0.2 &middot; five biomes</span>
           </div>
@@ -191,6 +204,7 @@
 
       <div id="workshop" class="overlay hidden"></div>
       <div id="storage" class="overlay hidden"></div>
+      <div id="map" class="overlay hidden"></div>
       <div id="pause" class="overlay hidden"></div>
       <div id="help" class="overlay hidden"></div>
       <div id="victory" class="overlay hidden"></div>

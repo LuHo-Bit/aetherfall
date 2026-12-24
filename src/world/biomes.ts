@@ -33,7 +33,8 @@ export interface BiomeDef {
   hazard: HazardKind | null;
   hazardName: string;
   hazardToast: string;
-  // Landmark columns, stored as offsets from c0. Verdant keeps its own hand-placed layout in world.ts.
+  // Classic landmark columns, stored as offsets from c0. mapgen.ts rebuilds these for seeded worlds;
+  // the classic seed (20261222) keeps the values below.
   pillarOffsets: number[];
   pondRanges: [number, number][];
   rockOffsets: number[];
@@ -229,6 +230,9 @@ const SURFACE_ROWS: number[] = (() => {
   for (let col = a1 + 1; col <= a1 + 5; col++) rows[col] = Math.round(lerp(aRow, rightBase, (col - a1) / 6));
   return rows;
 })();
+
+// The classic seed's surface profile. Seeded worlds build their own rows in mapgen.ts.
+export const DEFAULT_SURFACE_ROWS: readonly number[] = SURFACE_ROWS;
 
 export function surfaceRowFor(col: number): number {
   return SURFACE_ROWS[clamp(Math.floor(col), 0, WORLD_W - 1)];

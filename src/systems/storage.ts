@@ -1,7 +1,7 @@
-// Backpack stacks, storage chests and bag upgrades.
-// Counts live in Resources; backpack slots are derived from those counts (one stack per 99 items).
+// Inventory item definitions, storage chests and pack upgrades.
+// Slot data lives in core/types.ts; inventory operations live in systems/inventory.ts.
 import type {
-  BagState, ChestSave, ItemKey, ItemStack, Resources,
+  BagState, ChestSave, InvKey, InvStack, ItemKey, ToolKey,
 } from '../core/types';
 
 export const STACK_MAX = 99;
@@ -17,7 +17,7 @@ export interface ItemDef {
   color: string;
 }
 
-// Display order for the backpack grid.
+// Display/sort order for the pack grid (tools sort before materials).
 export const ITEM_ORDER: ItemKey[] = [
   'wood', 'gears', 'fallenStars', 'ironOre', 'astralOre',
   'fireOre', 'frostOre', 'jungleOre', 'corruptionShards', 'starMetal', 'abyssalOre', 'ignisOre',
@@ -42,144 +42,114 @@ export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   abyssalOre: { name: 'Abyssal Ore', icon: 'abyssal', desc: 'Dark ore from the deep Caverns. Forges the Abyssal Lodestone relic at the Forge.', color: '#9aa6ff' },
   ignisOre: { name: 'Ignis Ore', icon: 'ignis', desc: 'Molten-hearted ore from the Core. Forges the Emberheart relic at the Forge.', color: '#ff7e5a' },
   stoneBlocks: { name: 'Stone', icon: 'stoneBlock', desc: 'Broken from stone and deepstone.', color: '#c6d2e3' },
-  dirt: { name: 'Dirt', icon: 'dirt', desc: 'Dig ground and place it again from the hotbar with right-click.', color: '#e0b48a' },
-  planks: { name: 'Wooden Platform', icon: 'plank', desc: 'One-way platforms. Place with right-click, drop through with S + Space.', color: '#ffe0b4' },
-  campfires: { name: 'Campfire', icon: 'campfire', desc: 'Warmth regeneration aura. Rest with E for a full heal, Well Fed and a save.', color: '#ffcf6b' },
-  chests: { name: 'Storage Chest', icon: 'chest', desc: 'Place with right-click, then press E to store or take items. Holds 24 stacks.', color: '#f0b56a' },
+  dirt: { name: 'Dirt', icon: 'dirt', desc: 'Put it on the hotbar, select it and right-click to place it.', color: '#e0b48a' },
+  planks: { name: 'Wooden Platform', icon: 'plank', desc: 'One-way platforms. Put them on the hotbar and right-click to place. Drop through with S + Space.', color: '#ffe0b4' },
+  campfires: { name: 'Campfire', icon: 'campfire', desc: 'Warmth regeneration aura. Place it with right-click, then rest with E for a full heal, Well Fed and a save.', color: '#ffcf6b' },
+  chests: { name: 'Storage Chest', icon: 'chest', desc: 'Put it on the hotbar, select it and right-click to place it. Press E to store or take items. Holds 24 stacks.', color: '#f0b56a' },
   glowherb: { name: 'Glowherb', icon: 'herb', desc: 'A glowing herb that regrows in the wilds. Cooking and alchemy ingredient.', color: '#7ff7d6' },
   embercap: { name: 'Ember Cap', icon: 'cap', desc: 'A warm mushroom that regrows in the wilds. Cooking and alchemy ingredient.', color: '#ff9d5c' },
   aetherDust: { name: 'Aether Dust', icon: 'dust', desc: 'Dropped by forest creatures. Used in stews, flasks and elixirs.', color: '#c9a8ff' },
-  soup: { name: 'Swiftness Soup', icon: 'soup', desc: 'Use from the hotbar: +15% move speed for 60 seconds.', color: '#8df7a5' },
-  stew: { name: 'Hearty Stew', icon: 'stew', desc: 'Use from the hotbar: +30 max HP and +1.5 HP/s regeneration for 120 seconds.', color: '#ffb56b' },
-  flask: { name: 'Aegis Flask', icon: 'flask', desc: 'Use from the hotbar: absorbs the next hit, then recharges every 30 seconds. Lasts 120 seconds.', color: '#ffd36b' },
-  elixir: { name: 'Tesla Elixir', icon: 'elixir', desc: 'Use from the hotbar: melee hits chain lightning to 3 nearby foes for 60 seconds.', color: '#9fe9ff' },
+  soup: { name: 'Swiftness Soup', icon: 'soup', desc: 'Select it on the hotbar and press LMB: +15% move speed for 60 seconds.', color: '#8df7a5' },
+  stew: { name: 'Hearty Stew', icon: 'stew', desc: 'Select it on the hotbar and press LMB: +30 max HP and +1.5 HP/s regeneration for 120 seconds.', color: '#ffb56b' },
+  flask: { name: 'Aegis Flask', icon: 'flask', desc: 'Select it on the hotbar and press LMB: absorbs the next hit, then recharges every 30 seconds. Lasts 120 seconds.', color: '#ffd36b' },
+  elixir: { name: 'Tesla Elixir', icon: 'elixir', desc: 'Select it on the hotbar and press LMB: melee hits chain lightning to 3 nearby foes for 60 seconds.', color: '#9fe9ff' },
   cores: { name: "Warden's Core", icon: 'core', desc: 'Trophy of the Overgrown Warden. Proof that the Bloom has begun.', color: '#7ff7ff' },
   glass: { name: 'Living Glass', icon: 'glass', desc: 'A block of living glass from the Glassified dunes of Scorched Sands. Forges the Prismatic Crown relic at the Forge.', color: '#9fe9f4' },
   prismShards: { name: 'Prismatic Shard', icon: 'prism', desc: 'A rainbow crystal that rises from the Glassified Scorched Sands. Forges the Prismatic Crown relic at the Forge.', color: '#ffd9f2' },
 };
 
+export const TOOL_KEYS: ToolKey[] = ['pickaxe', 'sword'];
+
+export const TOOL_DEFS: Record<ToolKey, ItemDef> = {
+  pickaxe: { name: 'Astral Pickaxe', icon: 'pickaxe', desc: 'Select it on the hotbar and hold LMB to mine. Refine it at the Forge; +9 Awakened digs 2×2 and doubles ore.', color: '#8ff7ff' },
+  sword: { name: 'Astral Greatsword', icon: 'sword', desc: 'Select it on the hotbar and hold LMB to attack. Refine and attune it at the Forge to raise its power.', color: '#8ff7ff' },
+};
+
+export function isToolKey(key: unknown): key is ToolKey {
+  return key === 'pickaxe' || key === 'sword';
+}
+
+export function isItemKey(key: unknown): key is ItemKey {
+  return typeof key === 'string' && Object.prototype.hasOwnProperty.call(ITEM_DEFS, key);
+}
+
+export function isInvKey(key: unknown): key is InvKey {
+  return isToolKey(key) || isItemKey(key);
+}
+
+export function invKeyDef(key: InvKey): ItemDef {
+  return isToolKey(key) ? TOOL_DEFS[key] : ITEM_DEFS[key];
+}
+
+export function invKeyName(key: InvKey): string {
+  return invKeyDef(key).name;
+}
+
+// Stack limit for one slot: 99 for materials and meals, 1 for tools.
+export function stackMaxFor(key: InvKey): number {
+  return isToolKey(key) ? 1 : STACK_MAX;
+}
+
+// Number of unlocked pack slots (the hotbar is always a separate row of 10).
 export function bagCapacity(bag: BagState): number {
   return BASE_BAG_SLOTS + (bag.satchel ? SATCHEL_SLOTS : 0) + (bag.backpack ? BACKPACK_SLOTS : 0);
 }
 
-function stackCount(count: number): number {
-  return count > 0 ? Math.ceil(count / STACK_MAX) : 0;
-}
-
-export function bagSlotsUsed(res: Resources): number {
-  let used = 0;
-  for (const key of ITEM_ORDER) used += stackCount(res[key]);
-  return used;
-}
-
-// How many more of `key` fit before the backpack runs out of stacks or stack space.
-function bagSpaceFor(res: Resources, capacity: number, key: ItemKey): number {
-  const cur = res[key];
-  let space = 0;
-  if (cur > 0 && cur % STACK_MAX !== 0) space += STACK_MAX - (cur % STACK_MAX);
-  const free = Math.max(0, capacity - bagSlotsUsed(res));
-  space += free * STACK_MAX;
-  return space;
-}
-
-// True when every gain fits at once (used before breaking tiles or moving whole chests).
-export function fitsAll(res: Resources, capacity: number, gains: [ItemKey, number][]): boolean {
-  const added = new Map<ItemKey, number>();
-  for (const [key, n] of gains) added.set(key, (added.get(key) ?? 0) + n);
-  let used = 0;
-  for (const key of ITEM_ORDER) used += stackCount(res[key] + (added.get(key) ?? 0));
-  return used <= capacity;
-}
-
-// Adds as many as fit and returns the amount that was added.
-export function addItem(res: Resources, capacity: number, key: ItemKey, n: number): number {
-  if (n <= 0) return 0;
-  const added = Math.min(n, bagSpaceFor(res, capacity, key));
-  res[key] += added;
-  return added;
-}
-
-// Backpack slots in display order. `layout` holds one entry per placed stack (null marks a gap);
-// stacks that are not listed yet (new pickups or extra stacks) append after the arranged area.
-// When the bag overflows (guaranteed rewards), the extra stacks are appended after the grid.
-export function bagSlots(res: Resources, capacity: number, layout: (ItemKey | null)[] = []): (ItemStack | null)[] {
-  const left: Partial<Record<ItemKey, number>> = {};
-  for (const key of ITEM_ORDER) left[key] = res[key];
-  const takeStack = (key: ItemKey): ItemStack | null => {
-    const remaining = left[key] ?? 0;
-    if (remaining <= 0) return null;
-    const take = Math.min(STACK_MAX, remaining);
-    left[key] = remaining - take;
-    return { key, count: take };
-  };
-  const out: (ItemStack | null)[] = [];
-  for (let i = 0; i < layout.length; i++) {
-    const key = layout[i];
-    out.push(key && ITEM_ORDER.includes(key) ? takeStack(key) : null);
-  }
-  for (const key of ITEM_ORDER) {
-    let stack = takeStack(key);
-    while (stack) {
-      out.push(stack);
-      stack = takeStack(key);
-    }
-  }
-  while (out.length < capacity) out.push(null);
-  return out;
-}
-
 // ---------- Chests ----------
 
-export function createChestSlots(): (ItemStack | null)[] {
-  return new Array<ItemStack | null>(CHEST_SLOTS).fill(null);
+export function createChestSlots(): (InvStack | null)[] {
+  return new Array<InvStack | null>(CHEST_SLOTS).fill(null);
 }
 
-export function chestUsed(slots: (ItemStack | null)[]): number {
+export function chestUsed(slots: (InvStack | null)[]): number {
   let n = 0;
   for (const s of slots) if (s && s.count > 0) n++;
   return n;
 }
 
 // Adds as many as fit into the chest (partial stacks of the same item first, then empty slots).
-export function chestAdd(slots: (ItemStack | null)[], key: ItemKey, n: number): number {
-  let left = n;
+export function chestAdd(slots: (InvStack | null)[], key: InvKey, n: number): number {
+  if (n <= 0) return 0;
+  const max = stackMaxFor(key);
+  let left = Math.round(n);
   for (const s of slots) {
     if (left <= 0) break;
-    if (s && s.key === key && s.count < STACK_MAX) {
-      const take = Math.min(STACK_MAX - s.count, left);
+    if (s && s.key === key && s.count < max) {
+      const take = Math.min(max - s.count, left);
       s.count += take;
       left -= take;
     }
   }
   for (let i = 0; i < slots.length && left > 0; i++) {
     if (!slots[i]) {
-      const take = Math.min(STACK_MAX, left);
+      const take = Math.min(max, left);
       slots[i] = { key, count: take };
       left -= take;
     }
   }
-  return n - left;
+  return Math.round(n) - left;
 }
 
 // Adds into one chosen chest slot first (empty slot, or a partial stack of the same item).
-export function chestAddToSlot(slots: (ItemStack | null)[], index: number, key: ItemKey, n: number): number {
+export function chestAddToSlot(slots: (InvStack | null)[], index: number, key: InvKey, n: number): number {
   if (n <= 0 || index < 0 || index >= slots.length) return 0;
+  const max = stackMaxFor(key);
   const target = slots[index];
   if (!target) {
-    const take = Math.min(STACK_MAX, n);
+    const take = Math.min(max, Math.round(n));
     slots[index] = { key, count: take };
     return take;
   }
-  if (target.key === key && target.count < STACK_MAX) {
-    const take = Math.min(STACK_MAX - target.count, n);
+  if (target.key === key && target.count < max) {
+    const take = Math.min(max - target.count, Math.round(n));
     target.count += take;
     return take;
   }
   return 0;
 }
 
-export function chestTotals(slots: (ItemStack | null)[]): [ItemKey, number][] {
-  const map = new Map<ItemKey, number>();
+export function chestTotals(slots: readonly (InvStack | null)[]): [InvKey, number][] {
+  const map = new Map<InvKey, number>();
   for (const s of slots) {
     if (s && s.count > 0) map.set(s.key, (map.get(s.key) ?? 0) + s.count);
   }

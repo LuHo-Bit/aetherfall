@@ -6,11 +6,10 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H, PLAYER_MAX_Y,
   SPAWN_X, SPAWN_Y, ALTAR_X, ARENA_GROUND_Y, ARENA_LEFT, ARENA_RIGHT, RECIPE,
-  HOTBAR_SIZE, HOTBAR_ITEMS, HOTBAR_TOOLS, HOTBAR_RESOURCE, RESOURCE_HOTBAR, createDefaultHotbar, hotbarKeyLabel,
-  POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
+  HOTBAR_SIZE, POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
   DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
-  type SaveData, type HotbarSlot, type OrbCounts, type ItemKey, type ChestSave, type RelicId,
+  type SaveData, type InvKey, type InvStack, type OrbCounts, type ItemKey, type ChestSave, type RelicId,
 } from './core/types';
 import {
   BIOMES, biomeAtCol, biomeById, isZenithPosition, type BiomeId, type DepthBand, type EnemyVariantId, type HazardKind,
@@ -22,7 +21,14 @@ import {
   type OrbResult,
 } from './systems/items';
 import { loadSave, writeSave, clearSave } from './systems/save';
-import { World, TREASURE_SPOTS, CAVE_BOSS_SPAWN, CAVE_SHAFT_COLS } from './world/world';
+import {
+  createExploredMask, decodeExplored, encodeExplored, exploredBoundsInRect as maskExploredBoundsInRect,
+  isMapCellRevealed, REVEAL_RADIUS, revealCircle as revealMaskCircle, type ExploredBounds,
+} from './systems/exploration';
+import { World, CAVE_BOSS_SPAWN, CAVE_SHAFT_COLS } from './world/world';
+import {
+  DEFAULT_MAP_SEED, parseSeedInput, randomSeed, VERDANT_INITIAL_SPAWNS, VERDANT_WILD_SPAWN_COLS, VERDANT_BLOOM_SPAWN_COLS,
+} from './world/mapgen';
 import { Background } from './world/background';
 import { Effects } from './fx/effects';
 import { AudioEngine } from './core/audio';
@@ -35,7 +41,7 @@ import { DesertKing, type KingHooks } from './entities/desertKing';
 import {
   createStarPickups, updateStarPickups, removeStarPickups, createSanctuaryProps, createAltarProp, createSunThroneProp,
   createTombstone, createGatherNodes, updateGatherNodeVisuals, createWorkstations,
-  createSkyGateProps, updateSkyGateVisuals,
+  createSkyGateProps, updateSkyGateVisuals, disposePropGroup,
   type StarPickup, type AltarProp, type SunThroneProp, type GatherNode, type Workstations, type SkyGateProp,
 } from './world/props';
 import { makeTextSprite } from './world/textures';
@@ -44,15 +50,20 @@ import type { WorkshopTab, WorkshopResult } from './ui/workshop';
 import type { StorageNote } from './ui/storage';
 import type { SwordStats, PickaxeStats, OrbType } from './core/types';
 import {
-  ITEM_DEFS, ITEM_ORDER, STACK_MAX, createChestSlots, findChest, chestAdd, chestAddToSlot, chestTotals, chestUsed,
-  fitsAll, addItem as addBagItem, bagCapacity as computeBagCapacity, bagSlots, bagSlotsUsed,
+  ITEM_DEFS, ITEM_ORDER, STACK_MAX, CHEST_SLOTS, createChestSlots, findChest, chestAdd, chestTotals,
+  bagCapacity as computeBagCapacity, invKeyName, isToolKey, stackMaxFor,
 } from './systems/storage';
+import {
+  PACK_MAX, invAdd, invCanFit, invTransaction, packOverflow, packUsed, sortSlots, syncInventoryResources,
+  takeFromSlot, isConsumableKey,
+  type InvSlots, type SlotKind, type SlotRef,
+} from './systems/inventory';
 import {
   PROVISION_BY_ID, HOME_BY_ID, CONSUMABLE_META, type ConsumableKey, type HomeRecipeId,
 } from './systems/provisions';
 import { RELIC_BY_ID, hasRelic, OUTER_RELICS } from './systems/relics';
 
-export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition' | 'inventory' | 'chest';
+export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition' | 'inventory' | 'chest' | 'map';
 type Zone = 'sanctuary' | 'wilds' | 'arena';
 
 interface PromptInfo { key?: string; text: string; locked?: boolean; }
@@ -70,9 +81,6 @@ const STEW_DURATION = 120;
 const SOUP_DURATION = 60;
 const TESLA_DURATION = 60;
 const WILD_KINDS: EnemyKind[] = ['mossling', 'bloomling', 'thornspitter', 'wisp', 'brambleback'];
-// Wild columns with open ground, no tree trunk and no low canopy at the surface.
-const WILD_SPAWN_COLS = [31, 34, 35, 40, 41, 47, 50, 51, 52, 53, 56, 57, 63, 67];
-const BLOOM_SPAWN_COLS = [34, 40, 50, 56];
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -148,7 +156,9 @@ export class Game {
   private workstations: Workstations;
   private storageDirty = false;
   private storageChestKey = -1;
-  private hotPrevCounts: Record<string, number> = {};
+  // Stack held by the inventory cursor (Terraria-style click-to-carry). Never saved; returned on close.
+  cursor: InvStack | null = null;
+  cursorOrigin: SlotRef | null = null;
   private respawnTimer = 0;
   private respawnQueued = false;
   private pendingVictory = false;
@@ -158,6 +168,14 @@ export class Game {
   private workshopDirty = false;
   private chromaOn = false;
   private lastZone: Zone = 'sanctuary';
+  // Fog of war: runtime explored bitmask, saved as a base64 string in state.explored.
+  private exploredMask: Uint8Array = createExploredMask();
+  private explorationVersion = 0;
+  private lastRevealCol = -1;
+  private lastRevealRow = -1;
+
+  // Bumped on every new reveal so the map renderer can reuse its fog-masked terrain image.
+  get exploredVersion(): number { return this.explorationVersion; }
   // Area tracking (band x biome), area banners, Sky Gate props and surface hazards.
   private areaBiome: BiomeId = 'verdant';
   private areaBand: DepthBand = 'surface';
@@ -225,7 +243,7 @@ export class Game {
     this.background = new Background(this.scene);
     const loadedBloom = !!loaded && (loaded.flags.bloom || loaded.flags.wardenDefeated);
     const loadedGlass = !!loaded && !!loaded.flags.glassification;
-    this.world = new World(this.scene, loaded?.tileDiff ?? [], loadedBloom, loadedGlass);
+    this.world = new World(this.scene, loaded?.seed ?? DEFAULT_MAP_SEED, loaded?.tileDiff ?? [], loadedBloom, loadedGlass);
     this.background.setBiome(loadedBloom ? 'verdantBloom' : 'verdant', 0, true);
     this.background.setMood(loadedBloom);
     this.player = new Player(this.scene, this.audio, this.fx);
@@ -321,7 +339,7 @@ export class Game {
         : save.flags.bloom ? 'The Bloom has begun'
           : save.flags.wardenDefeated ? 'Warden felled' : 'Warden slumbers';
     return {
-      label: `Melee Lv ${save.mastery.level} · Sword +${save.sword.upgradeLevel} · ${formatNumber(save.resources.gold)} gold · ${status}`,
+      label: `Seed ${save.seed} · Melee Lv ${save.mastery.level} · Sword +${save.sword.upgradeLevel} · ${formatNumber(save.resources.gold)} gold · ${status}`,
       bloom: save.flags.bloom,
     };
   }
@@ -529,12 +547,16 @@ export class Game {
     this.fx.update(dt);
   }
 
-  newGame(): void {
+  // Starts a new journey. The title seed box can hold a number or any word; an empty box picks a random seed.
+  newGame(seedInput?: string): void {
     this.audio.unlock();
     this.audio.sfx('click');
     if (this.ui.isFading || this.mode !== 'title') return;
+    const raw = seedInput ?? this.ui.getSeedInputValue();
+    const seed = parseSeedInput(raw) ?? randomSeed();
+    this.ui.setSeedInputValue('');
     this.ui.fadeThrough(() => {
-      this.state = createDefaultSave();
+      this.state = createDefaultSave(seed);
       this.hasSave = false;
       this.beginJourney(true);
     }, 430, 180);
@@ -583,14 +605,13 @@ export class Game {
     this.helpReturnMode = 'playing';
     this.workshopDirty = false;
 
-    if (!Array.isArray(state.hotbar) || state.hotbar.length !== HOTBAR_SIZE) state.hotbar = createDefaultHotbar();
-    state.bagLayout = Array.isArray(state.bagLayout) ? state.bagLayout : [];
-    this.ensureSelectedSlot();
-    this.hotPrevCounts = this.snapshotHotCounts();
+    this.ensureInventory();
     state.collectedStars = Array.isArray(state.collectedStars) ? state.collectedStars : [];
+    this.initExploration();
 
-    this.world.reset(state.tileDiff, state.flags.bloom, state.flags.glassification);
+    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, state.flags.glassification);
     this.player.bindWorld(this.world);
+    this.rebuildWorldProps();
     this.enemyCtx.glassified = state.flags.glassification;
     this.background.setMood(state.flags.bloom);
     this.syncChests();
@@ -621,6 +642,7 @@ export class Game {
       const py = clamp(state.player.y, 2, PLAYER_MAX_Y);
       this.player.reset(px, py, Math.max(1, state.player.hp));
     }
+    this.revealAtPlayer(true);
     this.refreshPlayerStats(false);
     if (isNew) this.player.hp = this.player.maxHp;
 
@@ -654,7 +676,7 @@ export class Game {
       this.ui.showAreaBanner('VERDANT EXPANSE', 'TWILIGHT OF THE SLUMBER', 'Where ancient machinery sleeps beneath the roots');
       this.titleHintTimer = window.setTimeout(() => {
         if (this.mode === 'playing' && this.hasStarted) {
-          this.ui.toast('Kaelen and Elara wait in the sanctuary. Press B to forge, E to interact.', 'info', 4400);
+          this.ui.toast(`World seed ${state.seed}. Kaelen and Elara wait in the sanctuary — press B to forge, E to interact.`, 'info', 4400);
         }
       }, 1500);
     }
@@ -681,8 +703,9 @@ export class Game {
     this.ui.showDeath(false);
     this.clearRuntime();
     this.fx.clear();
-    this.world.reset(this.state.tileDiff, this.state.flags.bloom, this.state.flags.glassification);
+    this.world.reset(this.state.seed, this.state.tileDiff, this.state.flags.bloom, this.state.flags.glassification);
     this.player.bindWorld(this.world);
+    this.rebuildWorldProps();
     this.enemyCtx.glassified = this.state.flags.glassification;
     this.areaBiome = 'verdant';
     this.areaBand = 'surface';
@@ -706,7 +729,7 @@ export class Game {
 
   private resetJourney(): void {
     if (this.ui.isFading) return;
-    const ok = window.confirm('Reset your journey? All progress, gear, and the Verdant Expanse will be erased.');
+    const ok = window.confirm('Reset your journey? All progress, gear, and the current world will be erased. A fresh random seed will grow a new world.');
     if (!ok) return;
     clearSave();
     this.loadedSave = null;
@@ -716,7 +739,7 @@ export class Game {
     this.mode = 'transition';
     this.audio.sfx('click');
     this.ui.fadeThrough(() => {
-      this.state = createDefaultSave();
+      this.state = createDefaultSave(randomSeed());
       this.beginJourney(true);
     }, 140, 180);
   }
@@ -736,6 +759,7 @@ export class Game {
         if (inp.wasPressed('Escape')) { this.openPause(); break; }
         if (inp.wasPressed('KeyB')) { this.openWorkshop('refine'); break; }
         if (inp.wasPressed('KeyI') || inp.wasPressed('Tab')) { this.openInventory(); break; }
+        if (inp.wasPressed('KeyN')) { this.openMap(); break; }
         if (inp.wasPressed('KeyM')) { this.toggleSound(); break; }
         break;
       case 'workshop':
@@ -747,6 +771,10 @@ export class Game {
           inp.wasPressed('Escape') || inp.wasPressed('KeyI') || inp.wasPressed('Tab')
           || (this.mode === 'chest' && inp.wasPressed('KeyE'))
         ) this.closeStorage();
+        break;
+      case 'map':
+        if (inp.wasPressed('Escape') || inp.wasPressed('KeyN')) this.closeMap();
+        else if (inp.wasPressed('KeyM')) this.toggleSound();
         break;
       case 'paused':
         if (inp.wasPressed('Escape')) this.closePause();
@@ -953,34 +981,19 @@ export class Game {
   }
 
   private spawnInitialEnemies(): void {
-    for (const col of [30, 42, 47, 52, 63]) {
-      const row = this.world.surfaceRows[col] ?? 22;
-      this.spawnEnemy('mossling', col + 0.5, rowTopY(row));
-    }
-    for (const col of [41, 57]) {
-      const row = this.world.surfaceRows[col] ?? 22;
-      this.spawnEnemy('thornspitter', col + 0.5, rowTopY(row));
-    }
-    for (const col of [45, 66]) {
-      const row = this.world.surfaceRows[col] ?? 22;
-      this.spawnEnemy('wisp', col + 0.5, rowTopY(row) + 2.0);
-    }
-    {
-      const col = 53;
-      const row = this.world.surfaceRows[col] ?? 22;
-      this.spawnEnemy('brambleback', col + 0.5, rowTopY(row));
-    }
-    if (this.state.flags.bloom) {
-      for (const col of BLOOM_SPAWN_COLS) {
+    // Initial wilds creatures share their column list with the map generator, so trees stay clear of them.
+    for (const group of VERDANT_INITIAL_SPAWNS) {
+      if (group.kind === 'bloomling' && !this.state.flags.bloom) continue;
+      for (const col of group.cols) {
         const row = this.world.surfaceRows[col] ?? 22;
-        this.spawnEnemy('bloomling', col + 0.5, rowTopY(row));
+        this.spawnEnemy(group.kind, col + 0.5, rowTopY(row) + (group.kind === 'wisp' ? 2.0 : 0));
       }
     }
     // One patrol of biome-coloured creatures in each of the four outer biomes.
     const biomeKinds: EnemyKind[] = ['mossling', 'mossling', 'thornspitter', 'mossling', 'wisp', 'mossling', 'thornspitter', 'brambleback', 'mossling', 'wisp', 'mossling'];
     for (const b of BIOMES) {
       if (b.id === 'verdant') continue;
-      b.spawnCols.forEach((off, i) => {
+      this.world.layout.biomes[b.id].spawnCols.forEach((off, i) => {
         const col = b.c0 + off;
         const row = this.world.surfaceRows[col] ?? 22;
         const kind = biomeKinds[i % biomeKinds.length];
@@ -1010,8 +1023,10 @@ export class Game {
     // Respawns appear in the biome the player is standing in, wearing that biome's colours.
     const biome = biomeAtCol(this.player.x);
     const variant: EnemyVariantId | null = biome.id === 'verdant' ? null : (biome.id as EnemyVariantId);
-    const cols = biome.id === 'verdant' ? WILD_SPAWN_COLS : biome.spawnCols.map((o) => biome.c0 + o);
+    const cols = biome.id === 'verdant' ? VERDANT_WILD_SPAWN_COLS : this.world.layout.biomes[biome.id].spawnCols.map((o) => biome.c0 + o);
     const open = cols.filter((col) => {
+      // A tree on this column would block a respawning wisp's shots, so skip it.
+      if (biome.id === 'verdant' && this.world.layout.wildTreeCols.includes(col)) return false;
       const row = this.world.surfaceRows[col] ?? 22;
       const t = this.world.getTile(col, row);
       if (t === Tile.Air || t === Tile.Campfire || t === Tile.Chest || t === Tile.Water) return false;
@@ -1142,6 +1157,20 @@ export class Game {
     this.state.tombstone = null;
   }
 
+  // Rebuilds surface props after a world reset so gather nodes and Sky Gates follow the seeded layout.
+  private rebuildWorldProps(): void {
+    for (const n of this.gatherNodes) {
+      this.scene.remove(n.group);
+      disposePropGroup(n.group);
+    }
+    for (const p of this.skyGateProps) {
+      this.scene.remove(p.group);
+      disposePropGroup(p.group);
+    }
+    this.gatherNodes = createGatherNodes(this.scene, this.world);
+    this.skyGateProps = createSkyGateProps(this.scene, this.world);
+  }
+
   private clearRuntime(): void {
     this.clearEnemies();
     this.clearDrones();
@@ -1158,9 +1187,27 @@ export class Game {
     return computeBagCapacity(this.state.bag);
   }
 
-  // Adds as many as fit in the backpack and returns the amount added.
-  addItem(key: ItemKey, n: number): number {
-    return addBagItem(this.state.resources, this.bagCapacity(), key, n);
+  // Adds as many as fit in the carried inventory (pack first, hotbar fallback) and returns how many.
+  addItem(key: InvKey, n: number, allowOverflow = false): number {
+    const added = invAdd(this.state.hotbar, this.state.pack, this.bagCapacity(), key, n, allowOverflow);
+    if (added > 0) syncInventoryResources(this.state);
+    return added;
+  }
+
+  // True when every listed gain fits at once (before breaking tiles, felling trees or opening treasure).
+  inventoryFits(gains: [InvKey, number][], allowOverflow = false): boolean {
+    return invCanFit(this.state.hotbar, this.state.pack, this.bagCapacity(), gains, allowOverflow);
+  }
+
+  // Atomically spends materials and adds crafted items. Nothing changes when the cost is short or
+  // the result will not fit in the pack/hotbar.
+  private inventoryTx(spend: [ItemKey, number][], gains: [InvKey, number][] = []): boolean {
+    const result = invTransaction(this.state.hotbar, this.state.pack, this.bagCapacity(), spend, gains);
+    if (!result) return false;
+    this.state.hotbar = result.hotbar;
+    this.state.pack = result.pack;
+    syncInventoryResources(this.state);
+    return true;
   }
 
   private notifyBagFull(): void {
@@ -1168,7 +1215,7 @@ export class Game {
     if (now - this.bagFullWarnAt < 1600) return;
     this.bagFullWarnAt = now;
     this.audio.sfx('click');
-    this.ui.toast(`Backpack full (${bagSlotsUsed(this.state.resources)}/${this.bagCapacity()} stacks). Store items in a Storage Chest (E) or craft a Leather Satchel at the Forge → Provisions.`, 'danger', 4000);
+    this.ui.toast(`Inventory full (${packUsed(this.state.pack, this.bagCapacity())}/${this.bagCapacity()} pack slots and every hotbar slot filled). Store items in a Storage Chest (E) or craft a Leather Satchel at the Forge → Provisions.`, 'danger', 4200);
   }
 
   private refreshPlayerStats(keepRatio = true): void {
@@ -1182,92 +1229,73 @@ export class Game {
   }
 
   private syncHeldVisual(): void {
-    const slot = this.heldSlot;
-    const kind = slot === 'pickaxe' ? 'pickaxe' : slot === 'sword' ? 'sword' : 'other';
+    const key = this.heldSlot?.key ?? null;
+    const kind = key === 'pickaxe' ? 'pickaxe' : key === 'sword' ? 'sword' : 'other';
     this.player.setHeldKind(kind);
   }
 
-  // Keeps the selected position on a filled hotbar slot (prefers the pickaxe if the old slot is empty).
-  private ensureSelectedSlot(): void {
-    const hb = this.state.hotbar;
-    const cur = clamp(Math.round(this.state.selectedSlot ?? 0), 0, HOTBAR_SIZE - 1);
-    if (hb[cur]) {
-      this.state.selectedSlot = cur;
-      return;
-    }
-    const pick = hb.indexOf('pickaxe');
-    const first = hb.findIndex((s) => s !== null);
-    this.state.selectedSlot = pick >= 0 ? pick : Math.max(0, first);
+  // Makes sure the save has a full-size hotbar (10) and pack (50) and rebuilds resource totals.
+  private ensureInventory(): void {
+    const hb = Array.isArray(this.state.hotbar) ? this.state.hotbar : [];
+    while (hb.length < HOTBAR_SIZE) hb.push(null);
+    if (hb.length > HOTBAR_SIZE) hb.length = HOTBAR_SIZE;
+    this.state.hotbar = hb;
+    const pk = Array.isArray(this.state.pack) ? this.state.pack : [];
+    while (pk.length < PACK_MAX) pk.push(null);
+    if (pk.length > PACK_MAX) pk.length = PACK_MAX;
+    this.state.pack = pk;
+    this.ensureSelectedSlot();
+    syncInventoryResources(this.state);
+    this.cursor = null;
+    this.cursorOrigin = null;
   }
 
+  private ensureSelectedSlot(): void {
+    this.state.selectedSlot = clamp(Math.round(this.state.selectedSlot ?? 0), 0, HOTBAR_SIZE - 1);
+  }
+
+  // Selecting an empty slot is allowed (like Terraria); the held item is simply nothing.
   selectSlot(index: number): void {
     if (this.mode !== 'playing' || this.pendingVictory) return;
     const i = clamp(Math.round(index), 0, HOTBAR_SIZE - 1);
-    if (!this.state.hotbar[i] || i === this.state.selectedSlot) return;
+    if (i === this.state.selectedSlot) return;
     this.state.selectedSlot = i;
     this.syncHeldVisual();
     this.audio.sfx('click');
   }
 
-  // Wheel cycling: steps in `dir` until the next filled hotbar position.
+  // Mouse wheel cycles the highlight through every hotbar slot, empty ones included.
   cycleSlot(dir: 1 | -1): void {
     if (this.mode !== 'playing' || this.pendingVictory) return;
-    const hb = this.state.hotbar;
-    for (let step = 1; step <= HOTBAR_SIZE; step++) {
-      const i = (this.state.selectedSlot + dir * step + HOTBAR_SIZE * 2) % HOTBAR_SIZE;
-      if (hb[i]) {
-        this.selectSlot(i);
-        return;
-      }
-    }
+    const i = (this.state.selectedSlot + dir + HOTBAR_SIZE) % HOTBAR_SIZE;
+    this.selectSlot(i);
   }
 
-  private get heldSlot(): HotbarSlot | null {
+  // Boss fights seal the arena and lock the inventory, so the sword must be on the hotbar first.
+  // Moves it out of the pack when needed; returns false when it is in a chest (or missing).
+  private ensureSwordOnHotbar(): boolean {
+    if (this.state.hotbar.some((s) => s?.key === 'sword')) return true;
+    const pi = this.state.pack.findIndex((s) => s?.key === 'sword');
+    if (pi < 0) return false;
+    const sword = this.state.pack[pi]!;
+    let target = !this.state.hotbar[1] ? 1 : this.state.hotbar.findIndex((s) => !s);
+    if (target < 0) {
+      target = 1;
+      const displaced = this.state.hotbar[target];
+      this.state.hotbar[target] = sword;
+      this.state.pack[pi] = displaced ?? null;
+    } else {
+      this.state.hotbar[target] = sword;
+      this.state.pack[pi] = null;
+    }
+    syncInventoryResources(this.state);
+    this.syncHeldVisual();
+    this.ui.toast('Your sword moves back to the hotbar for the fight.', 'info', 2400);
+    return true;
+  }
+
+  private get heldSlot(): InvStack | null {
     return this.state.hotbar[clamp(this.state.selectedSlot, 0, HOTBAR_SIZE - 1)] ?? null;
-  }
-
-  private snapshotHotCounts(): Record<string, number> {
-    const res = this.state.resources;
-    const out: Record<string, number> = {};
-    for (const slot of HOTBAR_ITEMS) {
-      const resKey = HOTBAR_RESOURCE[slot];
-      if (resKey) out[resKey] = res[resKey];
-    }
-    return out;
-  }
-
-  // Keeps the hotbar in step with the backpack: empty stacks leave their position, and a stack that
-  // appears (0 -> positive) joins the first empty position unless the player left it in the backpack.
-  private syncHotbar(): void {
-    const hb = this.state.hotbar;
-    const res = this.state.resources;
-    let changed = false;
-    for (let i = 0; i < HOTBAR_SIZE; i++) {
-      const slot = hb[i];
-      if (!slot) continue;
-      const resKey = HOTBAR_RESOURCE[slot];
-      if (resKey && res[resKey] <= 0) {
-        hb[i] = null;
-        changed = true;
-      }
-    }
-    for (const slot of HOTBAR_ITEMS) {
-      const resKey = HOTBAR_RESOURCE[slot];
-      if (!resKey) continue;
-      const prev = this.hotPrevCounts[resKey] ?? 0;
-      if (res[resKey] > 0 && prev <= 0 && !hb.includes(slot)) {
-        const free = hb.indexOf(null);
-        if (free >= 0) {
-          hb[free] = slot;
-          changed = true;
-        }
-      }
-    }
-    this.hotPrevCounts = this.snapshotHotCounts();
-    if (changed) {
-      this.ensureSelectedSlot();
-      this.syncHeldVisual();
-    }
   }
 
   toggleSound(): void {
@@ -1291,8 +1319,6 @@ export class Game {
       this.fx.update(dt);
       return;
     }
-
-    this.syncHotbar();
 
     if (this.useCooldown > 0) this.useCooldown = Math.max(0, this.useCooldown - dt);
     if (this.swiftTimer > 0) this.swiftTimer = Math.max(0, this.swiftTimer - dt);
@@ -1326,8 +1352,9 @@ export class Game {
         if (this.input.wasPressed(`Digit${digit}`) || this.input.wasPressed(`Numpad${digit}`)) this.selectSlot(i);
       }
       if (this.input.wasPressed('KeyQ')) {
-        const other = this.heldSlot === 'pickaxe' ? 'sword' : 'pickaxe';
-        const otherIdx = this.state.hotbar.indexOf(other);
+        const held = this.heldSlot?.key ?? null;
+        const other = held === 'pickaxe' ? 'sword' : 'pickaxe';
+        const otherIdx = this.state.hotbar.findIndex((s) => s?.key === other);
         if (otherIdx >= 0) this.selectSlot(otherIdx);
       }
       if (this.input.wasPressed('KeyE')) this.tryInteract();
@@ -1367,6 +1394,9 @@ export class Game {
       else if (p.x > lockR) { p.x = lockR; if (p.vx > 0) p.vx = 0; }
     }
 
+    // Light the map around the player as they travel.
+    this.revealAtPlayer();
+
     // Magma burns on contact (i-frames set the rate); surface hazards run on their own timers.
     if (!p.dead && control && (this.world.isMagmaAt(p.x, p.y + 0.12) || this.world.isMagmaAt(p.x, p.centerY))) {
       const res = p.takeDamage(hasRelic(state.relics, 'cinderBand') ? 5 : 10, p.x);
@@ -1383,10 +1413,11 @@ export class Game {
     }
 
     if (control) {
-      const slot = this.heldSlot;
+      const held = this.heldSlot;
+      const slot = held?.key ?? null;
       if (slot === 'sword') this.handleSword(swordStats);
       else if (slot === 'pickaxe') this.handlePickaxe(pickStats);
-      else if (slot === 'soup' || slot === 'stew' || slot === 'flask' || slot === 'elixir') {
+      else if (isConsumableKey(slot)) {
         if (this.input.mouse.leftPressed) this.useConsumable(slot);
       }
       if (this.input.mouse.rightPressed) this.tryPlace();
@@ -1514,7 +1545,7 @@ export class Game {
 
   get overlayOpen(): boolean {
     return this.mode === 'workshop' || this.mode === 'paused' || this.mode === 'help' || this.mode === 'victory'
-      || this.mode === 'inventory' || this.mode === 'chest';
+      || this.mode === 'inventory' || this.mode === 'chest' || this.mode === 'map';
   }
 
   getPrompt(): PromptInfo | null {
@@ -1600,7 +1631,8 @@ export class Game {
     const p = this.player;
     const { col, row, wx, wy } = this.mouseCell();
     if (!this.world.isInside(col, row) || wy < 0 || wy > WORLD_H) return null;
-    const slot = this.heldSlot;
+    const held = this.heldSlot;
+    const slot = held?.key ?? null;
     const mx = this.input.mouse.x;
     const my = this.input.mouse.y;
     if (slot === 'pickaxe') {
@@ -1630,7 +1662,7 @@ export class Game {
     if (this.world.isReservedCell(col, row)) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'Reserved ground', blocked: true };
     const cx = col + 0.5, cy = rowCenterY(row);
     if (Math.hypot(cx - p.centerX, cy - p.centerY) > 7.6) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'Out of reach', blocked: true };
-    const count = this.state.resources[info.resKey];
+    const count = held && held.key === info.resKey ? held.count : 0;
     if (count <= 0) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'None left — craft more with B', blocked: true };
     if (info.tile === Tile.Dirt && this.cellBlockedByBody(col, row)) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'Blocked by a body', blocked: true };
     return { x: mx, y: my, text: `Place ${TILE_NAMES[info.tile]}`, hard: `×${count}` };
@@ -1696,6 +1728,8 @@ export class Game {
     this.ui.toast(ascend
       ? `Sky Gate — you ascend to the Zenith above ${name}. Low gravity; step on the Descent Rune to return.`
       : 'Descent Rune — you return to the surface.', 'info', 3400);
+    // Light the arrival point now so the save written below already includes it.
+    this.revealAtPlayer(true);
     this.saveGame(false);
   }
 
@@ -1849,14 +1883,14 @@ export class Game {
   // Cave treasure chests open once with E; the emptied cell is written to tileDiff so it stays open.
   private openTreasure(col: number, row: number): void {
     if (this.world.getTile(col, row) !== Tile.Treasure) return;
-    const cfg = TREASURE_SPOTS.find((t) => t.col === col && t.row === row);
+    const cfg = this.world.treasureAt(col, row);
     if (!cfg) return;
     const res = this.state.resources;
     const items = cfg.items;
     const cx = col + 0.5;
     const cy = rowCenterY(row);
-    if (!fitsAll(res, this.bagCapacity(), items)) {
-      this.fx.number(cx, cy + 0.5, 'BACKPACK FULL', '#ffb0b8', 0.4);
+    if (!this.inventoryFits(items)) {
+      this.fx.number(cx, cy + 0.5, 'INVENTORY FULL', '#ffb0b8', 0.4);
       this.notifyBagFull();
       return;
     }
@@ -1872,7 +1906,7 @@ export class Game {
       this.state.orbs[orb] += n;
       orbNames.push(n > 1 ? `${n} ${ORB_INFO[orb].name}s` : ORB_INFO[orb].name);
     }
-    for (const [k, n] of items) res[k] += n;
+    for (const [k, n] of items) this.addItem(k, n);
 
     this.world.setTile(col, row, Tile.Air, true);
     this.world.rebuild();
@@ -1898,8 +1932,13 @@ export class Game {
   private offerAwakening(): void {
     if (this.boss.state !== 'dormant' || this.state.flags.wardenDefeated) return;
     this.audio.sfx('click');
-    const swordIdx = this.state.hotbar.indexOf('sword');
-    if (this.heldSlot !== 'sword' && this.heldSlot !== 'pickaxe' && swordIdx >= 0) this.selectSlot(swordIdx);
+    if (!this.ensureSwordOnHotbar()) {
+      this.ui.toast('Your sword is not in your inventory. Take it from storage and put it on the hotbar before waking the Warden.', 'danger', 3600);
+      return;
+    }
+    const swordIdx = this.state.hotbar.findIndex((s) => s?.key === 'sword');
+    const heldKey = this.heldSlot?.key ?? null;
+    if (heldKey !== 'sword' && heldKey !== 'pickaxe' && swordIdx >= 0) this.selectSlot(swordIdx);
     this.input.reset();
     this.useCooldown = 0;
     this.boss.startFight(this.bossHooks);
@@ -2116,8 +2155,8 @@ export class Game {
     const wood = logs * 5 + leaves * 1;
     const planks = logs * 1;
     const cx = originCol + 0.5, cy = rowCenterY(originRow);
-    if (!fitsAll(this.state.resources, this.bagCapacity(), [['wood', wood], ['planks', planks]])) {
-      this.fx.number(cx, cy + 0.4, 'BACKPACK FULL', '#ffb0b8', 0.4);
+    if (!this.inventoryFits([['wood', wood], ['planks', planks]])) {
+      this.fx.number(cx, cy + 0.4, 'INVENTORY FULL', '#ffb0b8', 0.4);
       this.notifyBagFull();
       return false;
     }
@@ -2127,8 +2166,8 @@ export class Game {
       const t = this.world.getTile(c, r);
       if (t === Tile.Log || t === Tile.Leaves) this.world.setTile(c, r, Tile.Air, true);
     }
-    this.state.resources.wood += wood;
-    this.state.resources.planks += planks;
+    this.addItem('wood', wood);
+    this.addItem('planks', planks);
     this.fx.burst(cx, cy + 0.3, { count: 30, colors: ['#59dcae', '#b8ffd0', '#a27250', '#e0b48a'], speed: 7.5, life: 0.85, size: 0.24, gravity: 7 });
     this.fx.burst(cx, cy + 1.8, { count: 26, colors: ['#48d7ae', '#dcffb0', '#2aa98a'], speed: 9, life: 1.1, size: 0.26, gravity: 5 });
     this.fx.ring(cx, cy + 0.4, '#8df2bc', 2.8, 0.5, 0.75);
@@ -2162,7 +2201,7 @@ export class Game {
     let label = 'Dirt';
     let color = '#ffffff';
     let chestCell = -1;
-    let chestContents: [ItemKey, number][] = [];
+    let chestContents: [InvKey, number][] = [];
     switch (tile) {
       case Tile.Grass:
       case Tile.Dirt:
@@ -2241,15 +2280,15 @@ export class Game {
         break;
     }
 
-    const gains: [ItemKey, number][] = [[key, count], ...chestContents];
-    if (!fitsAll(res, this.bagCapacity(), gains)) {
-      this.fx.number(cx, cy + 0.3, 'BACKPACK FULL', '#ffb0b8', 0.4);
+    const gains: [InvKey, number][] = [[key, count], ...chestContents];
+    if (!this.inventoryFits(gains)) {
+      this.fx.number(cx, cy + 0.3, 'INVENTORY FULL', '#ffb0b8', 0.4);
       this.notifyBagFull();
       return false;
     }
 
     const gearBefore = res.gears;
-    for (const [k, n] of gains) res[k] += n;
+    for (const [k, n] of gains) this.addItem(k, n);
     if (chestCell >= 0) {
       this.state.chests = this.state.chests.filter((c) => c.key !== chestCell);
       if (chestContents.length > 0) this.ui.toast('The chest breaks open — its contents return to your backpack.', 'info', 2400);
@@ -2280,12 +2319,19 @@ export class Game {
     return true;
   }
 
-  private buildSlotInfo(slot: HotbarSlot | null): { tile: Tile; resKey: 'dirt' | 'planks' | 'campfires' | 'chests' } | null {
+  private buildSlotInfo(slot: InvKey | null): { tile: Tile; resKey: 'dirt' | 'planks' | 'campfires' | 'chests' } | null {
     if (slot === 'dirt') return { tile: Tile.Dirt, resKey: 'dirt' };
-    if (slot === 'plank') return { tile: Tile.Plank, resKey: 'planks' };
-    if (slot === 'campfire') return { tile: Tile.Campfire, resKey: 'campfires' };
-    if (slot === 'chest') return { tile: Tile.Chest, resKey: 'chests' };
+    if (slot === 'planks') return { tile: Tile.Plank, resKey: 'planks' };
+    if (slot === 'campfires') return { tile: Tile.Campfire, resKey: 'campfires' };
+    if (slot === 'chests') return { tile: Tile.Chest, resKey: 'chests' };
     return null;
+  }
+
+  // Takes items from the currently selected hotbar slot (placing blocks, eating meals).
+  private consumeHeld(n = 1): void {
+    const idx = clamp(this.state.selectedSlot, 0, HOTBAR_SIZE - 1);
+    takeFromSlot(this.state.hotbar, idx, n);
+    syncInventoryResources(this.state);
   }
 
   private cellBlockedByBody(col: number, row: number): boolean {
@@ -2301,21 +2347,20 @@ export class Game {
   }
 
   private tryPlace(): void {
-    const slot = this.heldSlot;
-    const info = this.buildSlotInfo(slot);
-    if (!info) return;
+    const held = this.heldSlot;
+    const info = this.buildSlotInfo(held?.key ?? null);
+    if (!held || !info || held.key !== info.resKey) return;
     const p = this.player;
     const { col, row } = this.mouseCell();
-    const res = this.state.resources;
-    if (res[info.resKey] <= 0) {
+    if (held.count <= 0) {
       this.audio.sfx('click');
       const emptyText: Record<'dirt' | 'planks' | 'campfires' | 'chests', string> = {
         dirt: 'No dirt blocks left — mine some ground.',
-        planks: 'No platforms left — craft planks in the Forge (B).',
-        campfires: 'No campfires left — craft one in the Forge (B).',
-        chests: 'No chests left — craft a Storage Chest in the Forge (B → Provisions).',
+        planks: 'No platforms left — craft planks in the Forge (B), then put them on the hotbar.',
+        campfires: 'No campfires left — craft one in the Forge (B), then put it on the hotbar.',
+        chests: 'No chests left — craft a Storage Chest in the Forge (B → Provisions), then put it on the hotbar.',
       };
-      this.ui.toast(emptyText[info.resKey], 'info', 2400);
+      this.ui.toast(emptyText[info.resKey], 'info', 2600);
       return;
     }
     if (!this.world.isInside(col, row)) return;
@@ -2328,8 +2373,7 @@ export class Game {
     if (Math.hypot(cx - p.centerX, cy - p.centerY) > 7.6) return;
     if (info.tile === Tile.Dirt && this.cellBlockedByBody(col, row)) return;
 
-    res[info.resKey] -= 1;
-    this.syncHotbar();
+    this.consumeHeld(1);
     const cellKey = tileKey(col, row);
     this.world.setTile(col, row, info.tile, true);
     this.world.rebuild();
@@ -2348,24 +2392,20 @@ export class Game {
   // ---------- Consumables & elixir buffs ----------
 
   private useConsumable(kind: ConsumableKey): void {
-    const res = this.state.resources;
     const meta = CONSUMABLE_META[kind];
     const active = kind === 'soup' ? this.swiftTimer > 0
       : kind === 'stew' ? this.stewTimer > 0
       : kind === 'flask' ? this.aegisTimer > 0
       : this.teslaTimer > 0;
-    if (res[kind] <= 0) {
-      this.audio.sfx('click');
-      this.ui.toast(`No ${meta.name} left — cook or brew it at the Cooking Pot or Alchemy Table in the sanctuary (or Forge → Provisions).`, 'info', 3000);
-      return;
-    }
+    const idx = clamp(this.state.selectedSlot, 0, HOTBAR_SIZE - 1);
+    const stack = this.state.hotbar[idx];
+    if (!stack || stack.key !== kind) return;
     if (active) {
       this.audio.sfx('click');
       this.ui.toast(`${meta.name} is already active.`, 'info', 1800);
       return;
     }
-    res[kind] -= 1;
-    this.syncHotbar();
+    this.consumeHeld(1);
     const p = this.player;
     if (kind === 'soup') this.swiftTimer = SOUP_DURATION;
     else if (kind === 'stew') {
@@ -2399,15 +2439,15 @@ export class Game {
 
   private collectStar(s: StarPickup): void {
     if (s.collected) return;
-    if (!fitsAll(this.state.resources, this.bagCapacity(), [['fallenStars', 1]])) {
-      this.fx.number(s.x, s.y + 0.6, 'BACKPACK FULL', '#ffb0b8', 0.4);
+    if (!this.inventoryFits([['fallenStars', 1]])) {
+      this.fx.number(s.x, s.y + 0.6, 'INVENTORY FULL', '#ffb0b8', 0.4);
       this.notifyBagFull();
       return;
     }
     s.collected = true;
     s.group.visible = false;
     const state = this.state;
-    state.resources.fallenStars += 1;
+    this.addItem('fallenStars', 1);
     if (!state.collectedStars.includes(s.index)) state.collectedStars.push(s.index);
     this.fx.ring(s.x, s.y, '#ffe08a', 2.4, 0.55, 0.9);
     this.fx.ring(s.x, s.y, '#ffffff', 1.3, 0.35, 0.8);
@@ -2558,7 +2598,10 @@ export class Game {
     this.victoryTimer = 1.6;
     state.flags.wardenDefeated = true;
     state.hasAwakening = false;
-    state.resources.cores += 1;
+    const coreGot = this.addItem('cores', 1, true);
+    if (coreGot < 1) {
+      this.ui.toast("Inventory full — the Warden's Core trophy is recorded, but the core item could not fit.", 'danger', 4200);
+    }
     state.resources.stones += 3;
     state.resources.gold += 500;
     state.orbs.transmutation += 1;
@@ -2566,8 +2609,8 @@ export class Game {
     state.orbs.exalted += 1;
     state.hasThrusters = true;
     addMasteryXp(state.mastery, 500);
-    if (bagSlotsUsed(state.resources) > this.bagCapacity()) {
-      this.ui.toast('Backpack overflowing — store items in a chest or craft a Leather Satchel at the Forge → Provisions.', 'danger', 4600);
+    if (packOverflow(state.pack, this.bagCapacity()) > 0) {
+      this.ui.toast('Inventory over capacity — store items in a chest or craft a Leather Satchel at the Forge → Provisions.', 'danger', 4600);
     }
     if (this.player.dead) {
       // A simultaneous knockout still counts as a victory.
@@ -2647,7 +2690,7 @@ export class Game {
     this.applyAreaEnvironment();
     this.applyAltarVisual();
     // New Bloomlings appear in the wilds (columns clear of tree trunks and existing Mosslings).
-    for (const col of BLOOM_SPAWN_COLS) {
+    for (const col of VERDANT_BLOOM_SPAWN_COLS) {
       const row = this.world.surfaceRows[col] ?? 22;
       const x = col + 0.5, y = rowTopY(row);
       this.spawnEnemy('bloomling', x, y);
@@ -2669,8 +2712,13 @@ export class Game {
     if (this.king.state !== 'dormant' || this.state.flags.desertKingDefeated) return;
     if (this.throneSealReason()) return;
     this.audio.sfx('click');
-    const swordIdx = this.state.hotbar.indexOf('sword');
-    if (this.heldSlot !== 'sword' && this.heldSlot !== 'pickaxe' && swordIdx >= 0) this.selectSlot(swordIdx);
+    if (!this.ensureSwordOnHotbar()) {
+      this.ui.toast('Your sword is not in your inventory. Take it from storage and put it on the hotbar before waking the Desert King.', 'danger', 3600);
+      return;
+    }
+    const swordIdx = this.state.hotbar.findIndex((s) => s?.key === 'sword');
+    const heldKey = this.heldSlot?.key ?? null;
+    if (heldKey !== 'sword' && heldKey !== 'pickaxe' && swordIdx >= 0) this.selectSlot(swordIdx);
     this.input.reset();
     this.useCooldown = 0;
     this.king.startFight(this.kingHooks);
@@ -2715,9 +2763,6 @@ export class Game {
     state.orbs.augmentation += 1;
     state.orbs.exalted += 1;
     addMasteryXp(state.mastery, 800);
-    if (bagSlotsUsed(state.resources) > this.bagCapacity()) {
-      this.ui.toast('Backpack overflowing — store items in a chest or craft a Leather Satchel at the Forge → Provisions.', 'danger', 4600);
-    }
     if (this.player.dead) {
       // A simultaneous knockout still counts as a victory.
       this.player.dead = false;
@@ -2743,7 +2788,7 @@ export class Game {
     if (state.flags.glassification) return;
     state.flags.glassification = true;
     this.enemyCtx.glassified = true;
-    this.world.reset(state.tileDiff, state.flags.bloom, true);
+    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, true);
     this.player.bindWorld(this.world);
     this.resetHazards();
     this.applyAreaEnvironment();
@@ -2877,6 +2922,75 @@ export class Game {
     this.input.reset();
   }
 
+  // ---------- Map exploration (fog of war) ----------
+
+  // Returns a copy so readers cannot change the live mask behind the renderer's back.
+  getExploredMask(): Uint8Array {
+    return this.exploredMask.slice();
+  }
+
+  isExploredMapCell(col: number, row: number): boolean {
+    return isMapCellRevealed(this.exploredMask, col, row);
+  }
+
+  exploredBoundsInRect(c0: number, r0: number, c1: number, r1: number): ExploredBounds | null {
+    return maskExploredBoundsInRect(this.exploredMask, c0, r0, c1, r1);
+  }
+
+  private playerMapCell(): { col: number; row: number } {
+    return {
+      col: clamp(Math.floor(this.player.x), 0, WORLD_W - 1),
+      row: clamp(Math.floor(WORLD_H - (this.player.y + 0.45)), 0, WORLD_H - 1),
+    };
+  }
+
+  // Lights the tiles around the player. It only checks again when the player enters a new map cell.
+  private revealAtPlayer(force = false): void {
+    const { col, row } = this.playerMapCell();
+    if (!force && col === this.lastRevealCol && row === this.lastRevealRow) return;
+    this.lastRevealCol = col;
+    this.lastRevealRow = row;
+    if (revealMaskCircle(this.exploredMask, col, row, REVEAL_RADIUS)) this.explorationVersion++;
+  }
+
+  // Loads saved exploration, or seeds the starting camp (and the current spot for older saves)
+  // when the save has no exploration record yet.
+  private initExploration(): void {
+    const saved = decodeExplored(this.state.explored);
+    this.exploredMask = saved ?? createExploredMask();
+    if (!saved) {
+      const spawnCol = clamp(Math.floor(SPAWN_X), 0, WORLD_W - 1);
+      const spawnRow = clamp(Math.floor(WORLD_H - (SPAWN_Y + 0.45)), 0, WORLD_H - 1);
+      revealMaskCircle(this.exploredMask, spawnCol, spawnRow, REVEAL_RADIUS);
+    }
+    this.explorationVersion++;
+    this.lastRevealCol = -1;
+    this.lastRevealRow = -1;
+  }
+
+  // World Map: freezes the action like the inventory, with panic-guard during a boss fight.
+  openMap(): void {
+    if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
+    if (this.bossFightActive) {
+      this.audio.sfx('click');
+      this.ui.toast('No time to read the map — finish the fight first!', 'danger', 2200);
+      return;
+    }
+    this.mode = 'map';
+    this.audio.unlock();
+    this.audio.sfx('open');
+    this.ui.openMap();
+    this.input.reset();
+  }
+
+  closeMap(): void {
+    if (this.mode !== 'map') return;
+    this.mode = 'playing';
+    this.ui.closeMap();
+    this.audio.sfx('close');
+    this.input.reset();
+  }
+
   openWorkshop(tab: WorkshopTab = 'refine', item: 'sword' | 'pickaxe' = 'sword'): void {
     if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
     if (this.bossFightActive) {
@@ -2939,6 +3053,8 @@ export class Game {
     }
     this.mode = 'inventory';
     this.storageDirty = false;
+    this.cursor = null;
+    this.cursorOrigin = null;
     this.audio.unlock();
     this.audio.sfx('open');
     this.ui.openStorage({ kind: 'bag', key: -1, note: '', tone: '' });
@@ -2953,6 +3069,8 @@ export class Game {
     this.mode = 'chest';
     this.storageChestKey = key;
     this.storageDirty = false;
+    this.cursor = null;
+    this.cursorOrigin = null;
     this.audio.unlock();
     this.audio.sfx('chest');
     this.ui.openStorage({ kind: 'chest', key, note: '', tone: '' });
@@ -2961,12 +3079,13 @@ export class Game {
 
   closeStorage(): void {
     if (this.mode !== 'inventory' && this.mode !== 'chest') return;
+    // A stack still held by the cursor goes back to its origin, then the pack/chest, before closing.
+    this.returnCursor();
     this.mode = 'playing';
     this.storageChestKey = -1;
     this.ui.closeStorage();
     this.audio.sfx('close');
-    // Items taken from the chest can join the hotbar, and stored items leave it, before the save.
-    this.syncHotbar();
+    this.syncHeldVisual();
     if (this.storageDirty) {
       this.storageDirty = false;
       this.saveGame(false);
@@ -2974,248 +3093,316 @@ export class Game {
     this.input.reset();
   }
 
-  storageBagToChest(key: ItemKey, limit?: number, slotIndex?: number): StorageNote {
-    const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
-    if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
-    const res = this.state.resources;
-    const have = res[key];
-    if (have <= 0) return { text: 'Nothing to store.', tone: 'fail' };
-    const want = limit === undefined ? have : Math.min(have, Math.max(1, Math.round(limit)));
-    // A drop on one chest slot fills that slot first; anything left over goes wherever it fits.
-    let moved = slotIndex === undefined ? 0 : chestAddToSlot(chest.slots, slotIndex, key, want);
-    if (moved < want) moved += chestAdd(chest.slots, key, want - moved);
-    if (moved <= 0) {
-      this.audio.sfx('click');
-      return { text: 'The chest is full.', tone: 'fail' };
-    }
-    res[key] -= moved;
-    this.storageDirty = true;
-    this.audio.sfx('place');
-    return { text: `Stored ${moved} ${ITEM_DEFS[key].name} in the chest.`, tone: 'ok' };
-  }
-
-  // Puts the stack of `key` that a chest transfer just added to the backpack into a chosen backpack slot.
-  private placeNewBagStack(key: ItemKey, targetSlot: number, beforeCount: number): void {
-    const res = this.state.resources;
-    if (res[key] <= beforeCount) return;
-    const view = bagSlots(res, this.bagCapacity(), this.state.bagLayout);
-    const stacksBefore = beforeCount > 0 ? Math.ceil(beforeCount / STACK_MAX) : 0;
-    let seen = 0;
-    let from = -1;
-    for (let i = 0; i < view.length; i++) {
-      if (view[i]?.key === key) {
-        seen++;
-        if (seen === stacksBefore + 1) from = i;
-      }
-    }
-    const to = Math.max(0, Math.round(targetSlot));
-    if (from < 0 || from === to) return;
-    const next: (ItemKey | null)[] = view.map((s) => (s ? s.key : null));
-    while (next.length <= to) next.push(null);
-    next[from] = next[to];
-    next[to] = key;
-    while (next.length > 0 && next[next.length - 1] === null) next.pop();
-    this.state.bagLayout = next;
-  }
-
-  storageChestToBag(slot: number, bagSlot?: number): StorageNote {
-    const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
-    if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
-    const stack = chest.slots[slot];
-    if (!stack || stack.count <= 0) return { text: 'That slot is empty.', tone: 'fail' };
-    const def = ITEM_DEFS[stack.key];
-    const total = stack.count;
-    const beforeCount = this.state.resources[stack.key];
-    const added = this.addItem(stack.key, total);
-    if (added <= 0) {
-      this.audio.sfx('click');
-      return { text: `Backpack full — no room for ${def.name}. Store something first or craft a Leather Satchel.`, tone: 'fail' };
-    }
-    stack.count -= added;
-    if (stack.count <= 0) chest.slots[slot] = null;
-    if (bagSlot !== undefined) this.placeNewBagStack(stack.key, bagSlot, beforeCount);
-    this.storageDirty = true;
-    this.audio.sfx('pickup');
-    return {
-      text: added < total
-        ? `Took ${added} ${def.name} (backpack full — ${total - added} left in the chest).`
-        : `Took ${added} ${def.name}.`,
-      tone: 'ok',
-    };
-  }
-
-  storageDepositAll(): StorageNote {
-    const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
-    if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
-    const res = this.state.resources;
-    let movedAny = 0;
-    let left = 0;
-    for (const key of ITEM_ORDER) {
-      const have = res[key];
-      if (have <= 0) continue;
-      const moved = chestAdd(chest.slots, key, have);
-      if (moved > 0) { res[key] -= moved; movedAny += moved; }
-      left += have - moved;
-    }
-    if (movedAny === 0) {
-      this.audio.sfx('click');
-      return { text: left > 0 ? 'The chest is full — nothing more fits.' : 'Your backpack has nothing to store.', tone: 'fail' };
-    }
-    this.storageDirty = true;
-    this.audio.sfx('place');
-    return {
-      text: left > 0 ? `Stored ${movedAny} items; ${left} stayed in your pack (chest full).` : `Stored all ${movedAny} items in the chest.`,
-      tone: 'ok',
-    };
-  }
-
-  storageTakeAll(): StorageNote {
-    const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
-    if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
-    let movedAny = 0;
-    let left = 0;
-    for (let i = 0; i < chest.slots.length; i++) {
-      const stack = chest.slots[i];
-      if (!stack) continue;
-      const added = this.addItem(stack.key, stack.count);
-      if (added > 0) { stack.count -= added; movedAny += added; }
-      if (stack.count <= 0) chest.slots[i] = null;
-      else left += stack.count;
-    }
-    if (movedAny === 0) {
-      this.audio.sfx('click');
-      return { text: left > 0 ? 'Backpack full — nothing can be taken out.' : 'The chest is empty.', tone: 'fail' };
-    }
-    this.storageDirty = true;
-    this.audio.sfx('pickup');
-    return {
-      text: left > 0 ? `Took ${movedAny} items; ${left} stayed in the chest (backpack full).` : `Took all ${movedAny} items from the chest.`,
-      tone: 'ok',
-    };
-  }
-
-  // ---------- Moving items in the backpack & hotbar overlay ----------
-
-  private hotbarEntryName(slot: HotbarSlot): string {
-    if (slot === 'pickaxe') return 'Astral Pickaxe';
-    if (slot === 'sword') return 'Astral Greatsword';
-    const resKey = HOTBAR_RESOURCE[slot];
-    return resKey ? ITEM_DEFS[resKey].name : slot;
-  }
+  // ---------- Cursor-held stacks, quick transfer and sorting ----------
 
   private storageOpen(): boolean {
     return this.mode === 'inventory' || this.mode === 'chest';
   }
 
-  private afterHotbarChange(): void {
-    this.ensureSelectedSlot();
+  private openStorageChest(): ChestSave | undefined {
+    return this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
+  }
+
+  private markStorageDirty(): void {
+    syncInventoryResources(this.state);
     this.syncHeldVisual();
     this.storageDirty = true;
-    this.hotPrevCounts = this.snapshotHotCounts();
   }
 
-  // Puts a backpack stack in a hotbar position. The stack moves from its old hotbar position if it
-  // had one; a different item in the target position returns to the backpack (swap if it came from the hotbar).
-  storageBagToHotbar(key: ItemKey, position: number): StorageNote {
-    if (!this.storageOpen()) return { text: 'Open your backpack to move items.', tone: 'fail' };
-    const slot = RESOURCE_HOTBAR[key];
-    if (!slot) return { text: `${ITEM_DEFS[key].name} cannot go on the hotbar.`, tone: 'fail' };
-    if (this.state.resources[key] <= 0) return { text: 'None left in the backpack.', tone: 'fail' };
-    const hb = this.state.hotbar;
-    const to = clamp(Math.round(position), 0, HOTBAR_SIZE - 1);
-    const from = hb.indexOf(slot);
-    if (from === to) return { text: `${ITEM_DEFS[key].name} is already in hotbar slot ${hotbarKeyLabel(to)}.`, tone: '' };
-    const existing = hb[to];
-    // A tool position never takes another item: the pickaxe and sword always stay on the hotbar.
-    if (existing && HOTBAR_TOOLS.includes(existing)) {
-      this.audio.sfx('click');
-      return { text: `${this.hotbarEntryName(existing)} must stay on the hotbar.`, tone: 'fail' };
+  // Returns the cursor stack to its origin slot when possible, otherwise merges it into the pack,
+  // hotbar or open chest. No item can be lost by closing the inventory while carrying a stack.
+  returnCursor(): void {
+    const cur = this.cursor;
+    if (!cur || cur.count <= 0) {
+      this.cursor = null;
+      this.cursorOrigin = null;
+      return;
     }
-    hb[to] = slot;
-    if (from >= 0) hb[from] = existing;
-    this.afterHotbarChange();
-    this.audio.sfx('place');
-    if (from >= 0 && existing) return { text: `Swapped ${ITEM_DEFS[key].name} and ${this.hotbarEntryName(existing)}.`, tone: 'ok' };
-    if (from >= 0) return { text: `Moved ${ITEM_DEFS[key].name} to hotbar slot ${hotbarKeyLabel(to)}.`, tone: 'ok' };
-    if (existing) return { text: `Put ${ITEM_DEFS[key].name} in hotbar slot ${hotbarKeyLabel(to)}; ${this.hotbarEntryName(existing)} returned to the backpack.`, tone: 'ok' };
-    return { text: `Put ${ITEM_DEFS[key].name} in hotbar slot ${hotbarKeyLabel(to)}.`, tone: 'ok' };
-  }
-
-  // Takes a hotbar item off the hotbar; it stays in the backpack. Tools cannot be removed.
-  storageHotbarToBag(position: number): StorageNote {
-    if (!this.storageOpen()) return { text: 'Open your backpack to move items.', tone: 'fail' };
-    const i = clamp(Math.round(position), 0, HOTBAR_SIZE - 1);
-    const slot = this.state.hotbar[i];
-    if (!slot) return { text: 'That hotbar position is empty.', tone: '' };
-    if (HOTBAR_TOOLS.includes(slot)) {
-      this.audio.sfx('click');
-      return { text: `${this.hotbarEntryName(slot)} must stay on the hotbar.`, tone: 'fail' };
+    const max = stackMaxFor(cur.key);
+    const origin = this.cursorOrigin;
+    const finish = (): void => {
+      if (this.cursor && this.cursor.count <= 0) {
+        this.cursor = null;
+        this.cursorOrigin = null;
+      }
+      this.markStorageDirty();
+    };
+    if (origin && origin.kind !== 'chest') {
+      const target = origin.kind === 'hotbar' ? this.state.hotbar : this.state.pack;
+      const at = target[origin.index] ?? null;
+      const locked = origin.kind === 'pack' && origin.index >= this.bagCapacity() && !at;
+      if (!locked) {
+        if (!at) {
+          target[origin.index] = { key: cur.key, count: cur.count };
+          cur.count = 0;
+          finish();
+          return;
+        }
+        if (at.key === cur.key && at.count < max) {
+          const move = Math.min(max - at.count, cur.count);
+          at.count += move;
+          cur.count -= move;
+          if (cur.count <= 0) { finish(); return; }
+        }
+      }
     }
-    this.state.hotbar[i] = null;
-    this.afterHotbarChange();
-    this.audio.sfx('place');
-    return { text: `Returned ${this.hotbarEntryName(slot)} to the backpack.`, tone: 'ok' };
+    if (origin?.kind === 'chest') {
+      const chest = this.openStorageChest();
+      const at = chest?.slots[origin.index] ?? null;
+      if (chest && !at) {
+        chest.slots[origin.index] = { key: cur.key, count: cur.count };
+        cur.count = 0;
+        finish();
+        return;
+      }
+      if (chest && at && at.key === cur.key && at.count < max) {
+        const move = Math.min(max - at.count, cur.count);
+        at.count += move;
+        cur.count -= move;
+        if (cur.count <= 0) { finish(); return; }
+      }
+    }
+    const added = invAdd(this.state.hotbar, this.state.pack, this.bagCapacity(), cur.key, cur.count, true);
+    cur.count -= added;
+    if (cur.count > 0) {
+      const chest = this.openStorageChest();
+      if (chest) cur.count -= chestAdd(chest.slots, cur.key, cur.count);
+    }
+    if (cur.count <= 0) finish();
+    else this.markStorageDirty();
   }
 
-  // Swaps two hotbar positions (an empty target moves the item there).
-  storageHotbarSwap(from: number, to: number): StorageNote {
-    if (!this.storageOpen()) return { text: 'Open your backpack to move items.', tone: 'fail' };
-    const a = clamp(Math.round(from), 0, HOTBAR_SIZE - 1);
-    const b = clamp(Math.round(to), 0, HOTBAR_SIZE - 1);
-    if (a === b) return { text: '', tone: '' };
-    const hb = this.state.hotbar;
-    const slotA = hb[a];
-    if (!slotA) return { text: 'That hotbar position is empty.', tone: '' };
-    const slotB = hb[b];
-    hb[a] = slotB;
-    hb[b] = slotA;
-    this.afterHotbarChange();
-    this.audio.sfx('place');
-    if (!slotB) return { text: `Moved ${this.hotbarEntryName(slotA)} to hotbar slot ${hotbarKeyLabel(b)}.`, tone: 'ok' };
-    return { text: `Swapped ${this.hotbarEntryName(slotA)} and ${this.hotbarEntryName(slotB)}.`, tone: 'ok' };
+  // Moves a whole stack from the open chest into the carried inventory. Tools go to the first empty
+  // hotbar slot when possible so the pickaxe and sword return to their quick-access places.
+  private addFromChest(key: InvKey, count: number): number {
+    if (isToolKey(key)) {
+      const free = this.state.hotbar.indexOf(null);
+      if (free >= 0) {
+        const take = Math.min(stackMaxFor(key), count);
+        this.state.hotbar[free] = { key, count: take };
+        return take;
+      }
+    }
+    return invAdd(this.state.hotbar, this.state.pack, this.bagCapacity(), key, count, false);
   }
 
-  // Moves a backpack stack to any backpack position: it swaps with a stack there, or leaves a gap
-  // behind when dropped on an empty position. Same-item stacks move one at a time.
-  storageMoveBagStack(fromSlot: number, toSlot: number): StorageNote {
-    if (!this.storageOpen()) return { text: 'Open your backpack to move items.', tone: 'fail' };
-    const res = this.state.resources;
-    const current = bagSlots(res, this.bagCapacity(), this.state.bagLayout);
-    const a = clamp(Math.round(fromSlot), 0, current.length - 1);
-    const stackA = current[a];
-    if (!stackA) return { text: 'That stack is gone.', tone: '' };
-    const b = Math.max(0, Math.round(toSlot));
-    if (a === b) return { text: '', tone: '' };
-    const stackB = current[b] ?? null;
-    if (stackB && stackB.key === stackA.key) return { text: '', tone: '' };
-    const next: (ItemKey | null)[] = current.map((s) => (s ? s.key : null));
-    while (next.length <= b) next.push(null);
-    next[a] = next[b];
-    next[b] = stackA.key;
-    while (next.length > 0 && next[next.length - 1] === null) next.pop();
-    this.state.bagLayout = next;
-    this.storageDirty = true;
-    this.audio.sfx('place');
-    if (!stackB) return { text: `Moved ${ITEM_DEFS[stackA.key].name} to backpack slot ${b + 1}.`, tone: 'ok' };
-    return { text: `Swapped ${ITEM_DEFS[stackA.key].name} and ${ITEM_DEFS[stackB.key].name}.`, tone: 'ok' };
+  private slotStackAt(kind: SlotKind, index: number): InvStack | null {
+    if (kind === 'hotbar') return this.state.hotbar[index] ?? null;
+    if (kind === 'pack') return this.state.pack[index] ?? null;
+    return this.openStorageChest()?.slots[index] ?? null;
   }
 
-  // Swaps two chest slots (an empty target moves the stack there).
-  storageSwapChestSlots(from: number, to: number): StorageNote {
-    const chest = this.mode === 'chest' ? findChest(this.state.chests, this.storageChestKey) : undefined;
+  // Terraria-style slot click:
+  //  - left click picks up / places / swaps / merges a whole stack
+  //  - right click picks up half, or places one item
+  //  - Shift-click moves a whole stack between the open chest and the inventory
+  invSlotClick(kind: SlotKind, index: number, opts: { right?: boolean; shift?: boolean } = {}): StorageNote {
+    if (!this.storageOpen()) return { text: 'Open your inventory to move items.', tone: 'fail' };
+    const idx = Math.round(index);
+    if (kind === 'hotbar') {
+      if (idx < 0 || idx >= HOTBAR_SIZE) return { text: '', tone: '' };
+    } else if (kind === 'pack') {
+      if (idx < 0 || idx >= PACK_MAX) return { text: '', tone: '' };
+    } else {
+      if (this.mode !== 'chest') return { text: 'Open a chest first.', tone: 'fail' };
+      if (idx < 0 || idx >= CHEST_SLOTS) return { text: '', tone: '' };
+    }
+    const chest = this.openStorageChest();
+    if (kind === 'chest' && !chest) return { text: 'This chest is no longer open.', tone: 'fail' };
+    const slots = kind === 'hotbar' ? this.state.hotbar : kind === 'pack' ? this.state.pack : chest!.slots;
+    const slot = slots[idx] ?? null;
+    const cur = this.cursor;
+    const cap = this.bagCapacity();
+
+    // Locked pack slots beyond the current capacity are visible but cannot be used (overflow occupied ones stay usable).
+    if (kind === 'pack' && idx >= cap && !slot) {
+      this.audio.sfx('click');
+      return { text: `Pack slot locked (${idx + 1} of ${PACK_MAX}). Craft a Leather Satchel (+10) and an Aether-Weave Backpack (+20) at the Forge → Provisions.`, tone: 'fail' };
+    }
+
+    // Shift-click quick transfer with an open chest.
+    if (opts.shift && !cur) {
+      if (!slot) return { text: '', tone: '' };
+      const name = invKeyName(slot.key);
+      if (kind === 'chest') {
+        const added = this.addFromChest(slot.key, slot.count);
+        if (added <= 0) {
+          this.audio.sfx('click');
+          return { text: `No room for ${name} in your inventory.`, tone: 'fail' };
+        }
+        const total = slot.count;
+        slot.count -= added;
+        if (slot.count <= 0) slots[idx] = null;
+        this.markStorageDirty();
+        this.audio.sfx('pickup');
+        return { text: added < total ? `Took ${added} ${name}; the rest stays in the chest (inventory full).` : `Took ${added} ${name}.`, tone: 'ok' };
+      }
+      if (!chest) return { text: 'Open a Storage Chest to quick-transfer items.', tone: '' };
+      const moved = chestAdd(chest.slots, slot.key, slot.count);
+      if (moved <= 0) {
+        this.audio.sfx('click');
+        return { text: `The chest is full — ${name} stays in your inventory.`, tone: 'fail' };
+      }
+      const total = slot.count;
+      slot.count -= moved;
+      if (slot.count <= 0) slots[idx] = null;
+      this.markStorageDirty();
+      this.audio.sfx('place');
+      return { text: moved < total ? `Stored ${moved} ${name}; the rest stays in your inventory (chest full).` : `Stored ${moved} ${name} in the chest.`, tone: 'ok' };
+    }
+
+    // Cursor is empty: pick up a stack (or half on right-click).
+    if (!cur) {
+      if (!slot) return { text: '', tone: '' };
+      const take = opts.right ? Math.ceil(slot.count / 2) : slot.count;
+      slots[idx] = slot.count - take > 0 ? { key: slot.key, count: slot.count - take } : null;
+      this.cursor = { key: slot.key, count: take };
+      this.cursorOrigin = { kind, index: idx };
+      this.markStorageDirty();
+      this.audio.sfx('click');
+      return { text: '', tone: '' };
+    }
+
+    // Cursor holds a stack, right-click: place exactly one item.
+    if (opts.right) {
+      if (slot && slot.key !== cur.key) return { text: '', tone: '' };
+      const max = stackMaxFor(cur.key);
+      if (slot && slot.count >= max) return { text: '', tone: '' };
+      if (!slot) slots[idx] = { key: cur.key, count: 1 };
+      else slot.count += 1;
+      cur.count -= 1;
+      if (cur.count <= 0) {
+        this.cursor = null;
+        this.cursorOrigin = null;
+      }
+      this.markStorageDirty();
+      this.audio.sfx('place');
+      return { text: '', tone: '' };
+    }
+
+    // Cursor holds a stack, left-click: place on empty, merge into a partial stack, or swap.
+    const name = invKeyName(cur.key);
+    if (!slot) {
+      slots[idx] = { key: cur.key, count: cur.count };
+      this.cursor = null;
+      this.cursorOrigin = null;
+      this.markStorageDirty();
+      this.audio.sfx('place');
+      return { text: `Placed ${cur.count} ${name}.`, tone: 'ok' };
+    }
+    const max = stackMaxFor(slot.key);
+    if (slot.key === cur.key && slot.count < max) {
+      const move = Math.min(max - slot.count, cur.count);
+      slot.count += move;
+      cur.count -= move;
+      if (cur.count <= 0) {
+        this.cursor = null;
+        this.cursorOrigin = null;
+      }
+      this.markStorageDirty();
+      this.audio.sfx('place');
+      return { text: '', tone: '' };
+    }
+    if (slot.key === cur.key) return { text: '', tone: '' };
+    const old = slot;
+    slots[idx] = { key: cur.key, count: cur.count };
+    this.cursor = old;
+    this.cursorOrigin = { kind, index: idx };
+    this.markStorageDirty();
+    this.audio.sfx('place');
+    return { text: `Swapped ${name} and ${invKeyName(old.key)}.`, tone: 'ok' };
+  }
+
+  // Moves every carried stack (pack first, then hotbar) into the open chest as far as it fits.
+  storageDepositAll(): StorageNote {
+    const chest = this.openStorageChest();
     if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
-    const a = clamp(Math.round(from), 0, chest.slots.length - 1);
-    const b = clamp(Math.round(to), 0, chest.slots.length - 1);
-    if (a === b) return { text: '', tone: '' };
-    const stackA = chest.slots[a];
-    if (!stackA) return { text: 'That slot is empty.', tone: '' };
-    const stackB = chest.slots[b];
-    chest.slots[a] = stackB;
-    chest.slots[b] = stackA;
-    this.storageDirty = true;
+    if (this.cursor) this.returnCursor();
+    let movedAny = 0;
+    let left = 0;
+    for (const arr of [this.state.pack, this.state.hotbar]) {
+      for (let i = 0; i < arr.length; i++) {
+        const stack = arr[i];
+        if (!stack) continue;
+        const moved = chestAdd(chest.slots, stack.key, stack.count);
+        if (moved > 0) {
+          stack.count -= moved;
+          movedAny += moved;
+          if (stack.count <= 0) arr[i] = null;
+        }
+        if (stack.count > 0) left += stack.count;
+      }
+    }
+    if (movedAny === 0) {
+      this.audio.sfx('click');
+      return { text: left > 0 ? 'The chest is full — nothing more fits.' : 'Your inventory has nothing to store.', tone: 'fail' };
+    }
+    this.markStorageDirty();
     this.audio.sfx('place');
-    if (!stackB) return { text: `Moved ${ITEM_DEFS[stackA.key].name} to chest slot ${b + 1}.`, tone: 'ok' };
-    return { text: `Swapped ${ITEM_DEFS[stackA.key].name} and ${ITEM_DEFS[stackB.key].name} in the chest.`, tone: 'ok' };
+    return {
+      text: left > 0 ? `Stored ${movedAny} items; ${left} stayed in your inventory (chest full).` : `Stored all ${movedAny} items in the chest.`,
+      tone: 'ok',
+    };
+  }
+
+  // Takes as many stacks from the open chest as the carried inventory can hold.
+  storageTakeAll(): StorageNote {
+    const chest = this.openStorageChest();
+    if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
+    const cap = this.bagCapacity();
+    let movedAny = 0;
+    let left = 0;
+    for (let i = 0; i < chest.slots.length; i++) {
+      const stack = chest.slots[i];
+      if (!stack) continue;
+      const added = this.addFromChest(stack.key, stack.count);
+      if (added > 0) {
+        stack.count -= added;
+        movedAny += added;
+      }
+      if (stack.count <= 0) chest.slots[i] = null;
+      else left += stack.count;
+    }
+    if (movedAny === 0) {
+      this.audio.sfx('click');
+      return { text: left > 0 ? 'Inventory full — nothing can be taken out.' : 'The chest is empty.', tone: 'fail' };
+    }
+    this.markStorageDirty();
+    this.audio.sfx('pickup');
+    return {
+      text: left > 0 ? `Took ${movedAny} items; ${left} stayed in the chest (inventory full).` : `Took all ${movedAny} items from the chest.`,
+      tone: 'ok',
+    };
+  }
+
+  // Sorts the unlocked pack (tools first, then materials and supplies); the hotbar stays untouched.
+  sortPack(): StorageNote {
+    if (!this.storageOpen()) return { text: 'Open your inventory to sort it.', tone: 'fail' };
+    if (this.cursor) this.returnCursor();
+    const cap = this.bagCapacity();
+    const overflow = this.state.pack.slice(cap);
+    const sorted = sortSlots(this.state.pack, cap).concat(overflow);
+    while (sorted.length < PACK_MAX) sorted.push(null);
+    this.state.pack = sorted.slice(0, PACK_MAX);
+    this.markStorageDirty();
+    this.audio.sfx('place');
+    return { text: 'Sorted pack (tools first, then materials and supplies). The hotbar is unchanged.', tone: 'ok' };
+  }
+
+  // Sorts the open chest by the same order as the pack.
+  sortChest(): StorageNote {
+    const chest = this.openStorageChest();
+    if (!chest) return { text: 'This chest is no longer open.', tone: 'fail' };
+    chest.slots = sortSlots(chest.slots, CHEST_SLOTS);
+    if (this.cursor) this.cursorOrigin = null;
+    this.markStorageDirty();
+    this.audio.sfx('place');
+    return { text: 'Sorted chest.', tone: 'ok' };
+  }
+
+  // Reads the slot under the cursor; used by the UI for hover info and drag-out.
+  slotAt(kind: SlotKind, index: number): InvStack | null {
+    return this.slotStackAt(kind, index);
   }
 
   get openChestKey(): number {
@@ -3262,6 +3449,9 @@ export class Game {
         break;
       case 'close-help':
         this.closeHelp();
+        break;
+      case 'close-map':
+        this.closeMap();
         break;
       case 'victory-continue':
         this.continueAfterVictory();
@@ -3378,9 +3568,10 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you still need ${lack.join(', ')}.` };
     }
-    res.gears -= RECIPE.gears;
-    res.wood -= RECIPE.wood;
-    res.fallenStars -= RECIPE.fallenStars;
+    if (!this.inventoryTx([['gears', RECIPE.gears], ['wood', RECIPE.wood], ['fallenStars', RECIPE.fallenStars]])) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Not enough materials to forge the Awakening.' };
+    }
     state.hasAwakening = true;
     this.audio.sfx('craft');
     window.setTimeout(() => { if (this.audio.ready) this.audio.sfx('star'); }, 180);
@@ -3391,33 +3582,35 @@ export class Game {
   }
 
   craftPlanks(): WorkshopResult {
-    const res = this.state.resources;
-    if (res.wood < 4) {
+    if (this.state.resources.wood < 4) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'Not enough wood. Felling a single tree yields plenty.' };
     }
-    res.wood -= 4;
-    res.planks += 8;
+    if (!this.inventoryTx([['wood', 4]], [['planks', 8]])) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Inventory full — store something in a chest before crafting planks.' };
+    }
     this.audio.sfx('craft');
     this.workshopDirty = true;
     this.saveGame(false);
     this.workshopDirty = false;
-    return { tone: 'success', text: 'Crafted 8 Wooden Platforms. Right-click to place them.' };
+    return { tone: 'success', text: 'Crafted 8 Wooden Platforms. Put them on the hotbar, select them and right-click to place.' };
   }
 
   craftCampfire(): WorkshopResult {
-    const res = this.state.resources;
-    if (res.wood < 3) {
+    if (this.state.resources.wood < 3) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'Not enough wood. Felling a single tree yields plenty.' };
     }
-    res.wood -= 3;
-    res.campfires += 1;
+    if (!this.inventoryTx([['wood', 3]], [['campfires', 1]])) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Inventory full — store something in a chest before crafting a campfire.' };
+    }
     this.audio.sfx('craft');
     this.workshopDirty = true;
     this.saveGame(false);
     this.workshopDirty = false;
-    return { tone: 'success', text: 'Crafted a Campfire. Place it with right-click, then press E to rest.' };
+    return { tone: 'success', text: 'Crafted a Campfire. Put it on the hotbar, right-click to place it, then press E to rest.' };
   }
 
   // Forges a permanent relic from the new ores. Each relic is owned once; its bonus is always active.
@@ -3439,8 +3632,11 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you need ${lack.join(', ')}.` };
     }
+    if (!this.inventoryTx(def.cost)) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Not enough materials to forge this relic.' };
+    }
     res.gold -= def.gold;
-    for (const [key, need] of def.cost) res[key] -= need;
     state.relics.push(id);
     this.audio.sfx('craft');
     window.setTimeout(() => { if (this.audio.ready) this.audio.sfx('upgradeSuccess'); }, 180);
@@ -3464,16 +3660,11 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough ingredients — you need ${lack.join(', ')}.` };
     }
-    // Simulate the exchange first: some ingredients may free the stack the meal needs.
-    const sim = { ...res };
-    for (const [key, need] of recipe.cost) sim[key] -= need;
-    sim[id] += 1;
-    if (bagSlotsUsed(sim) > this.bagCapacity()) {
+    // The transaction checks ingredients and space together, so ingredients that free the last slot count.
+    if (!this.inventoryTx(recipe.cost, [[id, 1]])) {
       this.audio.sfx('upgradeFail');
-      return { tone: 'fail', text: 'Backpack full — store something in a chest before cooking.' };
+      return { tone: 'fail', text: 'Inventory full — store something in a chest before cooking.' };
     }
-    for (const [key, need] of recipe.cost) res[key] -= need;
-    res[id] += 1;
     this.audio.sfx('cook');
     const verb = recipe.kind === 'cook' ? 'Cooked' : 'Brewed';
     this.workshopDirty = true;
@@ -3510,26 +3701,23 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you need ${lack.join(', ')}.` };
     }
-    const sim = { ...res };
-    sim.gold -= recipe.gold;
-    for (const [key, need] of recipe.cost) sim[key] -= need;
     if (id === 'chest') {
-      sim.chests += 1;
-      if (bagSlotsUsed(sim) > this.bagCapacity()) {
+      if (!this.inventoryTx(recipe.cost, [['chests', 1]])) {
         this.audio.sfx('upgradeFail');
-        return { tone: 'fail', text: 'Backpack full — store something in a chest first.' };
+        return { tone: 'fail', text: 'Inventory full — store something in a chest before crafting a Storage Chest.' };
       }
+    } else if (!this.inventoryTx(recipe.cost)) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Not enough materials for this upgrade.' };
     }
     res.gold -= recipe.gold;
-    for (const [key, need] of recipe.cost) res[key] -= need;
     this.workshopDirty = true;
     if (id === 'chest') {
-      res.chests += 1;
       this.audio.sfx('craft');
       this.afterWorkshopChange();
       this.saveGame(false);
       this.workshopDirty = false;
-      return { tone: 'success', text: `<b>Storage Chest crafted</b> (×${res.chests}). It joins your hotbar: select it, right-click to place it, then press E to open it.` };
+      return { tone: 'success', text: `<b>Storage Chest crafted</b> (×${res.chests}). It joins your pack: open the inventory (I or Tab), put it on the hotbar, then right-click to place it and press E to open it.` };
     }
     if (id === 'satchel') {
       state.bag.satchel = true;
@@ -3537,14 +3725,14 @@ export class Game {
       this.afterWorkshopChange();
       this.saveGame(false);
       this.workshopDirty = false;
-      return { tone: 'gold', text: `<b>Leather Satchel crafted!</b> Your backpack now holds ${this.bagCapacity()} stacks (up from 20). Press I or Tab to open it.` };
+      return { tone: 'gold', text: `<b>Leather Satchel crafted!</b> Your pack now holds ${this.bagCapacity()} slots (up from 20), with 10 hotbar slots on top. Press I or Tab to open it.` };
     }
     state.bag.backpack = true;
     this.audio.sfx('craft');
     this.afterWorkshopChange();
     this.saveGame(false);
     this.workshopDirty = false;
-    return { tone: 'gold', text: `<b>Aether-Weave Backpack crafted!</b> Your backpack now holds ${this.bagCapacity()} stacks (up from 30). It will hold all the ore, herbs and dust you can carry.` };
+    return { tone: 'gold', text: `<b>Aether-Weave Backpack crafted!</b> Your pack now holds ${this.bagCapacity()} slots (up from 30), with 10 hotbar slots on top.` };
   }
 
   // ---------- Saving ----------
@@ -3562,6 +3750,7 @@ export class Game {
         };
       }
       state.tileDiff = Array.from(this.world.diff.entries()) as [number, number][];
+      state.explored = encodeExplored(this.exploredMask);
     }
     const ok = writeSave(state);
     if (ok) {

@@ -1,21 +1,28 @@
 import type {
-  Affix, BagState, ChestSave, HotbarSlot, ItemInstance, ItemKey, ItemStack, MasteryState, OrbCounts, OrbType, PickaxeStats,
-  RelicId, Resources, SaveData, StatKey, SwordStats, WorldFlags, PlayerSave, TombstoneSave,
+  Affix, BagState, ChestSave, InvStack, ItemInstance, ItemKey, MasteryState, OrbCounts, OrbType, PickaxeStats,
+  RelicId, Resources, SaveData, StatKey, SwordStats, WorldFlags, PlayerSave, TombstoneSave, ToolKey,
 } from '../core/types';
 import {
-  SAVE_VERSION, WORLD_H, PLAYER_MAX_Y, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR_TOOLS,
-  HOTBAR_RESOURCE, HOTBAR_SIZE, HOTBAR_SLOTS, createDefaultHotbar,
+  SAVE_VERSION, WORLD_H, PLAYER_MAX_Y, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR_SIZE,
   LEGACY_WORLD_W, LEGACY_WORLD_H,
 } from '../core/types';
 
 // Number of Fallen Stars in the world (one per starCols entry in world.ts).
 const MAX_STARS = 11;
-// Save version 2 (112 x 48 world) is migrated to version 3 (512 x 128 world) on load.
-const LEGACY_SAVE_VERSION = 2;
+// Save version 2 (112 x 48 world) is migrated to the current 512 x 128 world on load.
+const LEGACY_WORLD_VERSION = 2;
+// Versions 2 and 3 stored the hotbar as shortcuts and backpack stacks as a key layout; both migrate to slots.
+const LEGACY_INVENTORY_VERSION = 3;
 // Old bedrock rows (46-47) were dropped by the migration; old playable rows are 0-45.
 const LEGACY_MAX_ROW = 45;
-import { CHEST_SLOTS, ITEM_ORDER, STACK_MAX } from './storage';
+import {
+  BACKPACK_SLOTS, BASE_BAG_SLOTS, CHEST_SLOTS, ITEM_ORDER, SATCHEL_SLOTS, STACK_MAX,
+  isInvKey, isToolKey, stackMaxFor,
+} from './storage';
+import { PACK_MAX, emptySlots, invAdd, syncInventoryResources } from './inventory';
+import { sanitizeExplored } from './exploration';
 import { RELIC_IDS, relicBonuses } from './relics';
+import { DEFAULT_MAP_SEED, MAX_MAP_SEED } from '../world/mapgen';
 
 // Metin2-style refinement curve: cumulative bonus over +0.
 export const UPGRADE_BONUS = [0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.35, 0.45, 0.55, 0.80];
@@ -123,6 +130,13 @@ export function createDefaultOrbs(): OrbCounts {
   return { transmutation: 2, augmentation: 2, scouring: 1, exalted: 1 };
 }
 
+// Starting carried items. They are placed into real inventory slots by createDefaultSave and by
+// legacy saves that are missing item data; resources mirror the slot totals after sync.
+const STARTER_ITEMS: [ItemKey, number][] = [
+  ['dirt', 20], ['planks', 30], ['campfires', 2], ['chests', 1], ['soup', 2], ['glowherb', 2], ['embercap', 1],
+];
+
+// Gold and stones are wallet currencies; every other Resources count mirrors the inventory slots.
 export function createDefaultResources(): Resources {
   return {
     gold: 280,
@@ -130,11 +144,11 @@ export function createDefaultResources(): Resources {
     wood: 0,
     gears: 0,
     fallenStars: 0,
-    dirt: 20,
-    planks: 30,
-    campfires: 2,
-    chests: 1,
-    soup: 2,
+    dirt: 0,
+    planks: 0,
+    campfires: 0,
+    chests: 0,
+    soup: 0,
     stew: 0,
     flask: 0,
     elixir: 0,
@@ -142,8 +156,8 @@ export function createDefaultResources(): Resources {
     astralOre: 0,
     stoneBlocks: 0,
     cores: 0,
-    glowherb: 2,
-    embercap: 1,
+    glowherb: 0,
+    embercap: 0,
     aetherDust: 0,
     fireOre: 0,
     frostOre: 0,
@@ -157,6 +171,23 @@ export function createDefaultResources(): Resources {
   };
 }
 
+// Terraria-style starting layout: the hotbar holds the tools and quick items in fixed slots 1-0,
+// and the pack starts mostly empty with the herbs picked up into its bottom-right slots.
+function createStarterInventory(): { hotbar: (InvStack | null)[]; pack: (InvStack | null)[] } {
+  const hotbar = emptySlots(HOTBAR_SIZE);
+  const pack = emptySlots(PACK_MAX);
+  hotbar[0] = { key: 'pickaxe', count: 1 };
+  hotbar[1] = { key: 'sword', count: 1 };
+  hotbar[2] = { key: 'dirt', count: 20 };
+  hotbar[3] = { key: 'planks', count: 30 };
+  hotbar[4] = { key: 'campfires', count: 2 };
+  hotbar[5] = { key: 'chests', count: 1 };
+  hotbar[6] = { key: 'soup', count: 2 };
+  pack[18] = { key: 'embercap', count: 1 };
+  pack[19] = { key: 'glowherb', count: 2 };
+  return { hotbar, pack };
+}
+
 export function createDefaultBag(): BagState {
   return { satchel: false, backpack: false };
 }
@@ -165,10 +196,11 @@ export function createDefaultFlags(): WorldFlags {
   return { wardenDefeated: false, bloom: false, caveBossDefeated: false, desertKingDefeated: false, glassification: false };
 }
 
-export function createDefaultSave(): SaveData {
-  return {
+export function createDefaultSave(seed: number = DEFAULT_MAP_SEED): SaveData {
+  const inv = createStarterInventory();
+  const save: SaveData = {
     version: SAVE_VERSION,
-    seed: 20261222,
+    seed,
     sword: createDefaultSword(),
     pickaxe: createDefaultPickaxe(),
     orbs: createDefaultOrbs(),
@@ -180,16 +212,19 @@ export function createDefaultSave(): SaveData {
     hasAwakening: false,
     hasThrusters: false,
     collectedStars: [],
+    explored: '',
     tileDiff: [],
     enemiesKilled: 0,
     playTime: 0,
     selectedSlot: 1,
-    hotbar: createDefaultHotbar(),
-    bagLayout: [],
+    hotbar: inv.hotbar,
+    pack: inv.pack,
     tombstone: null,
     bag: createDefaultBag(),
     chests: [],
   };
+  syncInventoryResources(save);
+  return save;
 }
 
 export function sumAffix(item: ItemInstance, stat: StatKey): number {
@@ -420,7 +455,8 @@ function migrateCellKey(key: number): number | null {
   return row * WORLD_W + col;
 }
 
-// Keeps only valid chest stores: in-bounds cell keys, unique chests, 16 slots, each a stack of 1..99.
+// Keeps only valid chest stores: in-bounds cell keys, unique chests, 24 slots, each a valid stack.
+// Chests may hold tools as well as materials now that tools are real inventory items.
 function cleanChests(raw: unknown, legacy: boolean): ChestSave[] {
   if (!Array.isArray(raw)) return [];
   const out: ChestSave[] = [];
@@ -440,50 +476,125 @@ function cleanChests(raw: unknown, legacy: boolean): ChestSave[] {
     if (newKey < 0 || newKey >= cellLimit || seen.has(newKey)) continue;
     seen.add(newKey);
     const rawSlots = Array.isArray(entry.slots) ? entry.slots : [];
-    const slots: (ItemStack | null)[] = [];
+    const slots: (InvStack | null)[] = [];
     for (let i = 0; i < CHEST_SLOTS; i++) {
       const s = rawSlots[i];
-      if (!isRecord(s) || typeof s.key !== 'string' || !ITEM_ORDER.includes(s.key as ItemKey)) {
+      if (!isRecord(s) || typeof s.key !== 'string' || !isInvKey(s.key)) {
         slots.push(null);
         continue;
       }
+      if (isToolKey(s.key)) {
+        slots.push({ key: s.key, count: 1 });
+        continue;
+      }
       const count = cleanInt(s.count, 0, 0, STACK_MAX);
-      slots.push(count > 0 ? { key: s.key as ItemKey, count } : null);
+      slots.push(count > 0 ? { key: s.key, count } : null);
     }
     out.push({ key: newKey, slots });
   }
   return out;
 }
 
-// Rebuilds the 10 hotbar positions from a save: only known entries, no duplicates, no empty item
-// stacks, and both tools always present. Saves without a hotbar keep items at the old fixed slots.
-function cleanHotbar(raw: unknown, resources: Resources, legacyOrder: boolean): (HotbarSlot | null)[] {
-  const out: (HotbarSlot | null)[] = new Array(HOTBAR_SIZE).fill(null);
-  const seen = new Set<HotbarSlot>();
-  const place = (value: unknown, index: number): void => {
-    if (index < 0 || index >= HOTBAR_SIZE || typeof value !== 'string') return;
-    const slot = value as HotbarSlot;
-    if (!HOTBAR_SLOTS.includes(slot) || seen.has(slot)) return;
-    const resKey = HOTBAR_RESOURCE[slot];
-    if (resKey && resources[resKey] <= 0) return;
-    seen.add(slot);
-    out[index] = slot;
-  };
-  if (legacyOrder) {
-    for (let i = 0; i < HOTBAR_SIZE; i++) place(HOTBAR_SLOTS[i], i);
-  } else {
-    const list = Array.isArray(raw) ? raw : [];
-    for (let i = 0; i < HOTBAR_SIZE; i++) place(list[i], i);
+// ---------- Inventory slot normalization & legacy migration ----------
+
+const LEGACY_HOTBAR_SLOTS = ['pickaxe', 'sword', 'dirt', 'plank', 'campfire', 'chest', 'soup', 'stew', 'flask', 'elixir'] as const;
+const LEGACY_HOTBAR_RESOURCE: Record<string, ItemKey> = {
+  dirt: 'dirt', plank: 'planks', campfire: 'campfires', chest: 'chests',
+  soup: 'soup', stew: 'stew', flask: 'flask', elixir: 'elixir',
+};
+
+type InventoryArrays = { hotbar: (InvStack | null)[]; pack: (InvStack | null)[] };
+
+function cleanInvStack(raw: unknown, seenTools: Set<string>): InvStack | null {
+  if (!isRecord(raw) || typeof raw.key !== 'string' || !isInvKey(raw.key)) return null;
+  const key = raw.key;
+  if (isToolKey(key)) {
+    if (seenTools.has(key)) return null;
+    seenTools.add(key);
+    return { key, count: 1 };
   }
-  for (const tool of HOTBAR_TOOLS) {
-    if (seen.has(tool)) continue;
-    const free = out.indexOf(null);
-    if (free >= 0) {
-      out[free] = tool;
-      seen.add(tool);
+  const count = cleanInt(raw.count, 0, 0, STACK_MAX);
+  return count > 0 ? { key, count } : null;
+}
+
+// Both tools must always exist somewhere in the carried inventory so a damaged save cannot soft-lock mining.
+function ensureTools(hotbar: (InvStack | null)[], pack: (InvStack | null)[], cap: number, seenTools: Set<string>): void {
+  for (const tool of ['pickaxe', 'sword'] as ToolKey[]) {
+    if (seenTools.has(tool)) continue;
+    const free = hotbar.indexOf(null);
+    if (free >= 0) hotbar[free] = { key: tool, count: 1 };
+    else invAdd(hotbar, pack, cap, tool, 1, true);
+    seenTools.add(tool);
+  }
+}
+
+function cleanSlotInventory(rawHotbar: unknown, rawPack: unknown, cap: number): InventoryArrays {
+  const hotbar = emptySlots(HOTBAR_SIZE);
+  const pack = emptySlots(PACK_MAX);
+  const seenTools = new Set<string>();
+  const hotList = Array.isArray(rawHotbar) ? rawHotbar : [];
+  for (let i = 0; i < HOTBAR_SIZE; i++) {
+    const stack = cleanInvStack(hotList[i], seenTools);
+    if (stack) hotbar[i] = stack;
+  }
+  const packList = Array.isArray(rawPack) ? rawPack : [];
+  for (let i = 0; i < PACK_MAX; i++) {
+    const stack = cleanInvStack(packList[i], seenTools);
+    if (stack) pack[i] = stack;
+  }
+  ensureTools(hotbar, pack, cap, seenTools);
+  return { hotbar, pack };
+}
+
+// Versions 2 and 3 kept one count per resource plus a list of hotbar shortcuts and a bag key layout.
+// Rebuild real stacks: hotbar shortcuts become stacks first, then the arranged pack layout, then any
+// remaining totals (bottom-right pickups) so no item is lost or duplicated.
+function migrateLegacyInventory(rawHotbar: unknown, rawBagLayout: unknown, rem: Partial<Record<ItemKey, number>>, cap: number): InventoryArrays {
+  const hotbar = emptySlots(HOTBAR_SIZE);
+  const pack = emptySlots(PACK_MAX);
+  const seenTools = new Set<string>();
+
+  const placeResource = (target: (InvStack | null)[], index: number, key: ItemKey): void => {
+    const left = rem[key] ?? 0;
+    if (left <= 0) return;
+    const take = Math.min(STACK_MAX, left);
+    target[index] = { key, count: take };
+    rem[key] = left - take;
+  };
+
+  const legacyOrder = rawHotbar === undefined;
+  const order: unknown[] = legacyOrder ? [...LEGACY_HOTBAR_SLOTS] : (Array.isArray(rawHotbar) ? rawHotbar : []);
+  for (let i = 0; i < HOTBAR_SIZE; i++) {
+    const value = order[i];
+    if (typeof value !== 'string') continue;
+    if (value === 'pickaxe' || value === 'sword') {
+      if (!seenTools.has(value)) {
+        hotbar[i] = { key: value, count: 1 };
+        seenTools.add(value);
+      }
+      continue;
+    }
+    const resKey = LEGACY_HOTBAR_RESOURCE[value];
+    if (resKey) placeResource(hotbar, i, resKey);
+  }
+
+  if (Array.isArray(rawBagLayout)) {
+    const limit = Math.min(rawBagLayout.length, PACK_MAX);
+    for (let i = 0; i < limit; i++) {
+      const key = rawBagLayout[i];
+      if (typeof key === 'string' && ITEM_ORDER.includes(key as ItemKey)) placeResource(pack, i, key as ItemKey);
     }
   }
-  return out;
+
+  for (const key of ITEM_ORDER) {
+    const left = rem[key] ?? 0;
+    if (left > 0) {
+      const added = invAdd(hotbar, pack, cap, key, left, true);
+      rem[key] = left - added;
+    }
+  }
+  ensureTools(hotbar, pack, cap, seenTools);
+  return { hotbar, pack };
 }
 
 // Rebuilds a save from known-good fields so missing, NaN or out-of-range values from older
@@ -491,8 +602,9 @@ function cleanHotbar(raw: unknown, resources: Resources, legacyOrder: boolean): 
 export function normalizeLoadedSave(raw: unknown): SaveData {
   const base = createDefaultSave();
   if (!isRecord(raw)) return base;
-  const legacy = raw.version === LEGACY_SAVE_VERSION;
-  if (raw.version !== SAVE_VERSION && !legacy) return base;
+  const legacyWorld = raw.version === LEGACY_WORLD_VERSION;
+  const legacyInventory = raw.version === LEGACY_WORLD_VERSION || raw.version === LEGACY_INVENTORY_VERSION;
+  if (raw.version !== SAVE_VERSION && !legacyInventory) return base;
 
   const rawSword = isRecord(raw.sword) ? raw.sword : {};
   const rawAffixes = isRecord(rawSword.affixes) ? rawSword.affixes : {};
@@ -519,16 +631,30 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     fireOre: 0, frostOre: 0, jungleOre: 0, corruptionShards: 0, starMetal: 0, abyssalOre: 0, ignisOre: 0,
     glass: 0, prismShards: 0,
   };
+  // Gold and stones are wallet currencies. Item counts are rebuilt from the slots below.
   const resources: Resources = { ...emptyRes };
-  for (const key of Object.keys(resources) as (keyof Resources)[]) {
-    resources[key] = rawRes ? cleanInt(rawRes[key], 0) : base.resources[key];
-  }
+  resources.gold = rawRes ? cleanInt(rawRes.gold, 0) : base.resources.gold;
+  resources.stones = rawRes ? cleanInt(rawRes.stones, 0) : base.resources.stones;
+
   const rawBag = isRecord(raw.bag) ? raw.bag : null;
   const bag: BagState = {
     satchel: rawBag ? cleanBool(rawBag.satchel, false) : false,
     backpack: false,
   };
   bag.backpack = bag.satchel && (rawBag ? cleanBool(rawBag.backpack, false) : false);
+  const cap = BASE_BAG_SLOTS + (bag.satchel ? SATCHEL_SLOTS : 0) + (bag.backpack ? BACKPACK_SLOTS : 0);
+
+  let inventory: InventoryArrays;
+  if (legacyInventory) {
+    const rem: Partial<Record<ItemKey, number>> = {};
+    const fallback = new Map<ItemKey, number>(STARTER_ITEMS);
+    for (const key of ITEM_ORDER) {
+      rem[key] = rawRes ? cleanInt(rawRes[key], 0, 0, 1_000_000_000) : (fallback.get(key) ?? 0);
+    }
+    inventory = migrateLegacyInventory(raw.hotbar, raw.bagLayout, rem, cap);
+  } else {
+    inventory = cleanSlotInventory(raw.hotbar, raw.pack, cap);
+  }
 
   const rawFlags = isRecord(raw.flags) ? raw.flags : {};
   const flags: WorldFlags = {
@@ -552,7 +678,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   for (const e of rawTileDiff) {
     if (!Array.isArray(e) || e.length !== 2 || !Number.isInteger(e[0]) || !Number.isInteger(e[1])) continue;
     if (e[1] < 0 || e[1] >= TILE_COUNT) continue;
-    if (legacy) {
+    if (legacyWorld) {
       if (e[0] < 0 || e[0] >= legacyTileLimit) continue;
       const mapped = migrateCellKey(e[0]);
       if (mapped !== null) tileDiff.push([mapped, e[1]]);
@@ -561,34 +687,23 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     }
   }
 
-  const rawHotbar = raw.hotbar;
-  const hotbar = cleanHotbar(rawHotbar, resources, rawHotbar === undefined);
-  // Backpack layout: one valid item key per placed stack, null for a gap. Unknown entries become gaps.
-  const bagLayout: (ItemKey | null)[] = Array.isArray(raw.bagLayout)
-    ? raw.bagLayout.slice(0, 120).map((k) => (typeof k === 'string' && ITEM_ORDER.includes(k as ItemKey) ? (k as ItemKey) : null))
-    : [];
-  while (bagLayout.length > 0 && bagLayout[bagLayout.length - 1] === null) bagLayout.pop();
   // Saves written before the 10-slot hotbar stored the Awakening at slot 5; point those at the sword.
-  let selectedSlot = rawBag || raw.chests !== undefined
+  // Empty hotbar slots stay selectable (like Terraria); only the index is clamped.
+  const selectedSlot = rawBag || raw.chests !== undefined
     ? cleanInt(raw.selectedSlot, base.selectedSlot, 0, HOTBAR_SIZE - 1)
     : (raw.selectedSlot === 5 ? 1 : cleanInt(raw.selectedSlot, base.selectedSlot, 0, HOTBAR_SIZE - 1));
-  if (!hotbar[selectedSlot]) {
-    const toolIdx = hotbar.indexOf('pickaxe');
-    const first = hotbar.findIndex((s) => s !== null);
-    selectedSlot = toolIdx >= 0 ? toolIdx : Math.max(0, first);
-  }
 
   const rawHp = cleanInt(rawPlayer.hp, base.player.hp, 0, 100_000);
-  const rawPlayerY = legacy ? cleanNum(rawPlayer.y, 24, 2, 44) + (WORLD_H - LEGACY_WORLD_H) : rawPlayer.y;
+  const rawPlayerY = legacyWorld ? cleanNum(rawPlayer.y, 24, 2, 44) + (WORLD_H - LEGACY_WORLD_H) : rawPlayer.y;
   const player: PlayerSave = {
     x: cleanNum(rawPlayer.x, base.player.x, 1.5, WORLD_W - 1.5),
     y: cleanNum(rawPlayerY, base.player.y, 2, PLAYER_MAX_Y),
     hp: rawHp > 0 ? rawHp : base.player.hp,
   };
 
-  return {
+  const save: SaveData = {
     version: SAVE_VERSION,
-    seed: cleanInt(raw.seed, base.seed, 0, 2_147_483_647),
+    seed: cleanInt(raw.seed, base.seed, 0, MAX_MAP_SEED),
     sword,
     pickaxe,
     orbs: cleanOrbs(raw.orbs, base.orbs),
@@ -606,14 +721,17 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     hasAwakening: cleanBool(raw.hasAwakening, base.hasAwakening) && !flags.wardenDefeated,
     hasThrusters: cleanBool(raw.hasThrusters, base.hasThrusters),
     collectedStars,
+    explored: sanitizeExplored(raw.explored),
     tileDiff,
     enemiesKilled: cleanInt(raw.enemiesKilled, 0),
     playTime: cleanNum(raw.playTime, 0, 0, 1_000_000_000),
     selectedSlot,
-    hotbar,
-    bagLayout,
-    tombstone: cleanTombstone(raw.tombstone, legacy),
+    hotbar: inventory.hotbar,
+    pack: inventory.pack,
+    tombstone: cleanTombstone(raw.tombstone, legacyWorld),
     bag,
-    chests: cleanChests(raw.chests, legacy),
+    chests: cleanChests(raw.chests, legacyWorld),
   };
+  syncInventoryResources(save);
+  return save;
 }

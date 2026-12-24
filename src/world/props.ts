@@ -6,6 +6,18 @@ import {
 import { makeGlowSprite, makeTextSprite } from './textures';
 import { BIOMES } from './biomes';
 
+// Frees GPU geometry and materials of a prop group that is removed during a world rebuild.
+// Shared image textures are cached elsewhere and stay alive; sprites use a shared geometry.
+export function disposePropGroup(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh) mesh.geometry?.dispose();
+    const material = (obj as THREE.Mesh | THREE.Sprite).material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(material)) for (const m of material) m.dispose();
+    else material?.dispose();
+  });
+}
+
 export interface StarPickup {
   index: number;
   x: number;
@@ -417,10 +429,6 @@ export interface GatherNode {
   head: THREE.Group;
 }
 
-// Open surface columns in the wilds (clear of tree trunks, stars and crystal decor).
-export const HERB_COLS = [31, 40, 51, 57, 64];
-export const CAP_COLS = [35, 42, 53, 59, 66];
-
 // Cave patches under the valley: each sits on the solid floor row of a carved chamber or tunnel.
 export const CAVE_GATHER: { kind: GatherKind; col: number; floorRow: number }[] = [
   { kind: 'glowherb', col: 38, floorRow: 42 },
@@ -504,13 +512,14 @@ export function createGatherNodes(scene: THREE.Scene, world: World): GatherNode[
       });
     });
   };
-  add('glowherb', HERB_COLS);
-  add('embercap', CAP_COLS);
-  // Every new biome has its own patches of Glowherb and Ember Cap.
+  // Surface patches follow the seeded layout (the classic seed keeps its old columns).
+  add('glowherb', world.layout.wildHerbCols);
+  add('embercap', world.layout.wildCapCols);
   for (const b of BIOMES) {
     if (b.id === 'verdant') continue;
-    add('glowherb', b.glowherbCols.map((o) => b.c0 + o));
-    add('embercap', b.embercapCols.map((o) => b.c0 + o));
+    const bo = world.layout.biomes[b.id];
+    add('glowherb', bo.glowherbCols.map((o) => b.c0 + o));
+    add('embercap', bo.embercapCols.map((o) => b.c0 + o));
   }
   // Cave patches sit on chamber floors instead of the surface.
   CAVE_GATHER.forEach((spot, i) => {
