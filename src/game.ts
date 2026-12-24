@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
-  Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H,
+  Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H, PLAYER_MAX_Y,
   SPAWN_X, SPAWN_Y, ALTAR_X, ARENA_GROUND_Y, ARENA_LEFT, ARENA_RIGHT, RECIPE,
   HOTBAR_SIZE, HOTBAR_ITEMS, HOTBAR_TOOLS, HOTBAR_RESOURCE, RESOURCE_HOTBAR, createDefaultHotbar, hotbarKeyLabel,
   POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
@@ -618,7 +618,7 @@ export class Game {
       this.player.reset(SPAWN_X, SPAWN_Y, 100);
     } else {
       const px = clamp(state.player.x, 1.5, WORLD_W - 1.5);
-      const py = clamp(state.player.y, 2, WORLD_H - 4);
+      const py = clamp(state.player.y, 2, PLAYER_MAX_Y);
       this.player.reset(px, py, Math.max(1, state.player.hp));
     }
     this.refreshPlayerStats(false);
@@ -821,7 +821,8 @@ export class Game {
     if (this.halfW * 2 >= WORLD_W) targetX = WORLD_W / 2;
     else targetX = clamp(lookX, this.halfW, WORLD_W - this.halfW);
     const inArena = p.x > ARENA_LEFT && p.x < ARENA_RIGHT;
-    const inCourt = p.x > DESERT_ARENA_LEFT && p.x < DESERT_ARENA_RIGHT;
+    // The court camera keeps the floor and the King in view, but not the sky islands above the court.
+    const inCourt = p.x > DESERT_ARENA_LEFT && p.x < DESERT_ARENA_RIGHT && !isZenithPosition(p.x, p.y);
     const fightOn = this.boss.isFightActive() || kingFightOn;
     let targetY = p.y + 2.0;
     if (inArena) targetY = Math.max(p.y + (fightOn ? 4.8 : 3.5), ARENA_GROUND_Y + 4.7);

@@ -19,9 +19,9 @@ const GRAVITY = 34;
 const JUMP_VEL = 15.2;
 const DOUBLE_JUMP_VEL = 14.4;
 // Releasing jump early cuts the rise to JUMP_CUT_VEL, so a short tap jumps lower than a held jump.
+// The same cut speed applies in the low gravity Zenith: a tap is a small hop there too, while a
+// held jump keeps rising longer before it reaches full height.
 const JUMP_CUT_VEL = 5.4;
-// Hold time that reaches full height on the ground; the cut follows gravity so it feels the same in low gravity.
-const JUMP_FULL_HOLD = (JUMP_VEL - JUMP_CUT_VEL) / GRAVITY;
 const MAX_FALL = 24;
 const DASH_SPEED = 21;
 const DASH_TIME = 0.16;
@@ -721,13 +721,12 @@ export class Player {
       }
     }
 
-    // Variable jump height: releasing jump early cuts the rise, so a short tap jumps lower. The cut
-    // speed follows gravity, so a held jump reaches full height after the same ~0.3 s in the low
-    // gravity Zenith as on the ground.
+    // Variable jump height: releasing jump early cuts the rise to JUMP_CUT_VEL, so a short tap is a
+    // low hop on the ground and in the low gravity Zenith alike. In low gravity the cut rise hangs
+    // longer and a held jump keeps climbing for about 0.65 s before it reaches full height.
     if (this.jumpCutArmed && !jumpHeld) {
       this.jumpCutArmed = false;
-      const cut = Math.max(0, JUMP_VEL - JUMP_FULL_HOLD * (lowGrav ? GRAVITY * 0.45 : GRAVITY));
-      if (this.vy > cut) this.vy = cut;
+      if (this.vy > JUMP_CUT_VEL) this.vy = JUMP_CUT_VEL;
     }
 
     // Dash start

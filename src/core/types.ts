@@ -8,6 +8,8 @@ export const LEGACY_WORLD_W = 112;
 export const LEGACY_WORLD_H = 48;
 // Zenith sky: rows 0..17. Surface islands float in rows 4..11.
 export const ZENITH_ROWS = 18;
+// Highest player y that a save keeps: the open sky above the Zenith lets a double jump rise this far.
+export const PLAYER_MAX_Y = WORLD_H + 16;
 export const ZENITH_LOW_GRAVITY_Y = WORLD_H - 12;
 export const ARENA_SKY_Y = 118; // top of the Verdant sky island floating above the boss arena (row 10)
 // Depth strata below the surface.

@@ -715,7 +715,14 @@ export class World {
     }
   }
 
+  // Rows above the world top are open sky: no invisible roof stops a low gravity jump or double jump
+  // at the top of the Zenith. The side walls and the floor below the world stay solid.
+  private isOpenSkyRow(row: number): boolean {
+    return row < 0;
+  }
+
   isSolid(col: number, row: number): boolean {
+    if (this.isOpenSkyRow(row)) return false;
     if (!this.isInside(col, row)) return true;
     return SOLID_TILES[this.tiles[tileKey(col, row)]];
   }
@@ -728,6 +735,7 @@ export class World {
   solidAtWorld(wx: number, wy: number): boolean {
     const col = Math.floor(wx);
     const row = yToRow(wy);
+    if (this.isOpenSkyRow(row)) return false;
     if (!this.isInside(col, row)) return true;
     return SOLID_TILES[this.tiles[tileKey(col, row)]];
   }
@@ -737,6 +745,7 @@ export class World {
   blocksShotAt(wx: number, wy: number): boolean {
     const col = Math.floor(wx);
     const row = yToRow(wy);
+    if (this.isOpenSkyRow(row)) return false;
     if (!this.isInside(col, row)) return true;
     const t = this.tiles[tileKey(col, row)];
     return SOLID_TILES[t] || BG_TILES[t];

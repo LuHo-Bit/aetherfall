@@ -3,7 +3,7 @@ import type {
   RelicId, Resources, SaveData, StatKey, SwordStats, WorldFlags, PlayerSave, TombstoneSave,
 } from '../core/types';
 import {
-  SAVE_VERSION, WORLD_H, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR_TOOLS,
+  SAVE_VERSION, WORLD_H, PLAYER_MAX_Y, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR_TOOLS,
   HOTBAR_RESOURCE, HOTBAR_SIZE, HOTBAR_SLOTS, createDefaultHotbar,
   LEGACY_WORLD_W, LEGACY_WORLD_H,
 } from '../core/types';
@@ -582,7 +582,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const rawPlayerY = legacy ? cleanNum(rawPlayer.y, 24, 2, 44) + (WORLD_H - LEGACY_WORLD_H) : rawPlayer.y;
   const player: PlayerSave = {
     x: cleanNum(rawPlayer.x, base.player.x, 1.5, WORLD_W - 1.5),
-    y: cleanNum(rawPlayerY, base.player.y, 2, WORLD_H - 4),
+    y: cleanNum(rawPlayerY, base.player.y, 2, PLAYER_MAX_Y),
     hp: rawHp > 0 ? rawHp : base.player.hp,
   };
 
