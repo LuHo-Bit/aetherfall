@@ -10,7 +10,7 @@ export type EnemyVariantId = 'desert' | 'snow' | 'mire' | 'astral';
 export type HazardKind = 'sandstorm' | 'blizzard' | 'spores' | 'gravity';
 export type DepthBand = 'zenith' | 'surface' | 'underground' | 'caverns' | 'core';
 
-// One rule for the Zenith, shared by the Player (low gravity) and Game (area band):
+// One rule for the Zenith, shared by the Player (low gravity), Game (area band) and camera framing:
 // above the low-gravity line and not in the arena airspace below the island that floats over it.
 export function isZenithPosition(x: number, y: number): boolean {
   if (y <= ZENITH_LOW_GRAVITY_Y) return false;

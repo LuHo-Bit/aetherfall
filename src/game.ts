@@ -820,14 +820,14 @@ export class Game {
     let targetX: number;
     if (this.halfW * 2 >= WORLD_W) targetX = WORLD_W / 2;
     else targetX = clamp(lookX, this.halfW, WORLD_W - this.halfW);
-    const inArena = p.x > ARENA_LEFT && p.x < ARENA_RIGHT;
-    // The court camera keeps the floor and the King in view, but not the sky islands above the court.
-    const inCourt = p.x > DESERT_ARENA_LEFT && p.x < DESERT_ARENA_RIGHT && !isZenithPosition(p.x, p.y);
+    // Both arena cameras keep their floors and bosses in view, but every Zenith sky island uses the normal follow camera.
+    const zenith = isZenithPosition(p.x, p.y);
+    const inArena = p.x > ARENA_LEFT && p.x < ARENA_RIGHT && !zenith;
+    const inCourt = p.x > DESERT_ARENA_LEFT && p.x < DESERT_ARENA_RIGHT && !zenith;
     const fightOn = this.boss.isFightActive() || kingFightOn;
     let targetY = p.y + 2.0;
     if (inArena) targetY = Math.max(p.y + (fightOn ? 4.8 : 3.5), ARENA_GROUND_Y + 4.7);
-    // The King stands on the ground, so the court camera keeps the floor, the King and all platform rows in view
-    // (and keeps the Zenith sky islands above the court out of frame).
+    // The King stands on the ground, so the court camera keeps the floor, the King and all platform rows in view.
     else if (inCourt) targetY = Math.max(DESERT_ARENA_GROUND_Y + 4.7, Math.min(p.y + (kingFightOn ? 3.0 : 2.5), DESERT_ARENA_GROUND_Y + 5.3));
 
     if (this.snapCameraNext) {
