@@ -32,6 +32,10 @@ const BUOYANCY = 24;
 // The feet may rise this far above a liquid surface and still count as inside it. Without this band,
 // treading at the surface flips between wet and dry every few frames (splash and sound spam).
 const LIQUID_EXIT_BAND = 0.45;
+// Rope travel (Terraria-style): W climbs up, S slides down, and Space hops off.
+const ROPE_CLIMB_UP = 6.6;
+const ROPE_CLIMB_DOWN = 10.5;
+const ROPE_HOP = 0.26;
 const ATTACK_DUR = 0.4;
 const HURT_INVULN = 0.85;
 const SWORD_REST = -2.25;
@@ -86,6 +90,8 @@ export class Player {
   private liquidKind: 'water' | 'magma' | null = null;
   private liquidSurfaceY: number | null = null;
   private liquidFxTimer = 0;
+  // Short window after hopping off a rope, so the grab does not pull the body right back.
+  private ropeHop = 0;
 
   // Combat / tools
   private attackTimer = 0;
@@ -602,6 +608,7 @@ export class Player {
     if (this.hurtFlash > 0) this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.6);
     if (this.blinkTimer > 0) this.blinkTimer = Math.max(0, this.blinkTimer - dt);
     if (this.hurtLight > 0) this.hurtLight = Math.max(0, this.hurtLight - dt * 3.5);
+    if (this.ropeHop > 0) this.ropeHop = Math.max(0, this.ropeHop - dt);
     if (this.toolSwingT < 1) this.toolSwingT = Math.min(1, this.toolSwingT + dt / 0.34);
 
     // Attack swing timing
@@ -632,6 +639,12 @@ export class Player {
     const lowGrav = isZenithPosition(this.x, this.y);
     // The Rimeglass Charm relic keeps the player's boots from slipping on ice.
     const slippery = !noSlip && this.grounded && world.isSlipperyAt(this.x, this.y);
+    // A rope the body overlaps is grabbed. Water and magma win: the body swims instead.
+    const onRope = !liquid && this.ropeHop <= 0 && (
+      world.isRopeAt(this.x, this.y + 0.15)
+      || world.isRopeAt(this.x, this.y + this.h * 0.5)
+      || world.isRopeAt(this.x, this.y + this.h - 0.12)
+    );
 
     if (this.dead) {
       // Limp fall.
@@ -697,7 +710,20 @@ export class Player {
     else this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
 
     if (canControl && this.jumpBuffer > 0 && this.dashTimer <= 0) {
-      if (jumpPressed && downHeld && this.grounded && this.onPlatform) {
+      if (onRope) {
+        // On a rope Space hops off it. W and the up arrow climb instead of jumping.
+        this.jumpBuffer = 0;
+        this.jumpCutArmed = false;
+        if (input.anyPressed('Space')) {
+          this.ropeHop = ROPE_HOP;
+          this.vy = JUMP_VEL * 0.78;
+          this.grounded = false;
+          this.coyote = 0;
+          this.jumpsUsed = 1;
+          this.audio.sfx('jump');
+          this.fx.burst(this.x, this.y + 0.3, { count: 5, colors: ['#d9b98a', '#a67c4c', '#ffffff'], speed: 2.4, life: 0.3, size: 0.14, gravity: 4 });
+        }
+      } else if (jumpPressed && downHeld && this.grounded && this.onPlatform) {
         this.dropTimer = 0.22;
         this.y -= 0.06;
         this.grounded = false;
@@ -767,7 +793,13 @@ export class Player {
     // water pushes it back to the surface, and it bobs there. Hold S to dive, hold jump to swim up.
     // Magma is thick: heavy drag and a slow sink, with only a weak stroke from holding jump.
     if (this.dashTimer <= 0) {
-      if (inMagma) {
+      if (onRope) {
+        // The rope holds the body: gravity is off. W climbs up, S slides down, no key hangs still.
+        const climbUp = canControl && input.anyDown('KeyW', 'ArrowUp');
+        if (climbUp) this.vy = moveToward(this.vy, ROPE_CLIMB_UP, 90 * dt);
+        else if (canControl && downHeld) this.vy = moveToward(this.vy, -ROPE_CLIMB_DOWN, 140 * dt);
+        else this.vy = moveToward(this.vy, 0, 65 * dt);
+      } else if (inMagma) {
         this.vy = Math.max(-3.2, this.vy - GRAVITY * 0.5 * dt);
         this.vy *= Math.exp(-2.2 * dt);
         if (canControl && jumpHeld && sub > 0 && this.vy < 2.4) {

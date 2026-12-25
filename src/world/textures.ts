@@ -1126,6 +1126,68 @@ function makeWaterTile(): HTMLCanvasElement {
   return canvas;
 }
 
+// Cavern vines: green strands that hang from a cave ceiling. The canvas is transparent between the strands.
+function makeVineTile(): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(64, 64);
+  const rng = mulberry32(7171);
+  const strands = 4;
+  for (let s = 0; s < strands; s++) {
+    const x0 = 6 + s * 16 + Math.floor(rng() * 8);
+    ctx.strokeStyle = s % 2 === 0 ? '#3f9c4a' : '#57b95c';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x0, -2);
+    ctx.bezierCurveTo(x0 - 7, 18, x0 + 8, 34, x0 - 4, 66);
+    ctx.stroke();
+    // leaves
+    for (let l = 0; l < 4; l++) {
+      const ly = 8 + l * 15 + Math.floor(rng() * 5);
+      const lx = x0 + (l % 2 === 0 ? -5 : 4);
+      ctx.fillStyle = rng() > 0.5 ? '#7fe07a' : '#4cae52';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, 5, 3, (rng() - 0.5) * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // a few hanging tips
+  ctx.fillStyle = '#6ed070';
+  for (let i = 0; i < 6; i++) ctx.fillRect(6 + Math.floor(rng() * 52), 50 + Math.floor(rng() * 12), 3, 4);
+  return canvas;
+}
+
+// Rope: brown braided strands on a transparent canvas, so it reads as a line you can climb.
+function makeRopeTile(): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(64, 64);
+  ctx.lineCap = 'round';
+  const strands: [number, string][] = [[24, '#c39a63'], [40, '#d9b98a']];
+  for (const [x, color] of strands) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(x, -4);
+    ctx.bezierCurveTo(x - 6, 20, x + 6, 40, x - 3, 68);
+    ctx.stroke();
+  }
+  // twist marks
+  ctx.strokeStyle = 'rgba(120, 88, 52, 0.7)';
+  ctx.lineWidth = 2.4;
+  for (let i = 0; i < 6; i++) {
+    const y = 2 + i * 11;
+    ctx.beginPath();
+    ctx.moveTo(18, y);
+    ctx.lineTo(32, y + 5);
+    ctx.lineTo(46, y);
+    ctx.stroke();
+  }
+  // a knot at the top end, where the rope is tied off
+  ctx.fillStyle = '#a67c4c';
+  ctx.beginPath();
+  ctx.ellipse(32, 4, 13, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  return canvas;
+}
+
 export interface TileTextureSet {
   tiles: Partial<Record<Tile, THREE.CanvasTexture>>;
   campfire: THREE.CanvasTexture;
@@ -1178,6 +1240,8 @@ export function getTileTextureSet(bloom: boolean): TileTextureSet {
       [Tile.Water]: toTex(makeWaterTile()),
       [Tile.Glass]: toTex(makeGlassTile()),
       [Tile.PrismaticShard]: toTex(makePrismaticShardTile()),
+      [Tile.Vine]: toTex(makeVineTile()),
+      [Tile.Rope]: toTex(makeRopeTile()),
     },
     campfire: toTex(makeCampfireSprite()),
   };

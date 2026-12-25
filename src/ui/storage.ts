@@ -169,7 +169,7 @@ function chestGridHTML(game: Game, slots: (InvStack | null)[]): string {
 
 function upgradeText(state: SaveData): string {
   if (!state.bag.satchel) {
-    return `<b>Next upgrade: Leather Satchel</b> — +10 pack slots (20 → 30). Craft it in the Forge (<span class="key">B</span>) → Provisions: 15 Wood, 4 Glowherb, 80 gold.`;
+    return `<b>Next upgrade: Leather Satchel</b> — +10 pack slots (20 → 30). Craft it at the Crafting Table in the sanctuary: 15 Wood, 4 Glowherb, 80 gold.`;
   }
   if (!state.bag.backpack) {
     return `<b>Next upgrade: Aether-Weave Backpack</b> — +20 pack slots (30 → 50). Craft it in the Forge → Provisions: 6 Astral Ore, 8 Aether Dust, 250 gold.`;

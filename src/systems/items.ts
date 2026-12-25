@@ -160,6 +160,7 @@ export function createDefaultOrbs(): OrbCounts {
 // legacy saves that are missing item data; resources mirror the slot totals after sync.
 const STARTER_ITEMS: [ItemKey, number][] = [
   ['dirt', 20], ['planks', 30], ['campfires', 2], ['chests', 1], ['soup', 2], ['glowherb', 2], ['embercap', 1],
+  ['ropes', 10],
 ];
 
 // Gold and stones are wallet currencies; every other Resources count mirrors the inventory slots.
@@ -196,6 +197,8 @@ export function createDefaultResources(): Resources {
     ignisOre: 0,
     glass: 0,
     prismShards: 0,
+    vines: 0,
+    ropes: 0,
   };
 }
 
@@ -211,6 +214,7 @@ function createStarterInventory(): { hotbar: (InvStack | null)[]; pack: (InvStac
   hotbar[4] = { key: 'campfires', count: 2 };
   hotbar[5] = { key: 'chests', count: 1 };
   hotbar[6] = { key: 'soup', count: 2 };
+  hotbar[7] = { key: 'ropes', count: 10 };
   pack[18] = { key: 'embercap', count: 1 };
   pack[19] = { key: 'glowherb', count: 2 };
   return { hotbar, pack };
@@ -730,7 +734,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     campfires: 0, chests: 0, soup: 0, stew: 0, flask: 0, elixir: 0, copperOre: 0, ironOre: 0,
     astralOre: 0, stoneBlocks: 0, cores: 0, glowherb: 0, embercap: 0, aetherDust: 0,
     fireOre: 0, frostOre: 0, jungleOre: 0, corruptionShards: 0, starMetal: 0, abyssalOre: 0, ignisOre: 0,
-    glass: 0, prismShards: 0,
+    glass: 0, prismShards: 0, vines: 0, ropes: 0,
   };
   // Gold and stones are wallet currencies. Item counts are rebuilt from the slots below.
   const resources: Resources = { ...emptyRes };

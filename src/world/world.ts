@@ -89,6 +89,11 @@ interface TileInstance {
 const TILE_BOX = new THREE.BoxGeometry(1.02, 1.02, 0.86);
 const PLANK_BOX = new THREE.BoxGeometry(1.03, 0.26, 0.82);
 const LIQUID_BOX = new THREE.BoxGeometry(1.03, 0.8, 0.82);
+// Ropes and vines are thin lines that hang in open air, so they use their own narrow boxes.
+const ROPE_BOX = new THREE.BoxGeometry(0.34, 1.02, 0.3);
+const VINE_BOX = new THREE.BoxGeometry(0.94, 1.02, 0.16);
+// Ropes and vines draw just behind the front face of solid blocks, so they are visible in a shaft.
+const CLIMB_TILE_Z = -0.06;
 // Background-layer tiles (tree trunks and canopies) sit this far behind the foreground tile face,
 // so the player, creatures and foreground blocks always draw in front of them.
 const BG_TILE_Z = -0.86;
@@ -131,6 +136,15 @@ function getTileMaterial(tile: Tile, bloom: boolean): THREE.MeshStandardMaterial
     });
   } else if (tile === Tile.Plank) {
     mat = new THREE.MeshStandardMaterial({ map, roughness: 0.85, metalness: 0.05 });
+  } else if (tile === Tile.Vine) {
+    mat = new THREE.MeshStandardMaterial({
+      map, roughness: 1, metalness: 0, transparent: true, alphaTest: 0.32, side: THREE.DoubleSide,
+      emissive: new THREE.Color('#2a7a3c'), emissiveMap: map, emissiveIntensity: 0.22,
+    });
+  } else if (tile === Tile.Rope) {
+    mat = new THREE.MeshStandardMaterial({
+      map, roughness: 0.95, metalness: 0, transparent: true, alphaTest: 0.32, side: THREE.DoubleSide,
+    });
   } else if (tile === Tile.FireOre) {
     mat = new THREE.MeshStandardMaterial({ map, roughness: 0.62, metalness: 0.08, emissive: new THREE.Color('#ff8a2a'), emissiveMap: map, emissiveIntensity: 1.05 });
   } else if (tile === Tile.FrostOre) {
@@ -668,6 +682,25 @@ export class World {
       for (const dc of [-8, -7, -6, 6, 7, 8]) this.tiles[tileKey(c + dc, floor - 1)] = Tile.Magma;
     }
 
+    // ===== Cavern vines: they hang from cave ceilings and give rope material when cut =====
+    // Terraria-style: a vine starts under a solid block, hangs through open air, and is broken tile by tile.
+    for (let col = 2; col <= WORLD_W - 3; col++) {
+      for (let row = 24; row < WORLD_H - 5; row++) {
+        const idx = tileKey(col, row);
+        if (this.tiles[idx] !== Tile.Air) continue;
+        const above = this.tiles[tileKey(col, row - 1)];
+        if (!SOLID_TILES[above]) continue;
+        if (hash2(col, row, 607) > 0.15) continue;
+        const length = 2 + Math.floor(hash2(col, row, 613) * 4);
+        for (let d = 0; d < length; d++) {
+          const r = row + d;
+          const i2 = tileKey(col, r);
+          if (r >= WORLD_H - 4 || this.tiles[i2] !== Tile.Air) break;
+          this.tiles[i2] = Tile.Vine;
+        }
+      }
+    }
+
     // Treasure chests (Verdant caves, sky islands, cavern vaults and Core halls).
     for (const t of this.treasureSpots) {
       this.tiles[tileKey(t.col, t.row)] = Tile.Treasure;
@@ -799,6 +832,14 @@ export class World {
   isPlatform(col: number, row: number): boolean {
     if (!this.isInside(col, row)) return false;
     return PLATFORM_TILES[this.tiles[tileKey(col, row)]];
+  }
+
+  // True when the point sits on a climbable rope tile.
+  isRopeAt(wx: number, wy: number): boolean {
+    const col = Math.floor(wx);
+    const row = yToRow(wy);
+    if (!this.isInside(col, row)) return false;
+    return this.tiles[tileKey(col, row)] === Tile.Rope;
   }
 
   solidAtWorld(wx: number, wy: number): boolean {
@@ -1025,9 +1066,11 @@ export class World {
     for (const [tile, list] of buckets) {
       const isPlank = tile === Tile.Plank;
       const isLiquid = tile === Tile.Magma || tile === Tile.Water;
+      const isRope = tile === Tile.Rope;
+      const isVine = tile === Tile.Vine;
       const isBg = BG_TILES[tile];
       const mesh = new THREE.InstancedMesh(
-        isPlank ? PLANK_BOX : isLiquid ? LIQUID_BOX : TILE_BOX,
+        isRope ? ROPE_BOX : isVine ? VINE_BOX : isPlank ? PLANK_BOX : isLiquid ? LIQUID_BOX : TILE_BOX,
         getTileMaterial(tile, this.bloomActive),
         list.length,
       );
@@ -1037,6 +1080,9 @@ export class World {
       for (const inst of list) {
         if (isPlank) {
           dummy.position.set(inst.col + 0.5, rowTopY(inst.row) - 0.13, -0.41);
+          dummy.scale.set(1, 1, 1);
+        } else if (isRope || isVine) {
+          dummy.position.set(inst.col + 0.5, rowCenterY(inst.row), CLIMB_TILE_Z);
           dummy.scale.set(1, 1, 1);
         } else if (isLiquid) {
           dummy.position.set(inst.col + 0.5, rowTopY(inst.row) - 0.4, -0.43);

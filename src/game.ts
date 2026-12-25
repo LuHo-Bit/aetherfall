@@ -694,7 +694,7 @@ export class Game {
       this.ui.showAreaBanner('VERDANT EXPANSE', 'TWILIGHT OF THE SLUMBER', 'Where ancient machinery sleeps beneath the roots');
       this.titleHintTimer = window.setTimeout(() => {
         if (this.mode === 'playing' && this.hasStarted) {
-          this.ui.toast(`World seed ${state.seed}. Kaelen and Elara wait in the sanctuary — press B to forge, E to interact.`, 'info', 4400);
+          this.ui.toast(`World seed ${state.seed}. Kaelen and Elara wait in the sanctuary — press E at them to interact.`, 'info', 4400);
         }
       }, 1500);
     }
@@ -774,13 +774,12 @@ export class Game {
         break;
       case 'playing':
         if (inp.wasPressed('Escape')) { this.openPause(); break; }
-        if (inp.wasPressed('KeyB')) { this.openWorkshop('refine'); break; }
         if (inp.wasPressed('KeyI') || inp.wasPressed('Tab')) { this.openInventory(); break; }
         if (inp.wasPressed('KeyN')) { this.openMap(); break; }
         if (inp.wasPressed('KeyM')) { this.toggleSound(); break; }
         break;
       case 'workshop':
-        if (inp.wasPressed('Escape') || inp.wasPressed('KeyB')) this.closeWorkshop();
+        if (inp.wasPressed('Escape')) this.closeWorkshop();
         break;
       case 'inventory':
       case 'chest':
@@ -1752,8 +1751,9 @@ export class Game {
     const cx = col + 0.5, cy = rowCenterY(row);
     if (Math.hypot(cx - p.centerX, cy - p.centerY) > 7.6) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'Out of reach', blocked: true };
     const count = held && held.key === info.resKey ? held.count : 0;
-    if (count <= 0) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'None left — craft more with B', blocked: true };
+    if (count <= 0) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'None left — craft more at the Crafting Table', blocked: true };
     if (info.tile === Tile.Dirt && this.cellBlockedByBody(col, row)) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'Blocked by a body', blocked: true };
+    if (info.tile === Tile.Rope && !this.ropeAttached(col, row)) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'Must touch a block or rope', blocked: true };
     return { x: mx, y: my, text: `Place ${TILE_NAMES[info.tile]}`, hard: `×${count}` };
   }
 
@@ -2227,6 +2227,8 @@ export class Game {
       case Tile.Log: return ['#a27250', '#7c5238', '#e0b48a'];
       case Tile.Leaves: return ['#59dcae', '#b8ffd0', '#2aa98a'];
       case Tile.Plank: return ['#e0b280', '#b8824f', '#ffe0b4'];
+      case Tile.Vine: return ['#7fe07a', '#4cae52', '#d8ffc0'];
+      case Tile.Rope: return ['#d9b98a', '#a67c4c', '#f6e0bc'];
       case Tile.Campfire: return ['#ffb14a', '#ff8533', '#ffe6a6'];
       case Tile.Chest: return ['#f0b56a', '#8a5a38', '#ffe6a6'];
       case Tile.Treasure: return ['#ffd36b', '#ffb14a', '#fff3c4'];
@@ -2508,6 +2510,12 @@ export class Game {
       case Tile.Plank:
         key = 'planks'; count = 1; label = 'Plank'; color = '#ffe0b4';
         break;
+      case Tile.Rope:
+        key = 'ropes'; count = 1; label = 'Rope'; color = '#d9b98a';
+        break;
+      case Tile.Vine:
+        key = 'vines'; count = 1 * mult; label = 'Vine'; color = '#7fe07a';
+        break;
       case Tile.Campfire:
         key = 'campfires'; count = 1; label = 'Campfire'; color = '#ffcf6b';
         break;
@@ -2585,11 +2593,14 @@ export class Game {
       this.audio.sfx('pickup');
       this.ui.toast(`Ancient Gear recovered ×${count} (${res.gears}/${RECIPE.gears}).`, 'gold', 2600);
       if (gearBefore < RECIPE.gears && res.gears >= RECIPE.gears) {
-        this.ui.toast('All 10 Ancient Gears recovered! Forge the Warden\'s Awakening in the Forge (B).', 'gold', 3800);
+        this.ui.toast('All 10 Ancient Gears recovered! Forge the Warden\'s Awakening at the Crafting Table in the sanctuary (press E).', 'gold', 3800);
       }
     }
 
     this.world.setTile(col, row, Tile.Air, true);
+    // A vine is one strand: the tiles below it come down with it, and a cut ceiling drops the lot.
+    if (tile === Tile.Vine) this.dropVineStrand(col, row, mult);
+    else if (this.world.getTile(col, row + 1) === Tile.Vine) this.dropVineStrand(col, row, 1);
     this.fx.burst(cx, cy, { count: 12, colors: this.tileColors(tile), speed: 4.5, life: 0.42, size: 0.19, gravity: 6 });
     this.fx.number(cx, cy + 0.2, `+${count} ${label}`, color, 0.42);
     this.audio.sfx(tile === Tile.GearOre ? 'star' : 'break');
@@ -2597,11 +2608,36 @@ export class Game {
     return true;
   }
 
-  private buildSlotInfo(slot: InvKey | null): { tile: Tile; resKey: 'dirt' | 'planks' | 'campfires' | 'chests' } | null {
+  // Cuts every vine tile under (col, row) and puts the vines in the backpack, Terraria-style.
+  private dropVineStrand(col: number, row: number, mult: number): void {
+    let n = 0;
+    while (this.world.getTile(col, row + 1 + n) === Tile.Vine) n++;
+    if (n === 0) return;
+    if (!this.inventoryFits([['vines', n * mult]])) {
+      this.notifyBagFull();
+      return;
+    }
+    for (let i = 1; i <= n; i++) this.world.setTile(col, row + i, Tile.Air, true);
+    this.addItem('vines', n * mult);
+    this.fx.number(col + 0.5, rowCenterY(row + n) + 0.3, `+${n * mult} Vine`, '#7fe07a', 0.42);
+    this.audio.sfx('break');
+  }
+
+  // Rope hangs from a block or from another rope; it cannot float in open air by itself.
+  private ropeAttached(col: number, row: number): boolean {
+    const w = this.world;
+    if (w.getTile(col, row - 1) === Tile.Rope || w.getTile(col, row + 1) === Tile.Rope) return true;
+    if (w.getTile(col - 1, row) === Tile.Rope || w.getTile(col + 1, row) === Tile.Rope) return true;
+    if (w.isSolid(col - 1, row) || w.isSolid(col + 1, row)) return true;
+    return w.isSolid(col, row - 1) || w.isSolid(col, row + 1);
+  }
+
+  private buildSlotInfo(slot: InvKey | null): { tile: Tile; resKey: 'dirt' | 'planks' | 'campfires' | 'chests' | 'ropes' } | null {
     if (slot === 'dirt') return { tile: Tile.Dirt, resKey: 'dirt' };
     if (slot === 'planks') return { tile: Tile.Plank, resKey: 'planks' };
     if (slot === 'campfires') return { tile: Tile.Campfire, resKey: 'campfires' };
     if (slot === 'chests') return { tile: Tile.Chest, resKey: 'chests' };
+    if (slot === 'ropes') return { tile: Tile.Rope, resKey: 'ropes' };
     return null;
   }
 
@@ -2632,11 +2668,12 @@ export class Game {
     const { col, row } = this.mouseCell();
     if (held.count <= 0) {
       this.audio.sfx('click');
-      const emptyText: Record<'dirt' | 'planks' | 'campfires' | 'chests', string> = {
+      const emptyText: Record<'dirt' | 'planks' | 'campfires' | 'chests' | 'ropes', string> = {
         dirt: 'No dirt blocks left — mine some ground.',
-        planks: 'No platforms left — craft planks in the Forge (B), then put them on the hotbar.',
-        campfires: 'No campfires left — craft one in the Forge (B), then put it on the hotbar.',
-        chests: 'No chests left — craft a Storage Chest in the Forge (B → Provisions), then put it on the hotbar.',
+        planks: 'No platforms left — craft planks at the Crafting Table, then put them on the hotbar.',
+        campfires: 'No campfires left — craft one at the Crafting Table, then put it on the hotbar.',
+        chests: 'No chests left — craft a Storage Chest at the Crafting Table, then put it on the hotbar.',
+        ropes: 'No rope left — cut vines in the caves and craft rope at the Crafting Table.',
       };
       this.ui.toast(emptyText[info.resKey], 'info', 2600);
       return;
@@ -2650,6 +2687,11 @@ export class Game {
     const cx = col + 0.5, cy = rowCenterY(row);
     if (Math.hypot(cx - p.centerX, cy - p.centerY) > 7.6) return;
     if (info.tile === Tile.Dirt && this.cellBlockedByBody(col, row)) return;
+    if (info.tile === Tile.Rope && !this.ropeAttached(col, row)) {
+      this.audio.sfx('click');
+      this.ui.toast('Rope must touch a block or another piece of rope.', 'info', 2200);
+      return;
+    }
 
     this.consumeHeld(1);
     const cellKey = tileKey(col, row);
@@ -3722,11 +3764,16 @@ export class Game {
   // The World Thread button asks the UI which Forge tab fits the current step.
   questAction(tab: WorkshopTab = 'refine'): void {
     if (this.mode !== 'playing' || this.pendingVictory) return;
-    if (this.bossFightActive) {
-      this.ui.toast('No time to forge — finish the fight first!', 'danger', 2200);
-      return;
+    // Forging and refining only happen at their NPC or station in the sanctuary. Point the way.
+    if (tab === 'refine') {
+      this.ui.toast('Refinement is Kaelen\'s work. Walk to Kaelen, the Ashen Smith, in the sanctuary and press E.', 'info', 3400);
+    } else if (tab === 'attune') {
+      this.ui.toast('Elara, the Void-Weaver, rewrites affixes. Walk to her in the sanctuary and press E.', 'info', 3400);
+    } else if (tab === 'provisions') {
+      this.ui.toast('Cooking and brewing happen at the Cooking Pot or the Alchemy Table in the sanctuary. Press E there.', 'info', 3400);
+    } else {
+      this.ui.toast('Forging happens at the Crafting Table in the sanctuary. Walk to it and press E.', 'info', 3400);
     }
-    this.openWorkshop(tab, 'sword');
   }
 
   handleUIAction(action: string): void {
@@ -4017,6 +4064,23 @@ export class Game {
     this.saveGame(false);
     this.workshopDirty = false;
     return { tone: 'success', text: 'Crafted 8 Wooden Platforms. Put them on the hotbar, select them and right-click to place.' };
+  }
+
+  // Terraria's Vine Rope: one vine becomes one rope at the Crafting Table.
+  craftRopes(): WorkshopResult {
+    if (this.state.resources.vines < 1) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'No vines. Cut the green vines that hang from cave ceilings.' };
+    }
+    if (!this.inventoryTx([['vines', 1]], [['ropes', 1]])) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Inventory full — store something in a chest before crafting rope.' };
+    }
+    this.audio.sfx('craft');
+    this.workshopDirty = true;
+    this.saveGame(false);
+    this.workshopDirty = false;
+    return { tone: 'success', text: 'Crafted a Rope. Put it on the hotbar, select it and right-click a block face to hang it.' };
   }
 
   craftCampfire(): WorkshopResult {

@@ -65,13 +65,12 @@ const HELP_HTML = `
         <div class="help-row"><span>Move items in the inventory</span><span class="keys"><span>Click</span><span>·</span><span>Right-click</span><span>·</span><span>Shift-click</span></span></div>
         <div class="help-row"><span>World Map</span><span class="keys"><span class="key">N</span><span>or click the minimap</span></span></div>
         <div class="help-row"><span>Interact / chests / treasure / stations / rest</span><span class="keys"><span class="key">E</span></span></div>
-        <div class="help-row"><span>Sanctuary Forge &amp; Provisions</span><span class="keys"><span class="key">B</span></span></div>
         <div class="help-row"><span>Pause / mute</span><span class="keys"><span class="key">Esc</span><span class="key">M</span></span></div>
       </div>
       <div class="help-section">
         <h4>The Loop</h4>
         <p><b>1. Gear up.</b> Mine copper, iron and astral ore, fell whole trees by breaking any log or leaf block, and collect the golden <b>Gear Nodes</b> in the wilds. Each Gear Node gives two Ancient Gears.</p>
-        <p><b>2. Forge.</b> Press <b>B</b> anywhere to open the Sanctuary Forge. Refine gear from +0 to +9: +1→+5 are safe, +6→+9 can downgrade to +5, and +9 awakens the item. Elara can rewrite weapon affixes with orbs.</p>
+        <p><b>2. Forge.</b> Forging and refining happen only at the sanctuary. Press <b>E</b> at <b>Kaelen, the Ashen Smith</b> to refine gear from +0 to +9: +1→+5 are safe, +6→+9 can downgrade to +5, and +9 awakens the item. Press <b>E</b> at the <b>Crafting Table</b> to craft weapons and pickaxes, and at <b>Elara</b> to rewrite weapon affixes with orbs.</p>
         <p><b>3. Awaken the Warden.</b> Forge <b>Warden's Awakening</b> (10 gears, 50 wood, 1 Fallen Star), put it on the hotbar, select it and press <b>LMB</b> anywhere in the world to summon the Overgrown Warden.</p>
         <p><b>4. Read the fight.</b> Every attack is telegraphed: red pillar = Root Slam, red lane = dash, red sightline = laser lock. <b>Shift-dash through bullets and beams</b> — you are invulnerable for 0.24s. Hit the glowing eye for double damage.</p>
         <p><b>5. The Bloom.</b> Victory reshapes the Verdant Expanse and grants the Overgrown Thrusters (double jump). Bloomlings now drop Refinement Stones for the optional +9 chase. The World Thread card then points to the Deepstone Golem, the outer-biome relics and the Desert King.</p>
@@ -84,6 +83,7 @@ const HELP_HTML = `
           <li>Meals and elixirs are used from the hotbar with <b>LMB</b>. Active buffs show under your health bar with their timers.</li>
           <li>When your inventory is full (pack and hotbar), pickups stay in the world and a warning appears. Store items in a chest or upgrade your pack.</li>
           <li>Right-click places the chosen block. Wooden platforms are one-way: jump up through them, hold <b>S + Space</b> to drop.</li>
+          <li><b>Ropes:</b> cut the green vines that hang from cave ceilings to gather <b>Vines</b>, then craft <b>Rope</b> at the Crafting Table (1 vine = 1 rope). A rope hangs from a block face or from another rope. Stand on it and hold <b>W</b> or <b>↑</b> to climb, hold <b>S</b> to slide down, and press <b>Space</b> to hop off.</li>
           <li><b>Caves under the valley:</b> a glowing cave mouth in the western wilds drops into the Valley Caverns. Climb the zig-zag ledges inside the mouth (or build steps) to get back out. Inside are cave patches of Glowherb and Ember Cap, extra Astral Ore, three treasure chests and the Deepstone Golem. Press <b>E</b> at a chest to open it and take the items inside; when a chest is empty, break it with your pickaxe to keep it as a Storage Chest.</li>
           <li><b>Pickaxe tiers:</b> you start with a <b>Copper Pickaxe</b>. Mine <b>Copper Ore</b> in the hills east of camp and forge better pickaxes at the <b>Crafting Table</b>: Copper → Iron → Astral → Star Metal → Ignis. Each tier mines faster and breaks harder blocks: Iron breaks Deepstone, Obsidian and Corestone; Astral breaks Star Metal and Abyssal Ore; Star Metal breaks Ignis Ore; Ignis breaks Demon Brick. Every pickaxe you forge stays in your inventory and keeps its own +0→+9 refinement. Refinement adds break speed only, never break power. Hold LMB on a block until the cracks fill; harder blocks take longer.</li>
           <li><b>Five surface biomes:</b> head east from the Verdant Expanse into the <b>Scorched Sands</b>, <b>Frostbound Peaks</b>, <b>Fungal Mire</b> and <b>Astral Scar</b>. Each has its own blocks, ore (Fire Ore, Frost Ore, Jungle Ore, Corruption Shards) and biome-coloured creatures that drop bonus materials. Ice is slick; mire ponds and deep cavern lakes float you at the surface (hold jump to swim up, hold <b>S</b> to dive, and press jump at the surface to leap out). The biome ores forge permanent relics at the Forge. Defeating the <b>Desert King</b> turns the Scorched Sands to living glass.</li>
@@ -462,7 +462,7 @@ export class UI {
 
     // Resources
     const r = state.resources;
-    const resSig = `${r.gold}|${r.stones}|${r.wood}|${r.gears}|${r.fallenStars}|${r.dirt}|${r.planks}|${r.campfires}|${r.soup}|${r.stew}|${r.flask}|${r.elixir}|${r.cores}`;
+    const resSig = `${r.gold}|${r.stones}|${r.wood}|${r.gears}|${r.fallenStars}|${r.dirt}|${r.planks}|${r.ropes}|${r.campfires}|${r.soup}|${r.stew}|${r.flask}|${r.elixir}|${r.cores}`;
     if (this.cache.get('resources') !== resSig) {
       this.cache.set('resources', resSig);
       const chips: [string, string, string, number][] = [
@@ -473,6 +473,7 @@ export class UI {
         ['star', ICONS.star, 'Stars', r.fallenStars],
         ['dirt', ICONS.dirt, 'Dirt', r.dirt],
         ['plank', ICONS.plank, 'Planks', r.planks],
+        ['rope', ICONS.rope, 'Rope', r.ropes],
         ['campfire', ICONS.campfire, 'Campfires', r.campfires],
       ];
       if (r.cores > 0) chips.push(['core', ICONS.core, 'Cores', r.cores]);
@@ -684,9 +685,9 @@ export class UI {
           { text: `<span class="q-count">${r.fallenStars}/1</span> Fallen Star — collect a golden star on the surface`, done: sOk },
         ];
         footer = all
-          ? 'Everything is ready. Open the Forge to craft the Warden\'s Awakening.'
-          : 'Press B anywhere to open the Forge — refine gear while you gather.';
-        btn = all ? 'Craft Awakening' : 'Open Forge';
+          ? 'Everything is ready. The Crafting Table in the sanctuary makes the Warden\'s Awakening.'
+          : 'Kaelen, the Ashen Smith, waits in the sanctuary — press E at him to refine gear.';
+        btn = all ? 'Go to the Crafting Table' : 'Find Kaelen';
         tab = all ? 'craft' : 'refine';
       } else {
         step = stepLabel(2);
@@ -697,7 +698,7 @@ export class UI {
           { text: 'Optional: place campfires and platforms before the fight', done: false, ready: false },
         ];
         footer = 'The Warden appears where you stand, wherever that is in the world. Use the Awakening from the hotbar with LMB.';
-        btn = 'Refine Gear';
+        btn = 'Find Kaelen';
         tab = 'refine';
       }
     } else if (!flags.bloom) {
@@ -710,7 +711,7 @@ export class UI {
         { text: 'Overgrown Thrusters unlocked — press Space in mid-air to double jump', done: state.hasThrusters },
       ];
       footer = 'After the Bloom, the Deepstone Golem waits in the vault below the valley.';
-      btn = 'Open Forge';
+      btn = 'Find Kaelen';
       tab = 'refine';
     } else if (flags.desertKingDefeated) {
       // The World Thread's ending, shown ahead of any optional step: the King is down and the Glassification remakes Scorched Sands.
@@ -728,7 +729,7 @@ export class UI {
           ? 'The World Thread is complete. The Prismatic Crown is forged — the Glass Court has a new sovereign.'
           : 'The World Thread is complete. Optional hunt: forge the Prismatic Crown at the Forge.')
         : 'Claim your victory at the court — the Glassification is about to begin.';
-      btn = 'Open Forge';
+      btn = 'Go to the Crafting Table';
       tab = 'craft';
     } else {
       // The Deepstone Vault chest counts as opened once its store exists (empty or broken).
@@ -742,7 +743,7 @@ export class UI {
           optionalAwakened(true),
         ];
         footer = 'Go down the glowing cave mouth in the western wilds to reach the vault. The Golem and its chest appear on the World Map once you travel there.';
-        btn = 'Refine Gear';
+        btn = 'Find Kaelen';
         tab = 'refine';
       } else {
         const outerForged = OUTER_RELICS.filter((relic) => hasRelic(state.relics, relic.id)).length;
@@ -754,7 +755,7 @@ export class UI {
             done: hasRelic(state.relics, relic.id),
           }));
           footer = `${outerForged}/${OUTER_RELICS.length} forged. The Forge\'s Crafting tab makes them; three deeper relics wait in the Zenith, the Caverns and the Core.`;
-          btn = 'Forge Relics';
+          btn = 'Go to the Crafting Table';
           tab = 'craft';
         } else {
           step = stepLabel(6);
@@ -782,7 +783,7 @@ export class UI {
     setText(this.els['quest-title'], title);
     setText(this.els['quest-footer'], footer);
     const btnEl = this.els['quest-btn'] as HTMLButtonElement;
-    btnEl.innerHTML = `${btn} <span>B</span>`;
+    btnEl.innerHTML = btn;
     this.els['quest-list'].innerHTML = items.map((it) => {
       const cls = [it.done ? 'done' : '', it.ready && !it.done ? 'ready' : ''].filter(Boolean).join(' ');
       return `<li class="${cls}"><span class="tick">${ICONS.check}</span><span>${it.text}</span></li>`;
@@ -1254,6 +1255,12 @@ export class UI {
       }
       case 'craft-campfire': {
         const res = g.craftCampfire();
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'craft-ropes': {
+        const res = g.craftRopes();
         if (res) this.view.result = res;
         this.renderWorkshop();
         break;

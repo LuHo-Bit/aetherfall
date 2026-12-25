@@ -512,12 +512,13 @@ function craftTab(game: Game, view: WorkshopViewState): string {
 
         <div class="card-box">
           <div class="box-title">${ICONS.plank} Field Supplies</div>
-          <div class="box-sub">Turn spare wood into wooden platforms and campfires. Place with right-click; campfires heal you when you stand nearby and let you rest with <b>E</b>.</div>
+          <div class="box-sub">Turn spare wood into wooden platforms and campfires, and vines into rope. Place with right-click; campfires heal you when you stand nearby and let you rest with <b>E</b>. Hang a rope on a block face, then hold <b>W</b> to climb and <b>S</b> to slide down.</div>
           <div class="quick-craft-row">
             <button class="btn btn-ghost btn-small" type="button" data-action="craft-planks" ${res.wood >= 4 ? '' : 'disabled'}>${ICONS.plank} Planks +8 <span style="color:var(--muted)">· 4 wood</span></button>
             <button class="btn btn-ghost btn-small" type="button" data-action="craft-campfire" ${res.wood >= 3 ? '' : 'disabled'}>${ICONS.campfire} Campfire +1 <span style="color:var(--muted)">· 3 wood</span></button>
+            <button class="btn btn-ghost btn-small" type="button" data-action="craft-ropes" ${res.vines >= 1 ? '' : 'disabled'}>${ICONS.rope} Rope +1 <span style="color:var(--muted)">· 1 vine</span></button>
           </div>
-          <div class="sub-action" style="margin-top:10px;text-align:left">You carry ${res.planks} planks and ${res.campfires} campfire${res.campfires === 1 ? '' : 's'}.</div>
+          <div class="sub-action" style="margin-top:10px;text-align:left">You carry ${res.planks} planks, ${res.campfires} campfire${res.campfires === 1 ? '' : 's'}, ${res.ropes} rope and ${res.vines} vine${res.vines === 1 ? '' : 's'}.</div>
         </div>
 
       </div>

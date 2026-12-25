@@ -96,9 +96,12 @@ export enum Tile {
   PrismaticShard = 38,
   // Verdant Expanse starter ore (appended so older tile ids in saves stay valid)
   CopperOre = 39,
+  // Terraria-style vertical travel: climbable rope, and cavern vines that give rope material
+  Vine = 40,
+  Rope = 41,
 }
 
-export const TILE_COUNT = 40;
+export const TILE_COUNT = 42;
 
 export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Air]: 'Air',
@@ -141,6 +144,8 @@ export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Glass]: 'Living Glass',
   [Tile.PrismaticShard]: 'Prismatic Shard',
   [Tile.CopperOre]: 'Copper Ore',
+  [Tile.Vine]: 'Cavern Vine',
+  [Tile.Rope]: 'Rope',
 };
 
 // Minimum pickaxe power needed to break a tile. Each pickaxe tier sets its base power (2 to 6).
@@ -186,6 +191,8 @@ export const TILE_HARDNESS: Record<Tile, number> = {
   [Tile.Water]: 99,
   [Tile.Glass]: 1,
   [Tile.PrismaticShard]: 2,
+  [Tile.Vine]: 0,
+  [Tile.Rope]: 0,
 };
 
 // Two layers: foreground tiles fill the playfield and block movement. Background tiles (tree trunks
@@ -195,7 +202,8 @@ const BACKGROUND_TILES: Tile[] = [Tile.Log, Tile.Leaves];
 export const BG_TILES: boolean[] = Array.from({ length: TILE_COUNT }, (_, i) => BACKGROUND_TILES.includes(i as Tile));
 // Non-solid tiles: every background tile, the one-way plank platform, campfires, chests, treasure and liquids.
 const NON_SOLID_TILES: Tile[] = [
-  Tile.Air, Tile.Plank, Tile.Campfire, Tile.Chest, Tile.Treasure, Tile.Magma, Tile.Water, ...BACKGROUND_TILES,
+  Tile.Air, Tile.Plank, Tile.Campfire, Tile.Chest, Tile.Treasure, Tile.Magma, Tile.Water,
+  Tile.Vine, Tile.Rope, ...BACKGROUND_TILES,
 ];
 export const SOLID_TILES: boolean[] = Array.from({ length: TILE_COUNT }, (_, i) => !NON_SOLID_TILES.includes(i as Tile));
 export const PLATFORM_TILES: boolean[] = Array.from({ length: TILE_COUNT }, (_, i) => i === Tile.Plank);
@@ -285,6 +293,8 @@ export interface Resources {
   ignisOre: number;
   glass: number;
   prismShards: number;
+  vines: number;
+  ropes: number;
 }
 
 // Everything that travels in the backpack (gold, stones and orbs are wallet currencies).
