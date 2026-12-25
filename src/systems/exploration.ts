@@ -1,7 +1,7 @@
 // Fog-of-war tracking for the minimap and World Map.
 // One bit per world tile marks ground the player has revealed. The mask is stored in the save as a
 // base64 bit field so the map stays black until the player travels there.
-import { WORLD_W, WORLD_H, VERDANT_W, OUTER_BIOME_W, LEGACY3_WORLD_W, LEGACY3_WORLD_H, clamp } from '../core/types';
+import { WORLD_W, WORLD_H, VERDANT_W, OUTER_BIOME_W, LEGACY3_WORLD_W, LEGACY3_WORLD_H, LEGACY7_WORLD_H, SKY_ROWS, clamp } from '../core/types';
 
 const EXPLORED_TILES = WORLD_W * WORLD_H;
 const EXPLORED_BYTES = Math.ceil(EXPLORED_TILES / 8);
@@ -121,6 +121,30 @@ export function migrateCol512(col: number): number {
   const b = Math.min(3, Math.floor((col - 112) / 100));
   const off = (col - 112) - b * 100;
   return VERDANT_W + b * OUTER_BIOME_W + off * 10;
+}
+
+// Lifts the explored mask of an older 128-row save (version 7) onto the taller world: the ground moved
+// down by SKY_ROWS rows, so every revealed tile moves down with it.
+export function migrateExploredSky(raw: unknown): string {
+  if (typeof raw !== 'string' || raw.length === 0) return '';
+  try {
+    const binary = typeof atob === 'function' ? atob(raw) : '';
+    if (binary.length !== Math.ceil(WORLD_W * LEGACY7_WORLD_H / 8)) return '';
+    const out = createExploredMask();
+    for (let row = 0; row < LEGACY7_WORLD_H; row++) {
+      const nr = row + SKY_ROWS;
+      if (nr >= WORLD_H) continue;
+      for (let col = 0; col < WORLD_W; col++) {
+        const oi = row * WORLD_W + col;
+        if ((binary.charCodeAt(oi >> 3) & (1 << (oi & 7))) === 0) continue;
+        const ni = nr * WORLD_W + col;
+        out[ni >> 3] |= 1 << (ni & 7);
+      }
+    }
+    return encodeExplored(out);
+  } catch {
+    return '';
+  }
 }
 
 // Stretches the explored mask of a 512 x 128 save (version 3 or 4) onto the current world.

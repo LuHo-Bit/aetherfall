@@ -1,6 +1,6 @@
 import type { Game } from '../game';
 import type { ItemInstance, OrbType, PickaxeId, RefineTarget, RelicId, WeaponClass } from '../core/types';
-import { RECIPE, formatNumber } from '../core/types';
+import { RECIPE, ENGINE_RECIPE, formatNumber } from '../core/types';
 import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, hardnessGateLabel, nextHardnessGate } from '../systems/tools';
 import {
   REFINE_STEPS, STONE_PRICE, ORB_INFO, ORB_ORDER, UPGRADE_BONUS,
@@ -463,6 +463,43 @@ function craftTab(game: Game, view: WorkshopViewState): string {
       : canForge ? 'Forge Warden\'s Awakening' : 'Not enough materials';
   const forgeDisabled = flags.wardenDefeated || res.awakening > 0 || !canForge;
 
+  // Engine Sigil: the endgame summon for The World Engine, open once the Desert King has fallen.
+  const engineItemsOk = res.ignisOre >= ENGINE_RECIPE.ignisOre
+    && res.abyssalOre >= ENGINE_RECIPE.abyssalOre
+    && res.prismShards >= ENGINE_RECIPE.prismShards
+    && res.gold >= ENGINE_RECIPE.gold;
+  const engineCanForge = flags.desertKingDefeated && !flags.worldEngineDefeated
+    && res.engineSigil < 1 && engineItemsOk;
+  const engineLabel = !flags.desertKingDefeated
+    ? 'Fell the Desert King first'
+    : flags.worldEngineDefeated
+      ? 'The World Engine is silent'
+      : res.engineSigil > 0
+        ? 'Forged — use it from the hotbar (LMB)'
+        : engineCanForge ? 'Forge Engine Sigil' : 'Not enough materials';
+  const engineDisabled = !flags.desertKingDefeated || flags.worldEngineDefeated || res.engineSigil > 0 || !engineItemsOk;
+  const engineCard = flags.desertKingDefeated ? `
+        <div class="card-box">
+          <div class="box-title">${ICONS.engine} Engine Sigil</div>
+          <div class="box-sub">The key to the Core. Put it on the hotbar, select it and press <b>LMB</b> anywhere in the world to summon <b>The World Engine</b>. Its fall breaks the seal that holds the sky together.</div>
+          <div class="recipe-result">
+            ${ICONS.engine}
+            <div>
+              <b>Engine Sigil</b>
+              <span>${res.engineSigil > 0 ? 'In your inventory — select it on the hotbar and press LMB to summon the Engine.' : 'Summons The World Engine anywhere in the world. Used up when it summons.'}</span>
+            </div>
+          </div>
+          <div class="recipe-row">
+            <span class="ing ${res.ignisOre >= ENGINE_RECIPE.ignisOre ? 'ok' : 'lack'}">${ICONS.ignis}<span>Ignis Ore <small>${res.ignisOre}/${ENGINE_RECIPE.ignisOre}</small></span></span>
+            <span class="ing ${res.abyssalOre >= ENGINE_RECIPE.abyssalOre ? 'ok' : 'lack'}">${ICONS.abyssal}<span>Abyssal Ore <small>${res.abyssalOre}/${ENGINE_RECIPE.abyssalOre}</small></span></span>
+            <span class="ing ${res.prismShards >= ENGINE_RECIPE.prismShards ? 'ok' : 'lack'}">${ICONS.prism}<span>Prismatic Shard <small>${res.prismShards}/${ENGINE_RECIPE.prismShards}</small></span></span>
+            <span class="ing ${res.gold >= ENGINE_RECIPE.gold ? 'ok' : 'lack'}">${ICONS.gold}<span>Gold <small>${formatNumber(res.gold)}/${formatNumber(ENGINE_RECIPE.gold)}</small></span></span>
+          </div>
+          ${banner(view.result)}
+          <button class="btn-refine ${engineCanForge ? 'awake-btn' : ''}" type="button" data-action="craft-engine-sigil" ${engineDisabled ? 'disabled' : ''}>${engineLabel}</button>
+          <div class="sub-action" style="margin-top:10px">Ignis Ore lies in the Core, Abyssal Ore in the Caverns, and Prismatic Shards in the Glassified dunes.</div>
+        </div>` : '';
+
   // Forge Relics: permanent gear made from the new ores (one relic per material).
   const relicCards = RELICS.map((relic) => {
     const owned = hasRelic(state.relics, relic.id);
@@ -509,6 +546,8 @@ function craftTab(game: Game, view: WorkshopViewState): string {
           <button class="btn-refine ${canForge ? 'awake-btn' : ''}" type="button" data-action="craft-awakening" ${forgeDisabled ? 'disabled' : ''}>${forgeLabel}</button>
           <div class="sub-action" style="margin-top:10px">Fell trees for wood, dig out gold-veined gear nodes, and pick up fallen stars on the surface.</div>
         </div>
+
+        ${engineCard}
 
         <div class="card-box">
           <div class="box-title">${ICONS.plank} Field Supplies</div>

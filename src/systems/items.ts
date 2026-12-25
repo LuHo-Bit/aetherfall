@@ -3,8 +3,8 @@ import type {
   RelicId, Resources, SaveData, StatKey, SwordStats, WeaponId, WorldFlags, PlayerSave, TombstoneSave, ToolKey,
 } from '../core/types';
 import {
-  SAVE_VERSION, WORLD_H, PLAYER_MAX_Y, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR_SIZE,
-  LEGACY_WORLD_W, LEGACY_WORLD_H, LEGACY3_WORLD_W, LEGACY3_WORLD_H, VERDANT_W, OUTER_BIOME_W,
+  SAVE_VERSION, WORLD_H, PLAYER_MAX_Y, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR_SIZE, SKY_ROWS,
+  LEGACY_WORLD_W, LEGACY_WORLD_H, LEGACY3_WORLD_W, LEGACY3_WORLD_H, LEGACY7_WORLD_H, VERDANT_W, OUTER_BIOME_W,
 } from '../core/types';
 
 // Number of Fallen Stars in the world: ten in the Verdant wilds and ten in every outer biome,
@@ -23,7 +23,7 @@ import {
 } from './storage';
 import { PICKAXE_DEFS, PICKAXE_IDS, isPickaxeId } from './tools';
 import { PACK_MAX, emptySlots, invAdd, syncInventoryResources } from './inventory';
-import { migrateCol512, migrateExplored512, sanitizeExplored } from './exploration';
+import { migrateCol512, migrateExplored512, migrateExploredSky, sanitizeExplored } from './exploration';
 import { RELIC_IDS, relicBonuses } from './relics';
 import { DEFAULT_MAP_SEED, MAX_MAP_SEED } from '../world/mapgen';
 import {
@@ -199,6 +199,9 @@ export function createDefaultResources(): Resources {
     prismShards: 0,
     vines: 0,
     ropes: 0,
+    engineSigil: 0,
+    voidIron: 0,
+    starMetalHard: 0,
   };
 }
 
@@ -225,7 +228,10 @@ export function createDefaultBag(): BagState {
 }
 
 export function createDefaultFlags(): WorldFlags {
-  return { wardenDefeated: false, bloom: false, caveBossDefeated: false, desertKingDefeated: false, glassification: false };
+  return {
+    wardenDefeated: false, bloom: false, caveBossDefeated: false,
+    desertKingDefeated: false, glassification: false, worldEngineDefeated: false, shattering: false,
+  };
 }
 
 export function createDefaultSave(seed: number = DEFAULT_MAP_SEED): SaveData {
@@ -533,7 +539,7 @@ function migrateToolKey(key: string): string {
 
 // Keeps only valid chest stores: in-bounds cell keys, unique chests, 24 slots, each a valid stack.
 // Chests may hold tools as well as materials now that tools are real inventory items.
-function cleanChests(raw: unknown, legacy: boolean | 'v5'): ChestSave[] {
+function cleanChests(raw: unknown, legacy: boolean | 'v5', rowShift = 0): ChestSave[] {
   if (!Array.isArray(raw)) return [];
   const out: ChestSave[] = [];
   const seen = new Set<number>();
@@ -552,6 +558,11 @@ function cleanChests(raw: unknown, legacy: boolean | 'v5'): ChestSave[] {
       const mapped = migrateCellKey512(key);
       if (mapped === null) continue;
       newKey = mapped;
+    } else if (rowShift !== 0) {
+      const col = key % WORLD_W;
+      const row = Math.floor(key / WORLD_W) + rowShift;
+      if (row < 0 || row >= WORLD_H) continue;
+      newKey = row * WORLD_W + col;
     }
     if (newKey < 0 || newKey >= cellLimit || seen.has(newKey)) continue;
     seen.add(newKey);
@@ -701,7 +712,9 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const legacyInventory = raw.version === LEGACY_WORLD_VERSION || raw.version === LEGACY_INVENTORY_VERSION;
   const legacyV5 = raw.version === 5;
   const legacyV6 = raw.version === 6;
-  if (raw.version !== SAVE_VERSION && !legacyInventory && !legacy512World && !legacyV5 && !legacyV6) return base;
+  // Version 7 worlds were 16 rows shorter: the ground sits SKY_ROWS lower now, so lift its edits.
+  const legacyV7 = raw.version === 7;
+  if (raw.version !== SAVE_VERSION && !legacyInventory && !legacy512World && !legacyV5 && !legacyV6 && !legacyV7) return base;
   const chestWorld: boolean | 'v5' = legacyWorld ? true : legacy512World ? 'v5' : false;
 
   const rawSword = isRecord(raw.sword) ? raw.sword : {};
@@ -734,7 +747,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     campfires: 0, chests: 0, soup: 0, stew: 0, flask: 0, elixir: 0, copperOre: 0, ironOre: 0,
     astralOre: 0, stoneBlocks: 0, cores: 0, glowherb: 0, embercap: 0, aetherDust: 0,
     fireOre: 0, frostOre: 0, jungleOre: 0, corruptionShards: 0, starMetal: 0, abyssalOre: 0, ignisOre: 0,
-    glass: 0, prismShards: 0, vines: 0, ropes: 0,
+    glass: 0, prismShards: 0, vines: 0, ropes: 0, engineSigil: 0, voidIron: 0, starMetalHard: 0,
   };
   // Gold and stones are wallet currencies. Item counts are rebuilt from the slots below.
   const resources: Resources = { ...emptyRes };
@@ -748,7 +761,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   };
   bag.backpack = bag.satchel && (rawBag ? cleanBool(rawBag.backpack, false) : false);
   const cap = BASE_BAG_SLOTS + (bag.satchel ? SATCHEL_SLOTS : 0) + (bag.backpack ? BACKPACK_SLOTS : 0);
-  const chests = cleanChests(raw.chests, chestWorld);
+  const chests = cleanChests(raw.chests, chestWorld, legacyV7 ? SKY_ROWS : 0);
 
   let inventory: InventoryArrays;
   if (legacyInventory) {
@@ -781,7 +794,11 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     caveBossDefeated: cleanBool(rawFlags.caveBossDefeated, base.flags.caveBossDefeated),
     desertKingDefeated: cleanBool(rawFlags.desertKingDefeated, base.flags.desertKingDefeated),
     glassification: cleanBool(rawFlags.glassification, base.flags.glassification),
+    worldEngineDefeated: cleanBool(rawFlags.worldEngineDefeated, base.flags.worldEngineDefeated),
+    shattering: cleanBool(rawFlags.shattering, base.flags.shattering),
   };
+  // Saves from before the Shattering event: a fallen World Engine always means the sky is broken.
+  if (flags.worldEngineDefeated) flags.shattering = true;
 
   const rawMastery = isRecord(raw.mastery) ? raw.mastery : {};
   // Per-class mastery (v6). Version 5 and older saves carried a single melee mastery: keep it as the melee tree.
@@ -823,6 +840,11 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     } else if (legacy512World) {
       const mapped = migrateCellKey512(e[0]);
       if (mapped !== null) tileDiff.push([mapped, e[1]]);
+    } else if (legacyV7) {
+      if (e[0] < 0 || e[0] >= LEGACY7_WORLD_H * WORLD_W) continue;
+      const row = Math.floor(e[0] / WORLD_W) + SKY_ROWS;
+      if (row >= WORLD_H) continue;
+      tileDiff.push([row * WORLD_W + (e[0] % WORLD_W), e[1]]);
     } else if (e[0] >= 0 && e[0] < tileLimit) {
       tileDiff.push([e[0], e[1]]);
     }
@@ -868,7 +890,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     hasAwakening: cleanBool(raw.hasAwakening, base.hasAwakening) && !flags.wardenDefeated,
     hasThrusters: cleanBool(raw.hasThrusters, base.hasThrusters),
     collectedStars,
-    explored: legacy512World ? migrateExplored512(raw.explored) : sanitizeExplored(raw.explored),
+    explored: legacy512World ? migrateExplored512(raw.explored) : legacyV7 ? migrateExploredSky(raw.explored) : sanitizeExplored(raw.explored),
     tileDiff,
     enemiesKilled: cleanInt(raw.enemiesKilled, 0),
     playTime: cleanNum(raw.playTime, 0, 0, 1_000_000_000),

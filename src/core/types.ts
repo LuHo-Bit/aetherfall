@@ -3,7 +3,12 @@
 // original 112-column home region and adds a wide seeded wild, then four 1000-column outer biomes.
 // Vertically it keeps the original surface rows and adds the Zenith sky above them and the Caverns and Core below.
 export const WORLD_W = 5120;
-export const WORLD_H = 128;
+export const WORLD_H = 144;
+// The sky above the ground got taller: the ground, the caverns and the Core keep their old height in
+// world units, and the Zenith sky islands stay near the top, so a lot of open air sits below them.
+export const SKY_ROWS = 16;
+// Height of the world before SKY_ROWS was added, used to lift older saves onto the taller grid.
+export const LEGACY7_WORLD_H = 128;
 // Widths of the biomes. Verdant = 1120 columns, each outer biome = 1000 columns (10x the old 512 world).
 export const VERDANT_W = 1120;
 export const OUTER_BIOME_W = 1000;
@@ -12,16 +17,16 @@ export const LEGACY_WORLD_W = 112;
 export const LEGACY_WORLD_H = 48;
 export const LEGACY3_WORLD_W = 512;
 export const LEGACY3_WORLD_H = 128;
-// Zenith sky: rows 0..17. Surface islands float in rows 4..11.
-export const ZENITH_ROWS = 18;
+// Zenith sky: rows 0..33. Surface islands float in rows 4..11, far above the ground.
+export const ZENITH_ROWS = 34;
 // Highest player y that a save keeps: the open sky above the Zenith lets a double jump rise this far.
 export const PLAYER_MAX_Y = WORLD_H + 16;
-export const ZENITH_LOW_GRAVITY_Y = WORLD_H - 12;
+export const ZENITH_LOW_GRAVITY_Y = WORLD_H - 12 - SKY_ROWS;
 // Depth strata below the surface.
-export const CAVERN_TOP_ROW = 58;
-export const CORE_TOP_ROW = 92;
+export const CAVERN_TOP_ROW = 58 + SKY_ROWS;
+export const CORE_TOP_ROW = 92 + SKY_ROWS;
 
-export const CAMP_SURFACE_ROW = 22;
+export const CAMP_SURFACE_ROW = 22 + SKY_ROWS;
 export const SANCTUARY_X = 14.5;
 export const POT_X = 11.6;
 export const ALEMBIC_X = 24.3;
@@ -34,7 +39,7 @@ export const BOSS_MAX_HP = 2500;
 // Scorched Sands: the Sunken Court, the arena of the Desert King (cols 1520-1599, flat surface row 23).
 export const DESERT_ARENA_COL0 = 1520;
 export const DESERT_ARENA_COL1 = 1599;
-export const DESERT_ARENA_ROW = 23;
+export const DESERT_ARENA_ROW = 23 + SKY_ROWS;
 export const DESERT_ARENA_GROUND_Y = WORLD_H - DESERT_ARENA_ROW; // 105
 export const DESERT_ARENA_LEFT = DESERT_ARENA_COL0 + 0.5; // 1520.5
 export const DESERT_ARENA_RIGHT = DESERT_ARENA_COL1 + 0.5; // 1599.5
@@ -42,8 +47,15 @@ export const DESERT_THRONE_X = DESERT_ARENA_COL0 + 63.5;
 export const DESERT_KING_NAME = 'Desert King';
 export const DESERT_KING_MAX_HP = 3600;
 
+// The World Engine: the trigger boss of The Shattering, summoned anywhere with an Engine Sigil.
+export const WORLD_ENGINE_NAME = 'The World Engine';
+export const WORLD_ENGINE_MAX_HP = 4800;
+
+// Materials for the Engine Sigil at the Crafting Table (endgame: after the Desert King falls).
+export const ENGINE_RECIPE = { ignisOre: 6, abyssalOre: 4, prismShards: 2, gold: 2000 } as const;
+
 export const SAVE_KEY = 'aetherfall-save-v2';
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 10;
 
 export const RECIPE = { gears: 10, wood: 50, fallenStars: 1 } as const;
 
@@ -99,9 +111,12 @@ export enum Tile {
   // Terraria-style vertical travel: climbable rope, and cavern vines that give rope material
   Vine = 40,
   Rope = 41,
+  // The Shattering hardmode ores: Void-Iron in the Caverns, Star-Metal in the Core.
+  VoidIron = 42,
+  StarMetalOre = 43,
 }
 
-export const TILE_COUNT = 42;
+export const TILE_COUNT = 44;
 
 export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Air]: 'Air',
@@ -146,6 +161,8 @@ export const TILE_NAMES: Record<Tile, string> = {
   [Tile.CopperOre]: 'Copper Ore',
   [Tile.Vine]: 'Cavern Vine',
   [Tile.Rope]: 'Rope',
+  [Tile.VoidIron]: 'Void-Iron',
+  [Tile.StarMetalOre]: 'Star-Metal',
 };
 
 // Minimum pickaxe power needed to break a tile. Each pickaxe tier sets its base power (2 to 6).
@@ -193,6 +210,9 @@ export const TILE_HARDNESS: Record<Tile, number> = {
   [Tile.PrismaticShard]: 2,
   [Tile.Vine]: 0,
   [Tile.Rope]: 0,
+  // Hardmode: Void-Iron needs the Star Metal pickaxe (power 5), Star-Metal needs Ignis (power 6).
+  [Tile.VoidIron]: 5,
+  [Tile.StarMetalOre]: 6,
 };
 
 // Two layers: foreground tiles fill the playfield and block movement. Background tiles (tree trunks
@@ -257,7 +277,7 @@ export interface ItemInstance {
 export type OrbType = 'transmutation' | 'augmentation' | 'scouring' | 'exalted';
 
 // Forge relics: permanent gear crafted from the new ores (see systems/relics.ts).
-export type RelicId = 'cinderBand' | 'rimeglassCharm' | 'sporewardCrown' | 'voidpulseLens' | 'starforgedSignet' | 'abyssalLodestone' | 'emberheart' | 'prismaticCrown';
+export type RelicId = 'cinderBand' | 'rimeglassCharm' | 'sporewardCrown' | 'voidpulseLens' | 'starforgedSignet' | 'abyssalLodestone' | 'emberheart' | 'prismaticCrown' | 'shatterheart';
 
 export type OrbCounts = Record<OrbType, number>;
 
@@ -295,6 +315,9 @@ export interface Resources {
   prismShards: number;
   vines: number;
   ropes: number;
+  engineSigil: number;
+  voidIron: number;
+  starMetalHard: number;
 }
 
 // Everything that travels in the backpack (gold, stones and orbs are wallet currencies).
@@ -325,6 +348,8 @@ export interface WorldFlags {
   caveBossDefeated: boolean;
   desertKingDefeated: boolean;
   glassification: boolean;
+  worldEngineDefeated: boolean;
+  shattering: boolean;
 }
 
 export interface MasteryState {

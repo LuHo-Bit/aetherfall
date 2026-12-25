@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   Tile, WORLD_W, WORLD_H, VERDANT_W, CAMP_SURFACE_ROW, SOLID_TILES, PLATFORM_TILES, BG_TILES,
-  CAVERN_TOP_ROW, CORE_TOP_ROW, DESERT_ARENA_COL0,
+  CAVERN_TOP_ROW, CORE_TOP_ROW, DESERT_ARENA_COL0, SKY_ROWS,
   clamp, rowTopY, rowCenterY, yToRow, tileKey,
   type ItemKey, type OrbCounts,
 } from '../core/types';
@@ -22,15 +22,16 @@ export interface TreasureDef {
   col: number; row: number; gold: number; stones: number; orbs: Partial<OrbCounts>; items: [ItemKey, number][];
 }
 export const CORE_HALLS = [56, 430, 800, 1160, 1500, 1860, 2260, 2660, 3060, 3460, 3860, 4260, 4660, 5030];
+// Rows below the sky moved down when the sky grew, so every fixed deep row carries SKY_ROWS.
 export const CAVERN_VAULTS: [number, number][] = [
-  [56, 80], [276, 80], [780, 80], [1280, 80], [1780, 80], [2280, 80],
-  [2780, 80], [3280, 80], [3780, 80], [4280, 80], [4780, 80],
+  [56, 80 + SKY_ROWS], [276, 80 + SKY_ROWS], [780, 80 + SKY_ROWS], [1280, 80 + SKY_ROWS], [1780, 80 + SKY_ROWS], [2280, 80 + SKY_ROWS],
+  [2780, 80 + SKY_ROWS], [3280, 80 + SKY_ROWS], [3780, 80 + SKY_ROWS], [4280, 80 + SKY_ROWS], [4780, 80 + SKY_ROWS],
 ];
 // The Deepstone Vault chest (vault cols 60-68, floor row 43): the cave mini-boss guards it.
-export const DEEPSTONE_VAULT_CHEST = { col: 68, row: 42 };
+export const DEEPSTONE_VAULT_CHEST = { col: 68, row: 42 + SKY_ROWS };
 const VERDANT_TREASURE_SPOTS: TreasureDef[] = [
-  { col: 40, row: 41, gold: 140, stones: 1, orbs: { augmentation: 1 }, items: [['glowherb', 2], ['aetherDust', 2]] },
-  { col: 51, row: 43, gold: 260, stones: 2, orbs: { transmutation: 1, scouring: 1 }, items: [['astralOre', 4], ['aetherDust', 3], ['flask', 1]] },
+  { col: 40, row: 41 + SKY_ROWS, gold: 140, stones: 1, orbs: { augmentation: 1 }, items: [['glowherb', 2], ['aetherDust', 2]] },
+  { col: 51, row: 43 + SKY_ROWS, gold: 260, stones: 2, orbs: { transmutation: 1, scouring: 1 }, items: [['astralOre', 4], ['aetherDust', 3], ['flask', 1]] },
   { col: DEEPSTONE_VAULT_CHEST.col, row: DEEPSTONE_VAULT_CHEST.row, gold: 420, stones: 3, orbs: { augmentation: 1, exalted: 1 }, items: [['astralOre', 6], ['aetherDust', 4], ['stew', 1], ['fallenStars', 1]] },
 ];
 // A sky vault sits on one free island in the desert and one in the snow; the layout picks the island.
@@ -178,6 +179,10 @@ function getTileMaterial(tile: Tile, bloom: boolean): THREE.MeshStandardMaterial
     mat = new THREE.MeshStandardMaterial({
       map, roughness: 0.34, metalness: 0.2, emissive: new THREE.Color('#8fe6ff'), emissiveMap: map, emissiveIntensity: 1.2,
     });
+  } else if (tile === Tile.VoidIron) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.45, metalness: 0.3, emissive: new THREE.Color('#8a3cff'), emissiveMap: map, emissiveIntensity: 1.15 });
+  } else if (tile === Tile.StarMetalOre) {
+    mat = new THREE.MeshStandardMaterial({ map, roughness: 0.4, metalness: 0.35, emissive: new THREE.Color('#ffe08a'), emissiveMap: map, emissiveIntensity: 1.25 });
   } else {
     mat = new THREE.MeshStandardMaterial({ map, roughness: 0.93, metalness: 0.02 });
   }
@@ -253,6 +258,8 @@ export class World {
   treeCells: number[][] = [];
   readonly gearNodes: { col: number; row: number }[] = [];
   readonly treasureNodes: { col: number; row: number }[] = [];
+  // Cave ceilings that can hold a vine strand: col/row is the top tile, len is the full length.
+  readonly vineSpots: { col: number; row: number; len: number }[] = [];
   // Fallen Stars: ten on the Verdant surface and ten in every outer biome (from the seeded layout).
   starCols: number[] = [];
   skyGates: SkyGateDef[] = [];
@@ -262,6 +269,8 @@ export class World {
   bloomActive = false;
   // True once the Desert King has fallen: Scorched Sands is living glass and Prismatic Shards grow there.
   glassActive = false;
+  // True once the World Engine has fallen: the hardmode ores grow in the Caverns and the Core.
+  shatterActive = false;
   // Bumped on every rebuild so the survey map can cache its base image.
   revision = 0;
 
@@ -270,14 +279,14 @@ export class World {
   private campfireMat: THREE.SpriteMaterial | null = null;
 
   constructor(
-    scene: THREE.Scene, seed = DEFAULT_MAP_SEED, diff: [number, number][] = [], bloom = false, glass = false,
+    scene: THREE.Scene, seed = DEFAULT_MAP_SEED, diff: [number, number][] = [], bloom = false, glass = false, shattered = false,
   ) {
     this.group.add(this.chunkRoot, this.propRoot, this.decorRoot, this.bloomRoot);
     scene.add(this.group);
-    this.reset(seed, diff, bloom, glass);
+    this.reset(seed, diff, bloom, glass, shattered);
   }
 
-  reset(seed: number = this.seed, diff: [number, number][] = [], bloom = false, glass = false): void {
+  reset(seed: number = this.seed, diff: [number, number][] = [], bloom = false, glass = false, shattered = false): void {
     const layout = getMapLayout(seed);
     this.seed = layout.seed;
     this.layout = layout;
@@ -289,9 +298,11 @@ export class World {
     this.treasureSpots = buildTreasureSpots(layout);
     this.bloomActive = bloom;
     this.glassActive = glass;
+    this.shatterActive = shattered;
     this.diff = new Map<number, Tile>();
     for (const [k, v] of diff) this.diff.set(k, v as Tile);
     this.generate();
+    if (this.shatterActive) this.injectShatterOres();
     for (const [k, v] of this.diff) this.tiles[k] = v;
     // A save from before the caves can hold an edited (Air) cell where a climb ledge now sits.
     // Restore that ledge so the shaft stays climbable; a player's non-air build on the cell is kept.
@@ -301,6 +312,58 @@ export class World {
     }
     this.rebuild();
     this.rebuildDecor();
+  }
+
+  // Hardmode ore injection: the Shattering seeds Void-Iron into the Caverns and Star-Metal into the
+  // Core. Ores only replace stone that touches open air, so a vein is always visible from a tunnel.
+  // The result depends only on the seed, so old saves get the same veins and no save data is spent.
+  private injectShatterOres(): void {
+    const stoneish = (t: Tile): boolean => t === Tile.Stone || t === Tile.Deepstone || t === Tile.Voidstone
+      || t === Tile.Froststone || t === Tile.MireStone || t === Tile.Corestone;
+    const exposed = (c: number, r: number): boolean => {
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as [number, number][]) {
+        if (this.getTile(c + dc, r + dr) === Tile.Air) return true;
+      }
+      return false;
+    };
+    for (let col = 1; col < WORLD_W - 1; col++) {
+      for (let row = CAVERN_TOP_ROW; row < WORLD_H - 2; row++) {
+        const idx = tileKey(col, row);
+        const t = this.tiles[idx];
+        if (!stoneish(t)) continue;
+        if (!exposed(col, row)) continue;
+        if (row < CORE_TOP_ROW) {
+          if (fbm2(col * 0.33 + 71, row * 0.37 + 13, this.nseed(3311), 3) > 0.738) this.tiles[idx] = Tile.VoidIron;
+        } else if (fbm2(col * 0.31 + 83, row * 0.35 + 29, this.nseed(3321), 3) > 0.75) {
+          this.tiles[idx] = Tile.StarMetalOre;
+        }
+      }
+    }
+    // Two starter pockets so a player who just broke the seal can find each ore close to home.
+    this.sprinkleShatterOre(Tile.VoidIron, 46, CAVERN_TOP_ROW + 3, 10);
+    this.sprinkleShatterOre(Tile.StarMetalOre, 62, CORE_TOP_ROW + 6, 8);
+  }
+
+  // Turns nearby exposed stone into the given hardmode ore, nearest to (fromCol, fromRow) first.
+  private sprinkleShatterOre(tile: Tile, fromCol: number, fromRow: number, count: number): void {
+    let placed = 0;
+    for (let radius = 1; radius < 40 && placed < count; radius++) {
+      for (let d = -radius; d <= radius && placed < count; d++) {
+        for (const [c, r] of [[fromCol + d, fromRow - radius], [fromCol + d, fromRow + radius], [fromCol - radius, fromRow + d], [fromCol + radius, fromRow + d]] as [number, number][]) {
+          if (c < 1 || c >= WORLD_W - 1 || r < 1 || r >= WORLD_H - 1) continue;
+          const k = tileKey(c, r);
+          const t = this.tiles[k];
+          if (t !== Tile.Stone && t !== Tile.Deepstone && t !== Tile.Corestone) continue;
+          let open = false;
+          for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as [number, number][]) {
+            if (this.getTile(c + dc, r + dr) === Tile.Air) { open = true; break; }
+          }
+          if (!open) continue;
+          this.tiles[k] = tile;
+          placed++;
+        }
+      }
+    }
   }
 
   setBloom(bloom: boolean): void {
@@ -360,29 +423,29 @@ export class World {
                 : b.id === 'mire' ? Tile.Mycelium
                   : Tile.CorruptedCrust;
         } else if (row > h) {
-          const inCore = row >= CORE_TOP_ROW + 4 && row <= 123;
+          const inCore = row >= CORE_TOP_ROW + 4 && row <= 123 + SKY_ROWS;
           if (b.id === 'verdant') {
             if (row <= h + 3) t = Tile.Dirt;
-            else if (row <= 36) t = Tile.Stone;
+            else if (row <= 36 + SKY_ROWS) t = Tile.Stone;
             else if (inCore) t = Tile.Corestone;
             else t = Tile.Deepstone;
           } else if (b.id === 'desert') {
             if (row <= h + 10) t = Tile.Sandstone;
-            else if (row <= 47) t = Tile.Stone;
+            else if (row <= 47 + SKY_ROWS) t = Tile.Stone;
             else if (inCore) t = Tile.Corestone;
             else t = Tile.Deepstone;
           } else if (b.id === 'snow') {
             if (row <= h + 2) t = Tile.Ice;
-            else if (row <= 52) t = Tile.Froststone;
+            else if (row <= 52 + SKY_ROWS) t = Tile.Froststone;
             else if (inCore) t = Tile.Corestone;
             else t = Tile.Deepstone;
           } else if (b.id === 'mire') {
             // Mycelium sits straight on Mirestone (a brown Dirt band under it read as wooden planks).
-            if (row <= 50) t = Tile.MireStone;
+            if (row <= 50 + SKY_ROWS) t = Tile.MireStone;
             else if (inCore) t = Tile.Corestone;
             else t = Tile.Deepstone;
           } else {
-            if (row <= 52) t = Tile.Voidstone;
+            if (row <= 52 + SKY_ROWS) t = Tile.Voidstone;
             else if (inCore) t = Tile.Corestone;
             else t = Tile.Deepstone;
           }
@@ -395,7 +458,7 @@ export class World {
     // Caves in the forest hills and under the Verdant wilds.
     for (let col = 30; col < VERDANT_W; col++) {
       const h = this.surfaceRows[col];
-      for (let row = h + 5; row < 46; row++) {
+      for (let row = h + 5; row < 46 + SKY_ROWS; row++) {
         const n = fbm2(col * 0.16 + 3.1, row * 0.22 + 1.7, this.nseed(51), 3);
         const n2 = fbm2(col * 0.07 + 10, row * 0.1 + 4, this.nseed(77), 2);
         if (n * 0.64 + n2 * 0.36 > 0.605) this.tiles[tileKey(col, row)] = Tile.Air;
@@ -409,29 +472,29 @@ export class World {
         this.tiles[tileKey(c, floorRow)] = Tile.Deepstone;
       }
     };
-    carveRoom(35, 42, 42, 5);
-    for (let r = this.surfaceRows[CAVE_SHAFT_COLS[0]]; r <= 41; r++) {
+    carveRoom(35, 42, 42 + SKY_ROWS, 5);
+    for (let r = this.surfaceRows[CAVE_SHAFT_COLS[0]]; r <= 41 + SKY_ROWS; r++) {
       for (const c of CAVE_SHAFT_COLS) this.tiles[tileKey(c, r)] = Tile.Air;
     }
-    carveRoom(43, 47, 43, 3);
-    carveRoom(48, 54, 44, 5);
-    carveRoom(55, 59, 43, 4);
-    carveRoom(60, 68, 43, 5);
+    carveRoom(43, 47, 43 + SKY_ROWS, 3);
+    carveRoom(48, 54, 44 + SKY_ROWS, 5);
+    carveRoom(55, 59, 43 + SKY_ROWS, 4);
+    carveRoom(60, 68, 43 + SKY_ROWS, 5);
 
-    // Ore veins through the Verdant hills and wilds (rows up to 45, as in the original world).
+    // Ore veins through the Verdant hills and wilds.
     for (let col = 2; col < VERDANT_W - 2; col++) {
       const h = this.surfaceRows[col];
-      for (let row = h + 4; row < 46; row++) {
+      for (let row = h + 4; row < 46 + SKY_ROWS; row++) {
         const idx = tileKey(col, row);
         const t = this.tiles[idx];
         if (t !== Tile.Stone && t !== Tile.Deepstone) continue;
         // Copper sits in the upper layers (rows up to 30), iron a little deeper, astral below that.
         const copperN = fbm2(col * 0.34 + 11, row * 0.34 + 4, this.nseed(91), 2);
-        if (row <= 30 && copperN > 0.67) { this.tiles[idx] = Tile.CopperOre; continue; }
+        if (row <= 30 + SKY_ROWS && copperN > 0.67) { this.tiles[idx] = Tile.CopperOre; continue; }
         const ironN = fbm2(col * 0.31 + 5, row * 0.31 + 9, this.nseed(101), 2);
-        if (row <= 34 && ironN > 0.69) { this.tiles[idx] = Tile.IronOre; continue; }
+        if (row <= 34 + SKY_ROWS && ironN > 0.69) { this.tiles[idx] = Tile.IronOre; continue; }
         const astralN = fbm2(col * 0.28 + 17, row * 0.28 + 2, this.nseed(131), 2);
-        if (row >= 31 && astralN > 0.71) this.tiles[idx] = Tile.AstralOre;
+        if (row >= 31 + SKY_ROWS && astralN > 0.71) this.tiles[idx] = Tile.AstralOre;
       }
     }
 
@@ -488,7 +551,7 @@ export class World {
       const bo = this.layout.biomes[b.id];
       for (let col = b.c0 + 2; col <= b.c1 - 2; col++) {
         const h = this.surfaceRows[col];
-        for (let row = h + 5; row <= 88; row++) {
+        for (let row = h + 5; row <= 88 + SKY_ROWS; row++) {
           const idx = tileKey(col, row);
           const t = this.tiles[idx];
           if (t === Tile.Air || t === Tile.Deepstone) continue;
@@ -518,7 +581,7 @@ export class World {
       const bo = this.layout.biomes[b.id];
       for (let col = b.c0 + 2; col <= b.c1 - 2; col++) {
         const h = this.surfaceRows[col];
-        for (let row = h + 4; row <= 88; row++) {
+        for (let row = h + 4; row <= 88 + SKY_ROWS; row++) {
           const idx = tileKey(col, row);
           const t = this.tiles[idx];
           if (t === Tile.Air || t === Tile.Deepstone || t === Tile.Ice) continue;
@@ -551,7 +614,7 @@ export class World {
       const bo = this.layout.biomes[b.id];
       for (let col = b.c0 + 2; col <= b.c1 - 2; col++) {
         const h = this.surfaceRows[col];
-        for (let row = h + 5; row <= 88; row++) {
+        for (let row = h + 5; row <= 88 + SKY_ROWS; row++) {
           const idx = tileKey(col, row);
           const t = this.tiles[idx];
           if (t === Tile.Air || t === Tile.Deepstone) continue;
@@ -573,7 +636,7 @@ export class World {
       const bo = this.layout.biomes[b.id];
       for (let col = b.c0 + 2; col <= b.c1 - 2; col++) {
         const h = this.surfaceRows[col];
-        for (let row = h + 4; row <= 90; row++) {
+        for (let row = h + 4; row <= 90 + SKY_ROWS; row++) {
           const idx = tileKey(col, row);
           const t = this.tiles[idx];
           if (t === Tile.Air || t === Tile.Deepstone) continue;
@@ -612,10 +675,10 @@ export class World {
       }
     }
 
-    // ===== Global depth: Caverns (rows 58-91) and Core (rows 96-123) =====
+    // ===== Global depth: Caverns and Core =====
     // Huge open caverns with underground lakes.
     for (let col = 2; col <= WORLD_W - 3; col++) {
-      for (let row = CAVERN_TOP_ROW; row <= 91; row++) {
+      for (let row = CAVERN_TOP_ROW; row <= 91 + SKY_ROWS; row++) {
         const n = fbm2(col * 0.052 + 2.3, row * 0.095 + 5.1, this.nseed(301), 3) * 0.68
           + fbm2(col * 0.021 + 9.7, row * 0.04 + 3.3, this.nseed(311), 2) * 0.32;
         if (n > 0.565) this.tiles[tileKey(col, row)] = Tile.Air;
@@ -626,15 +689,15 @@ export class World {
       this.carveVault(vc - 3, vc + 3, floorRow, 3, Tile.Deepstone, Tile.Deepstone);
     }
     for (let col = 2; col <= WORLD_W - 3; col++) {
-      const waterRow = 86 + Math.round(
+      const waterRow = 86 + SKY_ROWS + Math.round(
         2.2 * Math.sin(col * 0.043 + this.layout.phases[0]) + 1.2 * Math.sin(col * 0.017 + this.layout.phases[1]),
       );
-      for (let row = CAVERN_TOP_ROW; row <= 91; row++) {
+      for (let row = CAVERN_TOP_ROW; row <= 91 + SKY_ROWS; row++) {
         const idx = tileKey(col, row);
         const t = this.tiles[idx];
         if (t === Tile.Deepstone) {
           if (fbm2(col * 0.33 + 13, row * 0.33 + 17, this.nseed(331), 2) > 0.71) this.tiles[idx] = Tile.AbyssalOre;
-          else if (row >= 70 && fbm2(col * 0.28 + 27, row * 0.3 + 5, this.nseed(341), 2) > 0.70) this.tiles[idx] = Tile.AstralOre;
+          else if (row >= 70 + SKY_ROWS && fbm2(col * 0.28 + 27, row * 0.3 + 5, this.nseed(341), 2) > 0.70) this.tiles[idx] = Tile.AstralOre;
         } else if (t === Tile.Air && row >= waterRow) {
           this.tiles[idx] = Tile.Water;
         }
@@ -644,7 +707,7 @@ export class World {
     // Core: magma chambers carved through the Corestone, with two-deep magma pools.
     for (let col = 2; col <= WORLD_W - 3; col++) {
       let magmaDepth = 0;
-      for (let row = 123; row >= 96; row--) {
+      for (let row = 123 + SKY_ROWS; row >= 96 + SKY_ROWS; row--) {
         const idx = tileKey(col, row);
         if (this.tiles[idx] !== Tile.Corestone) { magmaDepth = 0; continue; }
         const n = fbm2(col * 0.075 + 11.3, row * 0.13 + 4.7, this.nseed(401), 3) * 0.64
@@ -659,7 +722,7 @@ export class World {
     }
     // Ignis Ore veins through the remaining Corestone.
     for (let col = 2; col <= WORLD_W - 3; col++) {
-      for (let row = 96; row <= 123; row++) {
+      for (let row = 96 + SKY_ROWS; row <= 123 + SKY_ROWS; row++) {
         const idx = tileKey(col, row);
         if (this.tiles[idx] !== Tile.Corestone) continue;
         if (fbm2(col * 0.31 + 43, row * 0.33 + 31, this.nseed(421), 2) > 0.695) this.tiles[idx] = Tile.IgnisOre;
@@ -668,7 +731,7 @@ export class World {
     // Demonic halls of the Core: six-chamber vaults of Demon Brick with magma trenches
     // and a treasure chest on the centre dais.
     for (const c of CORE_HALLS) {
-      const left = c - 9, right = c + 9, top = 109, floor = 118;
+      const left = c - 9, right = c + 9, top = 109 + SKY_ROWS, floor = 118 + SKY_ROWS;
       for (let col = left; col <= right; col++) {
         for (let row = top; row <= floor; row++) {
           const edge = col === left || col === right || row === top || row === floor;
@@ -692,12 +755,16 @@ export class World {
         if (!SOLID_TILES[above]) continue;
         if (hash2(col, row, 607) > 0.15) continue;
         const length = 2 + Math.floor(hash2(col, row, 613) * 4);
+        let grown = 0;
         for (let d = 0; d < length; d++) {
           const r = row + d;
           const i2 = tileKey(col, r);
           if (r >= WORLD_H - 4 || this.tiles[i2] !== Tile.Air) break;
           this.tiles[i2] = Tile.Vine;
+          grown += 1;
         }
+        // Remember the ceiling so cut strands can grow back over time.
+        if (grown > 0) this.vineSpots.push({ col, row, len: grown });
       }
     }
 
@@ -751,6 +818,19 @@ export class World {
     for (const [col, off] of this.gearDefs) {
       const row = this.surfaceRows[col] + off;
       this.tiles[tileKey(col, row)] = Tile.GearOre;
+    }
+
+    // Keep only the vine strands that survived every later pass, so cut vines grow back where they can.
+    this.vineSpots.length = 0;
+    for (let col = 2; col <= WORLD_W - 3; col++) {
+      for (let row = 24; row < WORLD_H - 5; row++) {
+        if (this.tiles[tileKey(col, row)] !== Tile.Vine) continue;
+        if (!SOLID_TILES[this.tiles[tileKey(col, row - 1)]]) continue;
+        let len = 0;
+        while (len < 6 && this.tiles[tileKey(col, row + len)] === Tile.Vine) len++;
+        this.vineSpots.push({ col, row, len });
+        row += len - 1;
+      }
     }
   }
 
@@ -937,7 +1017,7 @@ export class World {
   // Cells kept clear of player-built blocks so NPCs, spawn and the Sky Gates stay usable.
   isReservedCell(col: number, row: number): boolean {
     if (col <= 1 || col >= WORLD_W - 2) return true;
-    if (col >= 16 && col <= 23 && row >= 20 && row <= CAMP_SURFACE_ROW - 1) return true;
+    if (col >= 16 && col <= 23 && row >= CAMP_SURFACE_ROW - 2 && row <= CAMP_SURFACE_ROW - 1) return true;
     for (const g of this.skyGates) {
       const sy = this.surfaceRows[g.col];
       if (Math.abs(col - g.col) <= 1 && row >= sy - 4 && row <= sy - 1) return true;

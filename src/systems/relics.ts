@@ -107,6 +107,17 @@ export const RELICS: RelicDef[] = [
     bonus: { damagePct: 25, lifeFlat: 30, movePct: 10 },
   },
   {
+    id: 'shatterheart',
+    name: 'Shatterheart',
+    icon: 'voidIron',
+    source: 'The Shattering',
+    effect: '+30% sword damage, +10% critical chance and +15% mining speed.',
+    flavor: 'Void-Iron and Star-Metal from the broken world, folded into a heart that still beats. The seal is gone; this is the proof you can carry.',
+    gold: 500,
+    cost: [['voidIron', 8], ['starMetalHard', 6]],
+    bonus: { damagePct: 30, critPct: 10, miningPct: 15 },
+  },
+  {
     id: 'prismaticCrown',
     name: 'Prismatic Crown',
     icon: 'prismCrown',

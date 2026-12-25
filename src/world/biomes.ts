@@ -182,7 +182,7 @@ export interface SkyPalette {
   mistB: string;
 }
 
-export type SkyKey = BiomeId | 'verdantBloom' | 'desertGlass' | 'zenith' | 'core';
+export type SkyKey = BiomeId | 'verdantBloom' | 'desertGlass' | 'zenith' | 'core' | 'shattering';
 
 export const SKY_PALETTES: Record<SkyKey, SkyPalette> = {
   verdant: { sky: '#ffffff', planet: '#ffffff', mountain: '#ffffff', forest: '#ffffff', mistA: '#b8f2f2', mistB: '#c4b2ff' },
@@ -194,4 +194,6 @@ export const SKY_PALETTES: Record<SkyKey, SkyPalette> = {
   astral: { sky: '#e0ccff', planet: '#f0c8ff', mountain: '#c8a8f0', forest: '#d8b8f8', mistA: '#c48cff', mistB: '#ff9ee0' },
   zenith: { sky: '#e8dcff', planet: '#ffe6f8', mountain: '#d8ccff', forest: '#dce8ff', mistA: '#ffd0f0', mistB: '#cfe0ff' },
   core: { sky: '#b06a58', planet: '#c07862', mountain: '#8a4a3e', forest: '#7a3a32', mistA: '#ff8a5a', mistB: '#ffb070' },
+  // The Shattering: the seal breaks and the open sky turns to a violent cosmic nebula.
+  shattering: { sky: '#2a1046', planet: '#ff5bd8', mountain: '#3a1650', forest: '#1a0c2c', mistA: '#7a2bd8', mistB: '#ff3f9a' },
 };

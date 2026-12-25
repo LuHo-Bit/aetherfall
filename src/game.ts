@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H, PLAYER_MAX_Y,
-  SPAWN_X, SPAWN_Y, RECIPE,
+  SPAWN_X, SPAWN_Y, RECIPE, ENGINE_RECIPE,
   HOTBAR_SIZE, POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
   DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
@@ -39,6 +39,7 @@ import { Arsenal, type ExtraTarget } from './entities/arsenal';
 import { ProjectileSystem, type ProjectileHooks } from './entities/projectiles';
 import { Boss, type BossHooks } from './entities/boss';
 import { DesertKing, type KingHooks } from './entities/desertKing';
+import { WorldEngine, type EngineHooks } from './entities/worldEngine';
 import {
   createStarPickups, updateStarPickups, removeStarPickups, createSanctuaryProps, createSunThroneProp,
   createTombstone, createGatherNodes, updateGatherNodeVisuals, createWorkstations, CRAFTING_TABLE_X,
@@ -80,6 +81,9 @@ const KAELEN_X = 18.0;
 const ELARA_X = 21.75;
 const AUTOSAVE_INTERVAL = 30;
 const GATHER_RESPAWN = 42;
+// Cut cave vines grow back: one tile every few seconds, only on ceilings near the player.
+const VINE_GROW_TICK = 2.2;
+const VINE_GROW_RANGE = 64;
 const STEW_HP_BONUS = 30;
 const AEGIS_DURATION = 120;
 const AEGIS_RECHARGE = 30;
@@ -119,6 +123,7 @@ export class Game {
   readonly projectiles: ProjectileSystem;
   readonly boss: Boss;
   readonly king: DesertKing;
+  readonly engine: WorldEngine;
   readonly enemies: Enemy[] = [];
   readonly ui: UI;
 
@@ -161,6 +166,8 @@ export class Game {
   private warmthActive = false;
   private autosaveTimer = 0;
   private wildRespawnTimer = 3;
+  private vineGrowTimer = 2;
+  private vineCursor = 0;
   private gatherNodes: GatherNode[] = [];
   private workstations: Workstations;
   private storageDirty = false;
@@ -172,7 +179,7 @@ export class Game {
   private respawnQueued = false;
   private pendingVictory = false;
   private victoryTimer = 0;
-  private victoryBoss: 'warden' | 'king' = 'warden';
+  private victoryBoss: 'warden' | 'king' | 'engine' = 'warden';
   private helpReturnMode: GameMode = 'playing';
   private workshopDirty = false;
   // The pickaxe Q swaps back to when the sword is held.
@@ -208,6 +215,7 @@ export class Game {
   private enemyCtx: EnemyContext;
   private bossHooks: BossHooks;
   private kingHooks: KingHooks;
+  private engineHooks: EngineHooks;
   private projectileHooks: ProjectileHooks;
   private lastFrame = 0;
   private arsenal: Arsenal;
@@ -256,8 +264,8 @@ export class Game {
     this.background = new Background(this.scene);
     const loadedBloom = !!loaded && (loaded.flags.bloom || loaded.flags.wardenDefeated);
     const loadedGlass = !!loaded && !!loaded.flags.glassification;
-    this.world = new World(this.scene, loaded?.seed ?? DEFAULT_MAP_SEED, loaded?.tileDiff ?? [], loadedBloom, loadedGlass);
-    this.background.setBiome(loadedBloom ? 'verdantBloom' : 'verdant', 0, true);
+    this.world = new World(this.scene, loaded?.seed ?? DEFAULT_MAP_SEED, loaded?.tileDiff ?? [], loadedBloom, loadedGlass, !!loaded?.flags.shattering);
+    this.background.setBiome(loaded?.flags.shattering ? 'shattering' : loadedBloom ? 'verdantBloom' : 'verdant', 0, true);
     this.background.setMood(loadedBloom);
     this.player = new Player(this.scene, this.audio, this.fx);
     this.player.bindWorld(this.world);
@@ -267,6 +275,8 @@ export class Game {
     if (loaded?.flags.wardenDefeated) this.boss.setDefeated();
     this.king = new DesertKing(this.scene, this.audio, this.fx, this.projectiles);
     if (loaded?.flags.desertKingDefeated) this.king.setDefeated();
+    this.engine = new WorldEngine(this.scene, this.audio, this.fx, this.projectiles);
+    if (loaded?.flags.worldEngineDefeated) this.engine.setDefeated();
 
     const sanctuary = createSanctuaryProps(this.scene);
     this.elaraOrbs = sanctuary.elaraOrbs;
@@ -318,6 +328,14 @@ export class Game {
       hitstop: (sec) => this.addHitstop(sec),
     };
 
+    this.engineHooks = {
+      onIntroStart: () => this.onEngineIntro(),
+      onPhaseChange: (phase) => this.onEnginePhase(phase),
+      onDefeated: () => this.onEngineDefeated(),
+      shake: (amount) => this.addShake(amount),
+      hitstop: (sec) => this.addHitstop(sec),
+    };
+
     this.projectileHooks = {
       onPlayerHit: (res) => { if (res === 'hit' || res === 'dead') this.addShake(0.24); },
       onDespairExplode: () => this.addShake(0.32),
@@ -347,7 +365,8 @@ export class Game {
 
   private titleInfoFromSave(save: SaveData | null): { label: string; bloom: boolean } | null {
     if (!save) return null;
-    const status = save.flags.glassification ? 'The Glassification shines'
+    const status = save.flags.worldEngineDefeated ? 'The World Engine is silent'
+      : save.flags.glassification ? 'The Glassification shines'
       : save.flags.desertKingDefeated ? 'Desert King felled'
         : save.flags.bloom ? 'The Bloom has begun'
           : save.flags.wardenDefeated ? 'Warden felled' : 'Warden slumbers';
@@ -415,7 +434,7 @@ export class Game {
   }
 
   // Depth band and biome of a world position. The Zenith starts above the low-gravity line,
-  // rows 92+ are the Core, rows 58-91 the Caverns, rows below the local surface row + 4 the
+  // rows at CORE_TOP_ROW and below are the Core, rows at CAVERN_TOP_ROW the Caverns, rows below the local surface row + 4 the
   // Underground, and everything else is the Surface.
   private computeArea(x: number, y: number): { biome: BiomeId; band: DepthBand } {
     const col = clamp(Math.floor(x), 0, WORLD_W - 1);
@@ -440,8 +459,15 @@ export class Game {
 
   private applyAreaEnvironment(): void {
     const bloom = this.state.flags.bloom;
+    const shattered = this.state.flags.shattering;
     if (this.areaBand === 'zenith') {
-      this.background.setBiome('zenith', 0);
+      this.background.setBiome(shattered ? 'shattering' : 'zenith', 0);
+      this.background.setMood(false);
+      return;
+    }
+    // The Shattering owns the open sky: the surface keeps the cosmic nebula in every biome.
+    if (shattered && this.areaBand === 'surface') {
+      this.background.setBiome('shattering', 0);
       this.background.setMood(false);
       return;
     }
@@ -531,7 +557,7 @@ export class Game {
 
   // True while either three-phase boss fight runs: the summoned Warden or the Desert King.
   get bossFightActive(): boolean {
-    return this.boss.isFightActive() || this.king.isFightActive();
+    return this.boss.isFightActive() || this.king.isFightActive() || this.engine.isFightActive();
   }
 
   addShake(amount: number): void {
@@ -612,6 +638,8 @@ export class Game {
     this.respawnQueued = false;
     this.autosaveTimer = 0;
     this.wildRespawnTimer = 3;
+    this.vineGrowTimer = 2;
+    this.vineCursor = 0;
     this.resetHazards();
     this.hitstopTimer = 0;
     this.shakeAmount = 0;
@@ -623,7 +651,7 @@ export class Game {
     state.collectedStars = Array.isArray(state.collectedStars) ? state.collectedStars : [];
     this.initExploration();
 
-    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, state.flags.glassification);
+    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, state.flags.glassification, state.flags.shattering);
     this.player.bindWorld(this.world);
     this.rebuildWorldProps();
     this.enemyCtx.glassified = state.flags.glassification;
@@ -640,6 +668,7 @@ export class Game {
     this.spawnInitialEnemies();
     if (state.flags.wardenDefeated) this.boss.setDefeated(); else this.boss.resetDormant();
     if (state.flags.desertKingDefeated) this.king.setDefeated(); else this.king.resetDormant();
+    if (state.flags.worldEngineDefeated) this.engine.setDefeated(); else this.engine.resetDormant();
     this.applyThroneVisual();
     this.fx.clear();
 
@@ -721,7 +750,7 @@ export class Game {
     this.ui.showDeath(false);
     this.clearRuntime();
     this.fx.clear();
-    this.world.reset(this.state.seed, this.state.tileDiff, this.state.flags.bloom, this.state.flags.glassification);
+    this.world.reset(this.state.seed, this.state.tileDiff, this.state.flags.bloom, this.state.flags.glassification, this.state.flags.shattering);
     this.player.bindWorld(this.world);
     this.rebuildWorldProps();
     this.enemyCtx.glassified = this.state.flags.glassification;
@@ -732,6 +761,7 @@ export class Game {
     this.background.setMood(this.state.flags.bloom);
     if (this.state.flags.wardenDefeated) this.boss.setDefeated(); else this.boss.resetDormant();
     if (this.state.flags.desertKingDefeated) this.king.setDefeated(); else this.king.resetDormant();
+    if (this.state.flags.worldEngineDefeated) this.engine.setDefeated(); else this.engine.resetDormant();
     this.applyThroneVisual();
     this.player.setMaxHp(100, false);
     this.player.reset(SPAWN_X, SPAWN_Y, 100);
@@ -1098,6 +1128,33 @@ export class Game {
         n.group.visible = true;
         this.fx.ring(n.x, n.y, n.kind === 'glowherb' ? '#6ff2e0' : '#ff9a5a', 1.1, 0.45, 0.6);
       }
+    }
+  }
+
+  // Cut cave vines grow back over time, one tile at a time, on cave ceilings near the player.
+  private updateVineGrowth(dt: number): void {
+    this.vineGrowTimer -= dt;
+    if (this.vineGrowTimer > 0) return;
+    this.vineGrowTimer = VINE_GROW_TICK;
+    const w = this.world;
+    const spots = w.vineSpots;
+    if (spots.length === 0) return;
+    const pCol = Math.floor(this.player.centerX);
+    // Walk the list in order so every bare ceiling near the player gets its turn.
+    for (let step = 0; step < 400; step++) {
+      const s = spots[this.vineCursor % spots.length];
+      this.vineCursor = (this.vineCursor + 1) % spots.length;
+      if (Math.abs(s.col - pCol) > VINE_GROW_RANGE) continue;
+      // How much of this strand is still there, counting from the ceiling down.
+      let n = 0;
+      while (n < s.len && w.getTile(s.col, s.row + n) === Tile.Vine) n++;
+      if (n >= s.len) continue;
+      if (n === 0 && !w.isSolid(s.col, s.row - 1)) continue;
+      const r = s.row + n;
+      if (w.getTile(s.col, r) !== Tile.Air) continue;
+      if (w.isReservedCell(s.col, r)) continue;
+      w.setTile(s.col, r, Tile.Vine, true);
+      return;
     }
   }
 
@@ -1487,6 +1544,8 @@ export class Game {
       else if (slot !== null && isPickaxeKey(slot)) this.handlePickaxe(slot, dt);
       else if (slot === 'awakening') {
         if (this.input.mouse.leftPressed) this.useAwakening();
+      } else if (slot === 'engineSigil') {
+        if (this.input.mouse.leftPressed) this.useEngineSigil();
       } else if (isConsumableKey(slot)) {
         if (this.input.mouse.leftPressed) this.useConsumable(slot);
       }
@@ -1530,6 +1589,7 @@ export class Game {
     // Boss simulation
     this.boss.update(dt, this.time, p, this.world, this.bossHooks);
     this.king.update(dt, this.time, p, this.world, this.kingHooks);
+    this.engine.update(dt, this.time, p, this.world, this.engineHooks);
 
     // Projectiles
     if (this.bossFightActive || this.projectiles.activeCount() > 0) {
@@ -1566,6 +1626,7 @@ export class Game {
 
     updateStarPickups(this.starPickups, dt, this.time);
     this.updateGatherRespawns(dt);
+    this.updateVineGrowth(dt);
     updateGatherNodeVisuals(this.gatherNodes, this.time);
     this.world.update(this.time);
     this.fx.update(dt);
@@ -1574,7 +1635,7 @@ export class Game {
     this.updateArea(dt);
 
     // Blossom world tint, and the final phase of either boss
-    this.setChromaState(state.flags.bloom || (this.boss.isFightActive() && this.boss.phase >= 3) || (this.king.isFightActive() && this.king.phase >= 3));
+    this.setChromaState(state.flags.bloom || (this.boss.isFightActive() && this.boss.phase >= 3) || (this.king.isFightActive() && this.king.phase >= 3) || (this.engine.isFightActive() && this.engine.phase >= 3));
 
     // Victory countdown (boss death animation plays out first)
     if (this.pendingVictory) {
@@ -1746,6 +1807,14 @@ export class Game {
     const info = this.buildSlotInfo(slot);
     if (!info) return null;
     const existing = this.world.getTile(col, row);
+    if (info.tile === Tile.Rope && existing === Tile.Rope) {
+      const dest = this.ropeTarget(col, row);
+      if (this.world.getTile(dest.col, dest.row) !== Tile.Air) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'No room below', blocked: true };
+      if (Math.hypot(dest.col + 0.5 - p.centerX, rowCenterY(dest.row) - p.centerY) > 7.6) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'Out of reach', blocked: true };
+      const ropeCount = held && held.key === info.resKey ? held.count : 0;
+      if (ropeCount <= 0) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'None left — craft more at the Crafting Table', blocked: true };
+      return { x: mx, y: my, text: 'Place Rope', hard: `×${ropeCount}` };
+    }
     if (existing !== Tile.Air) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: BG_TILES[existing] ? 'Chop the tree first' : 'Space occupied', blocked: true };
     if (this.world.isReservedCell(col, row)) return { x: mx, y: my, text: TILE_NAMES[info.tile], hard: 'Reserved ground', blocked: true };
     const cx = col + 0.5, cy = rowCenterY(row);
@@ -2017,6 +2086,39 @@ export class Game {
     this.boss.startFight(this.bossHooks, p.x, groundY);
   }
 
+  // Uses the Engine Sigil from the selected hotbar slot: it is consumed and The World Engine
+  // appears at the player's position, anywhere in the world.
+  private useEngineSigil(): void {
+    const idx = clamp(this.state.selectedSlot, 0, HOTBAR_SIZE - 1);
+    const stack = this.state.hotbar[idx];
+    if (!stack || stack.key !== 'engineSigil' || stack.count <= 0) return;
+    if (this.state.flags.worldEngineDefeated) {
+      this.audio.sfx('click');
+      this.ui.toast('The World Engine is silent. The Sigil is not needed.', 'info', 2400);
+      return;
+    }
+    if (this.engine.state !== 'dormant') {
+      this.audio.sfx('click');
+      this.ui.toast('The World Engine is already awake!', 'info', 2000);
+      return;
+    }
+    if (!this.ensureSwordOnHotbar()) {
+      this.audio.sfx('click');
+      this.ui.toast('Your sword is not in your inventory. Take it from storage and put it on the hotbar before summoning the Engine.', 'danger', 3600);
+      return;
+    }
+    this.consumeHeld(1);
+    const p = this.player;
+    const groundY = this.world.floorBelow(p.x, p.y + 0.05, 24) ?? p.y;
+    const swordIdx = this.state.hotbar.findIndex((s) => s?.key === 'sword');
+    const heldKey = this.heldSlot?.key ?? null;
+    if (heldKey !== 'sword' && !(heldKey !== null && isPickaxeKey(heldKey)) && swordIdx >= 0) this.selectSlot(swordIdx);
+    this.audio.sfx('click');
+    this.input.reset();
+    this.useCooldown = 0;
+    this.engine.startFight(this.engineHooks, p.x, groundY);
+  }
+
   // ---------- Combat: sword ----------
 
   private handleWeapon(stats: SwordStats): void {
@@ -2134,6 +2236,16 @@ export class Game {
         },
       });
     }
+    if (this.engine.isFightActive()) {
+      out.push({
+        x: this.engine.x, y: this.engine.y, r: 1.9,
+        hit: (dmg, crit, x, y) => {
+          const b = this.engine.tryMelee(x - 0.05, x + 0.05, y - 0.05, y + 0.05);
+          if (!b) return 0;
+          return this.engine.takeDamage(dmg, b.weak, crit, this.engineHooks).dealt;
+        },
+      });
+    }
     return out;
   }
 
@@ -2162,7 +2274,9 @@ export class Game {
         speed: 5, life: 0.3, size: 0.17, angle: dir > 0 ? 0 : Math.PI, spread: 1.9,
       });
       this.audio.sfx(crit ? 'crit' : 'hit');
-      if (crit) this.addHitstop(0.04);
+      // Every hit freezes the world for a moment and kicks the camera: this is what makes a hit feel heavy.
+      this.addHitstop(crit ? 0.07 : 0.035);
+      this.addShake(crit ? 0.24 : 0.13);
       hitAny = true;
       struck.push(e);
     }
@@ -2182,6 +2296,8 @@ export class Game {
         });
         if (b.weak) this.fx.number(b.x, b.y + 1.25, 'WEAK POINT', '#ffd36b', 0.42);
         this.audio.sfx(strong ? 'crit' : 'hit');
+        this.addHitstop(strong ? 0.08 : 0.05);
+        this.addShake(strong ? 0.3 : 0.18);
         hitAny = true;
       }
     }
@@ -2198,11 +2314,30 @@ export class Game {
         });
         if (kb.weak) this.fx.number(kb.x, kb.y + 1.25, 'SUN DISC', '#ffd36b', 0.42);
         this.audio.sfx(strong ? 'crit' : 'hit');
+        this.addHitstop(strong ? 0.08 : 0.05);
+        this.addShake(strong ? 0.3 : 0.18);
+        hitAny = true;
+      }
+    }
+
+    const eb = this.engine.tryMelee(x0, x1, y0, y1);
+    if (eb) {
+      const crit = forcedCrit || Math.random() < stats.critChance;
+      const res = this.engine.takeDamage(stats.damage, eb.weak, crit, this.engineHooks);
+      if (res.dealt > 0) {
+        const strong = eb.weak || crit;
+        this.fx.number(eb.x, eb.y + 0.8, strong ? `${res.dealt}!` : `${res.dealt}`, eb.weak ? '#ffe08a' : '#ffffff', strong ? 0.76 : 0.62, strong);
+        this.fx.burst(eb.x, eb.y, {
+          count: eb.weak ? 18 : 10, colors: ['#ffffff', '#ffb15c', '#ffd36b'], speed: eb.weak ? 8 : 6, life: 0.4, size: 0.22, angle: dir > 0 ? 0 : Math.PI, spread: 2.1,
+        });
+        if (eb.weak) this.fx.number(eb.x, eb.y + 1.5, 'CORE', '#ffd36b', 0.42);
+        this.audio.sfx(strong ? 'crit' : 'hit');
+        this.addHitstop(strong ? 0.08 : 0.05);
+        this.addShake(strong ? 0.3 : 0.18);
         hitAny = true;
       }
     }
     if (hitAny) {
-      this.addShake(0.1);
       // Blood Oath keystone: melee hits heal a share of max HP.
       if (stats.lifestealPct > 0) {
         const heal = p.heal(Math.max(1, Math.round(p.maxHp * stats.lifestealPct / 100)));
@@ -2256,6 +2391,8 @@ export class Game {
       case Tile.IgnisOre: return ['#ff7e3a', '#ffb06a', '#fff0c0'];
       case Tile.Glass: return ['#9fe9f4', '#6cc4dc', '#ffffff'];
       case Tile.PrismaticShard: return ['#ffd9f2', '#9ff4ff', '#fff0b8'];
+      case Tile.VoidIron: return ['#b06aff', '#e0c8ff', '#5a1ca0'];
+      case Tile.StarMetalOre: return ['#ffe9a8', '#fffbe6', '#c89a3a'];
       default: return ['#ffffff'];
     }
   }
@@ -2561,6 +2698,12 @@ export class Game {
       case Tile.IgnisOre:
         key = 'ignisOre'; count = 1 * mult + oreBonus; label = 'Ignis Ore'; color = '#ff7e5a';
         break;
+      case Tile.VoidIron:
+        key = 'voidIron'; count = 1 * mult + oreBonus; label = 'Void-Iron'; color = '#b06aff';
+        break;
+      case Tile.StarMetalOre:
+        key = 'starMetalHard'; count = 1 * mult + oreBonus; label = 'Star-Metal'; color = '#ffe9a8';
+        break;
       default:
         break;
     }
@@ -2584,7 +2727,7 @@ export class Game {
       this.audio.sfx('pickup');
     } else if (tile === Tile.CopperOre || tile === Tile.IronOre || tile === Tile.FireOre || tile === Tile.FrostOre
       || tile === Tile.JungleOre || tile === Tile.CorruptionShard || tile === Tile.StarMetal || tile === Tile.AbyssalOre
-      || tile === Tile.IgnisOre || tile === Tile.PrismaticShard) {
+      || tile === Tile.IgnisOre || tile === Tile.PrismaticShard || tile === Tile.VoidIron || tile === Tile.StarMetalOre) {
       this.fx.ring(cx, cy, color, 1.9, 0.42, 0.85);
       this.audio.sfx('pickup');
     } else if (tile === Tile.GearOre) {
@@ -2621,6 +2764,14 @@ export class Game {
     this.addItem('vines', n * mult);
     this.fx.number(col + 0.5, rowCenterY(row + n) + 0.3, `+${n * mult} Vine`, '#7fe07a', 0.42);
     this.audio.sfx('break');
+  }
+
+  // The cell where a rope click lands: an existing rope sends the new piece to the bottom of that rope.
+  private ropeTarget(col: number, row: number): { col: number; row: number } {
+    const w = this.world;
+    let r = row;
+    for (let i = 0; i < 64 && w.getTile(col, r) === Tile.Rope; i++) r++;
+    return { col, row: r };
   }
 
   // Rope hangs from a block or from another rope; it cannot float in open air by itself.
@@ -2665,7 +2816,7 @@ export class Game {
     const info = this.buildSlotInfo(held?.key ?? null);
     if (!held || !info || held.key !== info.resKey) return;
     const p = this.player;
-    const { col, row } = this.mouseCell();
+    let { col, row } = this.mouseCell();
     if (held.count <= 0) {
       this.audio.sfx('click');
       const emptyText: Record<'dirt' | 'planks' | 'campfires' | 'chests' | 'ropes', string> = {
@@ -2677,6 +2828,13 @@ export class Game {
       };
       this.ui.toast(emptyText[info.resKey], 'info', 2600);
       return;
+    }
+    // Clicking a rope that is already there puts the next piece at the bottom of that rope.
+    if (info.tile === Tile.Rope && this.world.getTile(col, row) === Tile.Rope) {
+      const dest = this.ropeTarget(col, row);
+      if (this.world.getTile(dest.col, dest.row) !== Tile.Air) return;
+      col = dest.col;
+      row = dest.row;
     }
     if (!this.world.isInside(col, row)) return;
     if (this.world.getTile(col, row) !== Tile.Air) return;
@@ -2953,6 +3111,70 @@ export class Game {
     this.ui.flashPhase(3);
   }
 
+  // ---------- The World Engine hooks ----------
+
+  private onEngineIntro(): void {
+    this.audio.setMusic('boss3');
+    this.audio.sfx('bossRoar');
+    this.addShake(0.55);
+    this.fx.ring(this.engine.x, this.engine.y, '#ffb15c', 8.5, 0.9, 1);
+    this.ui.hideAreaBanner();
+    this.ui.showAreaBanner('THE WORLD ENGINE', 'THE SEAL IS BREAKING', 'Phase I — strike the glowing core, and dash through its shots');
+    this.ui.toast('The Engine Sigil burns away — The World Engine rises!', 'danger', 3400);
+    this.saveGame(false);
+  }
+
+  private onEnginePhase(phase: number): void {
+    this.audio.setMusic('boss3');
+    this.ui.flashPhase(phase);
+    this.ui.hideAreaBanner();
+    if (phase === 2) {
+      this.ui.showAreaBanner('PHASE II', 'THE SEAL CRACKS', 'Sweeping charges and radial rings — keep moving');
+      this.ui.toast('Phase II — The seal cracks!', 'danger', 2600);
+    } else {
+      this.ui.showAreaBanner('PHASE III', 'THE SEAL BREAKS', 'A sweeping beam tracks you — dash through it');
+      this.ui.toast('Phase III — The seal breaks! Final stand.', 'danger', 2800);
+      this.setChromaState(true);
+    }
+  }
+
+  private onEngineDefeated(): void {
+    const state = this.state;
+    if (this.pendingVictory) return;
+    this.pendingVictory = true;
+    this.victoryBoss = 'engine';
+    this.victoryTimer = 1.7;
+    state.flags.worldEngineDefeated = true;
+    state.flags.shattering = true;
+    // Regenerate the world with the hardmode ores. The player's tile edits stay on top of them.
+    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, state.flags.glassification, true);
+    this.rebuildWorldProps();
+    this.syncChests();
+    this.background.setBiome('shattering', 0);
+    this.setChromaState(true);
+    state.resources.gold += 1500;
+    state.resources.stones += 5;
+    state.orbs.transmutation += 1;
+    state.orbs.augmentation += 1;
+    state.orbs.exalted += 1;
+    addMasteryXp(this.weaponMastery(), 1200);
+    if (this.player.dead) {
+      this.player.dead = false;
+      this.player.hp = Math.max(1, this.player.maxHp);
+      this.player.invuln = 1.5;
+    }
+    this.refreshPlayerStats();
+    this.projectiles.clear(true);
+    this.input.reset();
+    this.audio.setMusic('none');
+    this.addShake(0.9);
+    this.ui.hideAreaBanner();
+    this.ui.toast('The World Engine falls silent. The seal breaks — the sky cracks open, and the hardmode ores wake.', 'gold', 4600);
+    this.fx.ring(this.engine.x, this.engine.y, '#ffd36b', 9, 0.9, 1);
+    this.fx.ring(this.engine.x, this.engine.y, '#ff4d8f', 5.5, 0.6, 0.9);
+    this.ui.flashPhase(3);
+  }
+
   private showVictoryOverlay(): void {
     if (this.mode !== 'playing') return;
     this.pendingVictory = false;
@@ -2986,15 +3208,20 @@ export class Game {
     const freshGlass = kingVictory && !state.flags.glassification;
     if (freshBloom) this.applyBloom();
     if (freshGlass) this.applyGlassification();
+    const engineVictory = this.victoryBoss === 'engine';
     this.mode = 'playing';
-    this.audio.setMusic(kingVictory ? (state.flags.bloom ? 'bloom' : 'explore') : 'bloom');
-    this.setChromaState(state.flags.bloom);
+    this.audio.setMusic(kingVictory || engineVictory ? (state.flags.bloom ? 'bloom' : 'explore') : 'bloom');
+    this.setChromaState(state.flags.bloom || state.flags.shattering);
     this.input.reset();
     this.pendingVictory = false;
     this.victoryTimer = 0;
     this.autosaveTimer = 0;
     this.saveGame(false);
-    if (freshBloom) {
+    if (engineVictory) {
+      this.applyAreaEnvironment();
+      this.ui.toast('The Shattering begins. The sky is broken for good, and Void-Iron and Star-Metal now grow in the Caverns and the Core. Forge the Shatterheart at the Forge.', 'danger', 7000);
+      this.ui.showAreaBanner('THE SHATTERING', 'THE SEAL IS BROKEN', 'The cosmos bleeds into Aetherfall — hardmode ores wake in the deep', true);
+    } else if (freshBloom) {
       this.ui.toast('The Bloom sweeps the Verdant Expanse. Blossoms rise, and Bloomlings stir in the wilds.', 'bloom', 5200);
       this.ui.showAreaBanner('THE BLOOM', 'THE EXPANSE REMEMBERS', 'Blossoms glow, Bloomlings roam, the sky turns warm', true);
     } else if (freshGlass) {
@@ -3109,7 +3336,7 @@ export class Game {
     if (state.flags.glassification) return;
     state.flags.glassification = true;
     this.enemyCtx.glassified = true;
-    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, true);
+    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, true, state.flags.shattering);
     this.player.bindWorld(this.world);
     this.resetHazards();
     this.applyAreaEnvironment();
@@ -3176,6 +3403,7 @@ export class Game {
     this.projectiles.clear(true);
     if (this.state.flags.wardenDefeated) this.boss.setDefeated(); else this.boss.resetDormant();
     if (this.state.flags.desertKingDefeated) this.king.setDefeated(); else this.king.resetDormant();
+    if (this.state.flags.worldEngineDefeated) this.engine.setDefeated(); else this.engine.resetDormant();
     this.fx.clear();
     const p = this.player;
     p.revive(SPAWN_X, SPAWN_Y);
@@ -3781,6 +4009,10 @@ export class Game {
       case 'resume':
         this.closePause();
         break;
+      case 'toggle-sound':
+        this.toggleSound();
+        this.ui.refreshPauseSound();
+        break;
       case 'save':
         this.audio.sfx('click');
         this.saveGame(true);
@@ -3937,6 +4169,56 @@ export class Game {
     return { tone: 'gold', text: "<b>Warden's Awakening forged!</b> Put it on the hotbar, select it and press LMB anywhere in the world to summon the Overgrown Warden." };
   }
 
+  // Crafting Table: forges the Engine Sigil once the Desert King has fallen.
+  craftEngineSigil(): WorkshopResult {
+    const state = this.state;
+    const r = state.resources;
+    if (!state.flags.desertKingDefeated) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: 'The Engine Sigil waits for the Desert King to fall. Wake him at the Sun Throne first.' };
+    }
+    if (state.flags.worldEngineDefeated) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: 'The World Engine is already silent. The Sigil is no longer needed.' };
+    }
+    if (r.engineSigil > 0) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: 'You already carry the Engine Sigil. Select it on the hotbar and press LMB anywhere to summon The World Engine.' };
+    }
+    const lack: string[] = [];
+    if (r.ignisOre < ENGINE_RECIPE.ignisOre) lack.push(`${ENGINE_RECIPE.ignisOre - r.ignisOre} more Ignis Ore`);
+    if (r.abyssalOre < ENGINE_RECIPE.abyssalOre) lack.push(`${ENGINE_RECIPE.abyssalOre - r.abyssalOre} more Abyssal Ore`);
+    if (r.prismShards < ENGINE_RECIPE.prismShards) lack.push(`${ENGINE_RECIPE.prismShards - r.prismShards} more Prismatic Shard${ENGINE_RECIPE.prismShards - r.prismShards === 1 ? '' : 's'}`);
+    if (r.gold < ENGINE_RECIPE.gold) lack.push(`${formatNumber(ENGINE_RECIPE.gold - r.gold)} more gold`);
+    if (lack.length > 0) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `Not enough materials — you still need ${lack.join(', ')}.` };
+    }
+    if (!this.inventoryTx([['ignisOre', ENGINE_RECIPE.ignisOre], ['abyssalOre', ENGINE_RECIPE.abyssalOre], ['prismShards', ENGINE_RECIPE.prismShards]], [['engineSigil', 1]])) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Inventory full — make room before forging the Engine Sigil.' };
+    }
+    r.gold -= ENGINE_RECIPE.gold;
+    this.moveItemToHotbar('engineSigil');
+    this.audio.sfx('craft');
+    window.setTimeout(() => { if (this.audio.ready) this.audio.sfx('star'); }, 180);
+    this.workshopDirty = true;
+    this.saveGame(false);
+    this.workshopDirty = false;
+    return { tone: 'gold', text: '<b>Engine Sigil forged!</b> Put it on the hotbar, select it and press LMB anywhere in the world to summon The World Engine.' };
+  }
+
+  // Moves a freshly forged item from the pack to an empty hotbar slot when one is free.
+  private moveItemToHotbar(key: ItemKey): void {
+    if (this.state.hotbar.some((s) => s?.key === key)) return;
+    const pi = this.state.pack.findIndex((s) => s?.key === key);
+    const free = this.state.hotbar.indexOf(null);
+    if (pi < 0 || free < 0) return;
+    this.state.hotbar[free] = this.state.pack[pi];
+    this.state.pack[pi] = null;
+    syncInventoryResources(this.state);
+  }
+
   // Crafting Table: forges a weapon of the chosen type and equips it as the active weapon.
   craftWeapon(id: WeaponId): WorkshopResult {
     const def = WEAPON_DEFS[id];
@@ -3969,7 +4251,7 @@ export class Game {
     this.workshopDirty = true;
     this.saveGame(false);
     this.workshopDirty = false;
-    return { tone: 'gold', text: `<b>${def.name} forged!</b> ${def.mechanic}` };
+    return { tone: 'gold', text: `<b>${def.name} forged!</b> ${def.mechanic} It is equipped on the hotbar sword slot — close the Forge and hold LMB to use it.` };
   }
 
   // Moves a freshly forged pickaxe from the pack to an empty hotbar slot when one is free.

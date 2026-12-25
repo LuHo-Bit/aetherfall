@@ -26,7 +26,7 @@ export const ITEM_ORDER: ItemKey[] = [
   'stoneBlocks', 'dirt', 'planks', 'campfires', 'chests', 'ropes', 'vines',
   'glowherb', 'embercap', 'aetherDust',
   'soup', 'stew', 'flask', 'elixir',
-  'cores', 'awakening',
+  'cores', 'awakening', 'engineSigil', 'voidIron', 'starMetalHard',
 ];
 
 export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
@@ -61,6 +61,9 @@ export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   awakening: { name: "Warden's Awakening", icon: 'awakening', desc: 'Select it on the hotbar and press LMB anywhere in the world to summon the Overgrown Warden. Used up when it summons.', color: '#ff8ed8' },
   glass: { name: 'Living Glass', icon: 'glass', desc: 'A block of living glass from the Glassified dunes of Scorched Sands. Forges the Prismatic Crown relic at the Forge.', color: '#9fe9f4' },
   prismShards: { name: 'Prismatic Shard', icon: 'prism', desc: 'A rainbow crystal that rises from the Glassified Scorched Sands. Forges the Prismatic Crown relic at the Forge.', color: '#ffd9f2' },
+  engineSigil: { name: 'Engine Sigil', icon: 'engine', desc: 'Select it on the hotbar and press LMB anywhere in the world to summon The World Engine. Used up when it summons.', color: '#ffb15c' },
+  voidIron: { name: 'Void-Iron', icon: 'voidIron', desc: 'Hardmode ore. It grows in the Caverns after The Shattering. Needs the Star Metal pickaxe. Forges the Shatterheart at the Forge.', color: '#b06aff' },
+  starMetalHard: { name: 'Star-Metal', icon: 'starHard', desc: 'Hardmode ore. It grows in the Core after The Shattering. Needs the Ignis pickaxe. Forges the Shatterheart at the Forge.', color: '#ffe6a0' },
 };
 
 export const TOOL_KEYS: ToolKey[] = [...PICKAXE_IDS, 'sword'];

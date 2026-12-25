@@ -1063,6 +1063,43 @@ function makeIgnisOreTile(): HTMLCanvasElement {
   return canvas;
 }
 
+// The Shattering: Void-Iron veins, purple metal shot through with black glass.
+function makeVoidIronTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(3231, ['#1c1630', '#241c3c', '#150f26', '#2e2348'], 16);
+  ctx.fillStyle = 'rgba(6, 4, 14, 0.4)';
+  ctx.fillRect(0, 0, 64, 64);
+  drawShard(ctx, 18, 10, 16, 30, '#9a4cff', '#e0c8ff', '#3a1470');
+  drawShard(ctx, 8, 30, 12, 22, '#7a2ce0', '#c8a8ff', '#2e0c58');
+  drawShard(ctx, 36, 26, 16, 28, '#b06aff', '#f2e6ff', '#3a1470');
+  drawShard(ctx, 42, 8, 10, 18, '#8a3cf0', '#d8c0ff', '#2e0c58');
+  ctx.fillStyle = '#ffe6ff';
+  for (let i = 0; i < 7; i++) ctx.fillRect(4 + Math.floor(rng() * 54), 4 + Math.floor(rng() * 54), 2, 2);
+  finishTile(ctx);
+  return canvas;
+}
+
+// The Shattering: Star-Metal veins, white-gold metal that burns in the dark.
+function makeStarMetalOreTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(3332, ['#221a2c', '#2c2238', '#191322', '#382c48'], 16);
+  ctx.fillStyle = 'rgba(10, 6, 16, 0.38)';
+  ctx.fillRect(0, 0, 64, 64);
+  drawShard(ctx, 20, 10, 16, 30, '#ffe9a8', '#ffffff', '#9a6a10');
+  drawShard(ctx, 8, 30, 13, 22, '#ffe08a', '#fffbe6', '#8a5c08');
+  drawShard(ctx, 36, 26, 16, 28, '#ffd36b', '#fff6d0', '#9a6a10');
+  drawShard(ctx, 42, 8, 10, 18, '#ffe9a8', '#ffffff', '#8a5c08');
+  ctx.fillStyle = 'rgba(255, 246, 210, 0.95)';
+  for (let i = 0; i < 8; i++) ctx.fillRect(4 + Math.floor(rng() * 54), 4 + Math.floor(rng() * 54), 2, 2);
+  ctx.strokeStyle = 'rgba(200, 150, 255, 0.55)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(26, 34);
+  ctx.lineTo(33, 38);
+  ctx.lineTo(40, 35);
+  ctx.stroke();
+  finishTile(ctx);
+  return canvas;
+}
+
 function makeDemonBrickTile(): HTMLCanvasElement {
   const { canvas, ctx, rng } = tileBase(3131, ['#3a1820', '#1e0c12'], 4);
   ctx.fillStyle = '#4a1f29';
@@ -1242,6 +1279,8 @@ export function getTileTextureSet(bloom: boolean): TileTextureSet {
       [Tile.PrismaticShard]: toTex(makePrismaticShardTile()),
       [Tile.Vine]: toTex(makeVineTile()),
       [Tile.Rope]: toTex(makeRopeTile()),
+      [Tile.VoidIron]: toTex(makeVoidIronTile()),
+      [Tile.StarMetalOre]: toTex(makeStarMetalOreTile()),
     },
     campfire: toTex(makeCampfireSprite()),
   };

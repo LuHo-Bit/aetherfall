@@ -323,18 +323,6 @@ button { font-family: inherit; color: inherit; }
 .quest-btn:hover { background: rgba(62, 164, 180, 0.34); border-color: rgba(127, 247, 255, 0.55); transform: translateY(-1px); }
 
 .hud-top-right { position: absolute; top: 18px; right: 18px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
-.resource-row { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: 560px; }
-.res-chip {
-  display: flex; align-items: center; gap: 5px; padding: 5px 9px 5px 7px; border-radius: 11px;
-  background: rgba(7, 16, 27, 0.82); border: 1px solid rgba(132, 213, 224, 0.14); backdrop-filter: blur(8px);
-  font-size: 12.5px; font-weight: 800; font-variant-numeric: tabular-nums; color: #ecf9f9;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
-}
-.res-chip svg { width: 18px; height: 18px; flex: 0 0 auto; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.4)); }
-.res-chip .res-label { font-size: 9px; color: var(--muted); font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
-.res-chip.pulse { animation: chipPulse 0.35s ease-out; }
-@keyframes chipPulse { 30% { transform: scale(1.1); border-color: rgba(246, 207, 122, 0.6); } }
-
 .icon-buttons { display: flex; gap: 7px; }
 .icon-btn {
   width: 37px; height: 37px; border-radius: 12px; display: grid; place-items: center;
@@ -345,7 +333,7 @@ button { font-family: inherit; color: inherit; }
 .icon-btn svg { width: 18px; height: 18px; }
 
 .boss-bar { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); width: clamp(420px, 42vw, 640px); text-align: center; z-index: 12; }
-#hud.boss-active .resource-row, #hud.boss-active .quest-card { display: none; }
+#hud.boss-active .quest-card { display: none; }
 #hud.boss-active .toasts { top: 124px; }
 .boss-topline { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 7px; padding: 0 4px; gap: 12px; }
 .boss-name {
@@ -685,6 +673,18 @@ button { font-family: inherit; color: inherit; }
 .pause-body { padding: 18px 22px 22px; display: flex; flex-direction: column; gap: 9px; }
 .pause-body .btn { width: 100%; justify-content: center; }
 .pause-note { font-size: 11.5px; color: var(--muted); text-align: center; margin-top: 5px; line-height: 1.5; }
+.sound-box { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 11px; border: 1px solid rgba(132, 213, 224, 0.14); background: rgba(7, 16, 27, 0.55); }
+.sound-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sound-title { font-family: var(--font-display); font-size: 11.5px; letter-spacing: 0.11em; text-transform: uppercase; color: var(--gold); }
+.sound-head .btn { width: auto; padding: 4px 9px; font-size: 11px; gap: 5px; }
+.sound-head .btn svg { width: 15px; height: 15px; }
+.sound-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 38px; align-items: center; gap: 9px; font-size: 11.5px; color: #bfd3da; cursor: pointer; }
+.sound-name { font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; font-size: 10.5px; color: #9fb6bf; }
+.sound-val { font-variant-numeric: tabular-nums; text-align: right; color: #e9f7f7; font-weight: 800; font-size: 11px; }
+.sound-row input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); outline: none; cursor: pointer; }
+.sound-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #7ff7ff; border: 2px solid #0a1721; box-shadow: 0 0 10px rgba(127, 247, 255, 0.55); }
+.sound-row input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 2px solid #0a1721; border-radius: 50%; background: #7ff7ff; }
+.sound-row input[type="range"]:focus-visible { outline: 2px solid rgba(127, 247, 255, 0.6); outline-offset: 3px; }
 .help-panel { width: min(780px, 95vw); }
 .help-body { padding: 19px 26px 24px; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 18px 26px; }
 .help-section h4 { font-family: var(--font-display); font-size: 12.5px; letter-spacing: 0.11em; color: var(--gold); margin: 0 0 9px; text-transform: uppercase; }
@@ -886,7 +886,6 @@ button { font-family: inherit; color: inherit; }
   .title-features { grid-template-columns: repeat(2, 1fr); }
   .boss-meta span:first-child { display: none; }
   .boss-meta { justify-content: flex-end; }
-  .res-chip .res-label { display: none; }
 }
 @media (max-width: 1120px) {
   .boss-bar { top: 152px; left: 18px; right: 18px; width: auto; transform: none; text-align: left; }
@@ -928,17 +927,6 @@ button { font-family: inherit; color: inherit; }
   .toasts { top: 240px; }
   .world-prompt { bottom: 102px; }
   .hud-top-right { top: 12px; right: 12px; gap: 6px; }
-  .hud-top-right .resource-row { position: fixed; top: 150px; left: 14px; right: 14px; max-width: none; justify-content: flex-start; flex-wrap: nowrap; height: 28px; overflow: hidden; gap: 4px; }
-  .hud-top-right .resource-row .res-chip { padding: 3px 7px 3px 5px; font-size: 11.5px; border-radius: 9px; box-shadow: none; }
-  .hud-top-right .resource-row .res-chip svg { width: 15px; height: 15px; }
-  .hud-top-right .resource-row .res-chip[data-res="dirt"],
-  .hud-top-right .resource-row .res-chip[data-res="plank"],
-  .hud-top-right .resource-row .res-chip[data-res="campfire"],
-  .hud-top-right .resource-row .res-chip[data-res="soup"],
-  .hud-top-right .resource-row .res-chip[data-res="stew"],
-  .hud-top-right .resource-row .res-chip[data-res="flask"],
-  .hud-top-right .resource-row .res-chip[data-res="elixir"],
-  .hud-top-right .resource-row .res-chip[data-res="core"] { display: none; }
 }
 @media (max-width: 600px) {
   /* Pin the hotbar above the scrolling backpack so any stack, however deep, can be dragged onto it. */

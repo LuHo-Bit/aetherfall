@@ -5,7 +5,7 @@ import type { Game } from '../game';
 import type { InvKey, InvStack, SaveData } from '../core/types';
 import { formatNumber, HOTBAR_SIZE, hotbarKeyLabel, Tile, WORLD_W } from '../core/types';
 import { computePickaxeStats, computeSwordStats, ORB_INFO, ORB_ORDER } from '../systems/items';
-import { weaponClassOf } from '../systems/weapons';
+import { WEAPON_DEFS, WEAPON_ICONS, weaponClassOf } from '../systems/weapons';
 import {
   CHEST_SLOTS, STACK_MAX, TOOL_DEFS, bagCapacity, chestUsed, findChest, invKeyDef, isPickaxeKey, isToolKey, stackMaxFor,
 } from '../systems/storage';
@@ -60,9 +60,11 @@ export function slotMeta(state: SaveData, stack: InvStack): SlotMeta {
     const mastery = state.classMastery?.[weaponClassOf(state.sword.id)]
       ?? { xp: state.mastery.xp, level: state.mastery.level, ranks: {} };
     const st = computeSwordStats(state.sword, mastery, state.relics);
+    const wid = state.sword.id as keyof typeof WEAPON_DEFS;
+    const wdef = WEAPON_DEFS[wid];
     meta.name = state.sword.name;
-    meta.icon = ICONS.sword;
-    meta.desc = TOOL_DEFS.sword.desc;
+    meta.icon = ICONS[WEAPON_ICONS[wid]] ?? ICONS.sword;
+    meta.desc = wdef ? `${wdef.mechanic} ${wdef.description}` : TOOL_DEFS.sword.desc;
     meta.badge = `+${state.sword.upgradeLevel}`;
     meta.awake = st.isAwakened;
     meta.title = `${meta.name} +${state.sword.upgradeLevel}${st.isAwakened ? ' · Awakened' : ''}`;

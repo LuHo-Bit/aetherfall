@@ -67,6 +67,12 @@ export const WEAPON_IDS: WeaponId[] = [
   'sword', 'spear', 'axe', 'bow', 'gun', 'staff', 'tome', 'whip', 'minionPod', 'dagger', 'throwing', 'wrench', 'turret',
 ];
 
+// Icon key for every weapon, so the hotbar shows the weapon you actually forged.
+export const WEAPON_ICONS: Record<WeaponId, string> = {
+  sword: 'sword', spear: 'spear', axe: 'axe', bow: 'bow', gun: 'gun', staff: 'staff', tome: 'tome',
+  whip: 'whip', minionPod: 'minionPod', dagger: 'dagger', throwing: 'throwing', wrench: 'wrench', turret: 'turret',
+};
+
 export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
   // ----- Melee -----
   sword: {

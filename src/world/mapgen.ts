@@ -2,7 +2,7 @@
 // stars, trees and gear nodes. Every seed (including the classic seed) grows its own layout across
 // the wide world: a 1120-column Verdant Expanse and four 1000-column outer biomes.
 import {
-  WORLD_W, VERDANT_W, OUTER_BIOME_W, CAMP_SURFACE_ROW, DESERT_ARENA_COL0, DESERT_ARENA_COL1, DESERT_ARENA_ROW, clamp,
+  WORLD_W, VERDANT_W, OUTER_BIOME_W, CAMP_SURFACE_ROW, DESERT_ARENA_COL0, DESERT_ARENA_COL1, DESERT_ARENA_ROW, SKY_ROWS, clamp,
 } from '../core/types';
 import {
   BIOMES, type BiomeDef, type BiomeId, type SkyGateDef, type SkyIsland,
@@ -50,7 +50,7 @@ export interface MapLayout {
 const OFFSET_LO = 4;
 const OFFSET_HI = 995;
 // The shaft's top ledge (row 25) sits two rows below this lip, so the cave mouth always stays climbable.
-const CAVE_MOUTH_ROW = 23;
+const CAVE_MOUTH_ROW = 23 + SKY_ROWS;
 // Glass spires that can rise on the desert surface when the Glassification is active.
 export const PRISM_SURFACE_OFFSETS = [8, 60, 120, 250, 300, 340, 600, 700, 760, 860, 940, 980];
 export const VERDANT_BLOOM_SPAWN_COLS = [34, 40, 50, 56];
@@ -363,8 +363,8 @@ function pickVerdant(rng: () => number): VerdantPlan {
 
 function generateSurfaceRows(rng: () => number, mirePonds: [number, number][]): number[] {
   const rows = new Array<number>(WORLD_W).fill(CAMP_SURFACE_ROW);
-  const lo = new Array<number>(WORLD_W).fill(17);
-  const hi = new Array<number>(WORLD_W).fill(27);
+  const lo = new Array<number>(WORLD_W).fill(17 + SKY_ROWS);
+  const hi = new Array<number>(WORLD_W).fill(27 + SKY_ROWS);
   const fixed = new Array<boolean>(WORLD_W).fill(false);
   const setFixed = (a: number, z: number, row: number): void => {
     for (let c = Math.max(0, a); c <= Math.min(WORLD_W - 1, z); c++) {
@@ -380,8 +380,8 @@ function generateSurfaceRows(rng: () => number, mirePonds: [number, number][]): 
   const vp2 = rng() * Math.PI * 2;
   const vp3 = rng() * Math.PI * 2;
   const vp4 = rng() * Math.PI * 2;
-  const vBase = rr(21.0, 23.2);
-  for (let c = 30; c < VERDANT_W; c++) { lo[c] = 17; hi[c] = 26; }
+  const vBase = rr(21.0, 23.2) + SKY_ROWS;
+  for (let c = 30; c < VERDANT_W; c++) { lo[c] = 17 + SKY_ROWS; hi[c] = 26 + SKY_ROWS; }
   for (let c = 30; c < VERDANT_W; c++) {
     const raw = vBase
       + 1.3 * Math.sin((c - 30) * 0.26 + vp1)
@@ -402,21 +402,21 @@ function generateSurfaceRows(rng: () => number, mirePonds: [number, number][]): 
     const pd = rng() * Math.PI * 2;
     let base: number, a1: number, a2: number, a3: number, f1: number, f2: number, f3: number, swell: number;
     if (b.id === 'desert') {
-      base = rr(21.4, 23.0); a1 = rr(1.8, 3.2); a2 = rr(1.0, 2.2); a3 = rr(0.6, 1.4);
+      base = rr(21.4, 23.0) + SKY_ROWS; a1 = rr(1.8, 3.2); a2 = rr(1.0, 2.2); a3 = rr(0.6, 1.4);
       f1 = rr(0.012, 0.022); f2 = rr(0.045, 0.08); f3 = rr(0.11, 0.18); swell = rr(1.2, 2.6);
-      addRangeLoTerrace(lo, hi, b.c0, b.c1, 18, 26);
+      addRangeLoTerrace(lo, hi, b.c0, b.c1, 18 + SKY_ROWS, 26 + SKY_ROWS);
     } else if (b.id === 'snow') {
-      base = rr(19.4, 21.4); a1 = rr(2.2, 3.8); a2 = rr(1.2, 2.4); a3 = rr(0.6, 1.2);
+      base = rr(19.4, 21.4) + SKY_ROWS; a1 = rr(2.2, 3.8); a2 = rr(1.2, 2.4); a3 = rr(0.6, 1.2);
       f1 = rr(0.011, 0.02); f2 = rr(0.04, 0.07); f3 = rr(0.09, 0.15); swell = rr(1.4, 3.0);
-      addRangeLoTerrace(lo, hi, b.c0, b.c1, 15, 25);
+      addRangeLoTerrace(lo, hi, b.c0, b.c1, 15 + SKY_ROWS, 25 + SKY_ROWS);
     } else if (b.id === 'mire') {
-      base = rr(23.4, 25.0); a1 = rr(1.2, 2.4); a2 = rr(0.8, 1.6); a3 = rr(0.3, 0.7);
+      base = rr(23.4, 25.0) + SKY_ROWS; a1 = rr(1.2, 2.4); a2 = rr(0.8, 1.6); a3 = rr(0.3, 0.7);
       f1 = rr(0.012, 0.022); f2 = rr(0.045, 0.08); f3 = rr(0.11, 0.18); swell = rr(0.8, 1.8);
-      addRangeLoTerrace(lo, hi, b.c0, b.c1, 20, 27);
+      addRangeLoTerrace(lo, hi, b.c0, b.c1, 20 + SKY_ROWS, 27 + SKY_ROWS);
     } else {
-      base = rr(20.4, 22.4); a1 = rr(1.8, 3.4); a2 = rr(1.0, 2.0); a3 = rr(0.5, 1.0);
+      base = rr(20.4, 22.4) + SKY_ROWS; a1 = rr(1.8, 3.4); a2 = rr(1.0, 2.0); a3 = rr(0.5, 1.0);
       f1 = rr(0.012, 0.022); f2 = rr(0.045, 0.08); f3 = rr(0.11, 0.18); swell = rr(1.2, 2.8);
-      addRangeLoTerrace(lo, hi, b.c0, b.c1, 16, 26);
+      addRangeLoTerrace(lo, hi, b.c0, b.c1, 16 + SKY_ROWS, 26 + SKY_ROWS);
     }
     for (let off = 0; off < OUTER_BIOME_W; off++) {
       const c = b.c0 + off;

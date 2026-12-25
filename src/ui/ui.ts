@@ -1,9 +1,10 @@
 import type { Game } from '../game';
 import {
-  HOTBAR_SIZE, WORLD_W, WORLD_H, Tile,
+  HOTBAR_SIZE, WORLD_W, WORLD_H, Tile, ENGINE_RECIPE,
   formatNumber, clamp, hotbarKeyLabel, type InvKey, type InvStack, type PickaxeId, type RefineTarget, type RelicId, type WeaponClass, type WeaponId,
 } from '../core/types';
 import { PHASE_LABELS as KING_PHASE_LABELS } from '../entities/desertKing';
+import { ENGINE_PHASE_LABELS } from '../entities/worldEngine';
 import {
   computeSwordStats, computePickaxeStats, sumAffix,
 } from '../systems/items';
@@ -25,7 +26,7 @@ import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, isPickaxeId } from '../systems
 import type { SlotKind } from '../systems/inventory';
 
 export interface VictoryData {
-  boss: 'warden' | 'king';
+  boss: 'warden' | 'king' | 'engine';
   timeText: string;
   kills: number;
   masteryLevel: number;
@@ -75,6 +76,7 @@ const HELP_HTML = `
         <p><b>4. Read the fight.</b> Every attack is telegraphed: red pillar = Root Slam, red lane = dash, red sightline = laser lock. <b>Shift-dash through bullets and beams</b> — you are invulnerable for 0.24s. Hit the glowing eye for double damage.</p>
         <p><b>5. The Bloom.</b> Victory reshapes the Verdant Expanse and grants the Overgrown Thrusters (double jump). Bloomlings now drop Refinement Stones for the optional +9 chase. The World Thread card then points to the Deepstone Golem, the outer-biome relics and the Desert King.</p>
         <p><b>6. The Desert King.</b> Forge all four outer-biome relics, then wake the King at the <b>Sun Throne</b> in the Sunken Court of Scorched Sands (press <b>E</b>). Jump to strike the <b>sun disc</b> on his chest for double damage. Victory brings <b>the Glassification</b>: the desert sand turns to living glass, Prismatic Shards rise from the dunes, and glass-touched creatures answer sword hits with a glass shard. Mine the Living Glass and Prismatic Shards to forge the <b>Prismatic Crown</b> at the Forge, a relic that halves glass shard damage.</p>
+        <p><b>7. The World Engine.</b> After the Glassification, forge the <b>Engine Sigil</b> at the Crafting Table (6 Ignis Ore, 4 Abyssal Ore, 2 Prismatic Shards and 2,000 gold). Put it on the hotbar, select it and press <b>LMB</b> anywhere in the world to summon <b>The World Engine</b>. It has three phases: missile fans and ground shock, then sweeping charges and radial rings, then a locked sweeping beam. Strike the glowing <b>core</b> for double damage. Its fall breaks the seal: the open sky turns to the cosmic nebula for good, and the hardmode ores wake &mdash; <b>Void-Iron</b> in the Caverns (Star Metal pickaxe) and <b>Star-Metal</b> in the Core (Ignis pickaxe). Forge the <b>Shatterheart</b> at the Forge from 8 Void-Iron and 6 Star-Metal.</p>
       </div>
       <div class="help-section">
         <h4>Survival Notes</h4>
@@ -83,12 +85,12 @@ const HELP_HTML = `
           <li>Meals and elixirs are used from the hotbar with <b>LMB</b>. Active buffs show under your health bar with their timers.</li>
           <li>When your inventory is full (pack and hotbar), pickups stay in the world and a warning appears. Store items in a chest or upgrade your pack.</li>
           <li>Right-click places the chosen block. Wooden platforms are one-way: jump up through them, hold <b>S + Space</b> to drop.</li>
-          <li><b>Ropes:</b> cut the green vines that hang from cave ceilings to gather <b>Vines</b>, then craft <b>Rope</b> at the Crafting Table (1 vine = 1 rope). A rope hangs from a block face or from another rope. Stand on it and hold <b>W</b> or <b>↑</b> to climb, hold <b>S</b> to slide down, and press <b>Space</b> to hop off.</li>
+          <li><b>Ropes:</b> cut the green vines that hang from cave ceilings to gather <b>Vines</b>, then craft <b>Rope</b> at the Crafting Table (1 vine = 1 rope). A rope hangs from a block face or from another rope. Stand on it and hold <b>W</b> or <b>↑</b> to climb, hold <b>S</b> to slide down, and press <b>Space</b> to hop off. Right-click a rope you already placed to add the next piece below it. Cut vines grow back on cave ceilings over time, so rope farming never runs dry.</li>
           <li><b>Caves under the valley:</b> a glowing cave mouth in the western wilds drops into the Valley Caverns. Climb the zig-zag ledges inside the mouth (or build steps) to get back out. Inside are cave patches of Glowherb and Ember Cap, extra Astral Ore, three treasure chests and the Deepstone Golem. Press <b>E</b> at a chest to open it and take the items inside; when a chest is empty, break it with your pickaxe to keep it as a Storage Chest.</li>
           <li><b>Pickaxe tiers:</b> you start with a <b>Copper Pickaxe</b>. Mine <b>Copper Ore</b> in the hills east of camp and forge better pickaxes at the <b>Crafting Table</b>: Copper → Iron → Astral → Star Metal → Ignis. Each tier mines faster and breaks harder blocks: Iron breaks Deepstone, Obsidian and Corestone; Astral breaks Star Metal and Abyssal Ore; Star Metal breaks Ignis Ore; Ignis breaks Demon Brick. Every pickaxe you forge stays in your inventory and keeps its own +0→+9 refinement. Refinement adds break speed only, never break power. Hold LMB on a block until the cracks fill; harder blocks take longer.</li>
           <li><b>Five surface biomes:</b> head east from the Verdant Expanse into the <b>Scorched Sands</b>, <b>Frostbound Peaks</b>, <b>Fungal Mire</b> and <b>Astral Scar</b>. Each has its own blocks, ore (Fire Ore, Frost Ore, Jungle Ore, Corruption Shards) and biome-coloured creatures that drop bonus materials. Ice is slick; mire ponds and deep cavern lakes float you at the surface (hold jump to swim up, hold <b>S</b> to dive, and press jump at the surface to leap out). The biome ores forge permanent relics at the Forge. Defeating the <b>Desert King</b> turns the Scorched Sands to living glass.</li>
           <li><b>Weather:</b> the outer biomes raise hazards on the surface: Glass Storm, Blizzard (shoves you sideways), Toxic Spores and Gravity Wells. Storms and spores do no harm under a solid roof — dig into a hill, stand under a floating rock, or build cover.</li>
-          <li><b>Strata:</b> every biome has five layers: the <b>Zenith</b> sky islands, the Surface, the Underground, the <b>Caverns</b> (rows 58-91: lakes, Abyssal Ore and hidden vaults) and the <b>Core</b> (magma pools, Ignis Ore and five Demon Brick halls).</li>
+          <li><b>Strata:</b> every biome has five layers: the <b>Zenith</b> sky islands, the Surface, the Underground, the <b>Caverns</b> (lakes, Abyssal Ore and hidden vaults) and the <b>Core</b> (magma pools, Ignis Ore and five Demon Brick halls).</li>
           <li><b>Sky Gates:</b> each biome has one Sky Gate on the surface; press <b>E</b> to rise to its island in the Zenith (low gravity, Star Metal, and a treasure chest on two islands that you can loot and then take). Stand on the Descent Rune and press <b>E</b> to come back down.</li>
           <li><b>Forge Relics:</b> Forge → Crafting has eight permanent relics made from the new ores, Living Glass and Prismatic Shards. <b>Cinder Band</b> (Fire Ore): Glass Storms and magma deal half damage, +8% sword damage. <b>Rimeglass Charm</b> (Frost Ore): ice never slips and Blizzards shove 70% less. <b>Sporeward Crown</b> (Jungle Ore): Toxic Spores do no harm, +10 max HP and +1 HP/s regeneration. <b>Voidpulse Lens</b> (Corruption Shards): Gravity Wells pull 70% less, +8% crit. <b>Star-Forged Signet</b> (Star Metal): +12% sword damage, +10% crit. <b>Abyssal Lodestone</b> (Abyssal Ore): +25% mining speed and +1 ore from every ore or shard block. <b>Emberheart</b> (Ignis Ore): +25% sword damage, +30 max HP and +10% move speed. <b>Prismatic Crown</b> (Living Glass and Prismatic Shards from the Glassified desert): +20% sword damage, +12% crit, +25 max HP, and living glass shards deal half damage to you. A relic is always active and takes no slot.</li>
           <li><b>Magma:</b> magma in the Core is thick — you move and sink slowly in it, and it burns for 10 damage (5 with the Cinder Band). Holding jump claws slowly upward; press jump again for a heavy leap (a little over one tile above the surface). Magma cannot be mined: bridge it with Dirt, or dig or build your way out of a Core vault.</li>
@@ -140,7 +142,7 @@ function setText(el: HTMLElement | null, text: string): void {
 }
 
 // World Thread step labels: stepLabel(1) → 'I / VI', …, stepLabel(6) → 'VI / VI'.
-const JOURNEY_STEPS = ['I', 'II', 'III', 'IV', 'V', 'VI'];
+const JOURNEY_STEPS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
 const stepLabel = (n: number): string => `${JOURNEY_STEPS[n - 1]} / ${JOURNEY_STEPS[JOURNEY_STEPS.length - 1]}`;
 
 export class UI {
@@ -197,7 +199,7 @@ export class UI {
       'btn-new', 'btn-new-label', 'btn-new-ico', 'btn-continue', 'title-save-meta',
       'seed-input', 'btn-seed-random',
       'hp-fill', 'hp-text', 'mana-row', 'mana-fill', 'mana-text', 'dash-fill', 'dash-label', 'buff-tray', 'region-chip',
-      'resource-row', 'quest-step', 'quest-title', 'quest-list', 'quest-footer', 'quest-btn',
+      'quest-step', 'quest-title', 'quest-list', 'quest-footer', 'quest-btn',
       'boss-bar', 'boss-fill', 'boss-phase', 'boss-hp-text', 'boss-name', 'boss-meta', 'toasts',
       'miniboss-bar', 'miniboss-fill', 'miniboss-hp-text',
       'world-prompt', 'area-banner', 'area-kicker', 'area-title', 'area-sub',
@@ -330,6 +332,22 @@ export class UI {
       });
     };
     overlayDelegate(this.pauseEl);
+    this.pauseEl.addEventListener('input', (e) => {
+      const el = e.target as HTMLInputElement;
+      const kind = el.dataset.sound;
+      if (kind !== 'music' && kind !== 'sfx') return;
+      const value = clamp(Number(el.value) / 100, 0, 1);
+      if (kind === 'music') g.audio.setMusicVolume(value);
+      else g.audio.setSfxVolume(value);
+      const out = el.parentElement?.querySelector('b');
+      if (out) out.textContent = `${Math.round(value * 100)}%`;
+    });
+    this.pauseEl.addEventListener('change', (e) => {
+      const el = e.target as HTMLInputElement;
+      if (el.dataset.sound !== 'sfx') return;
+      g.audio.unlock();
+      g.audio.sfx('click');
+    });
     overlayDelegate(this.helpEl);
     overlayDelegate(this.victoryEl);
     window.addEventListener('wheel', (e) => {
@@ -460,31 +478,6 @@ export class UI {
         `<span class="buff-chip ${b.kind}"><span class="dot"></span>${b.label}<span class="time">${b.timeText}</span></span>`).join('');
     }
 
-    // Resources
-    const r = state.resources;
-    const resSig = `${r.gold}|${r.stones}|${r.wood}|${r.gears}|${r.fallenStars}|${r.dirt}|${r.planks}|${r.ropes}|${r.campfires}|${r.soup}|${r.stew}|${r.flask}|${r.elixir}|${r.cores}`;
-    if (this.cache.get('resources') !== resSig) {
-      this.cache.set('resources', resSig);
-      const chips: [string, string, string, number][] = [
-        ['gold', ICONS.gold, 'Gold', r.gold],
-        ['stone', ICONS.stone, 'Stones', r.stones],
-        ['wood', ICONS.wood, 'Wood', r.wood],
-        ['gear', ICONS.gear, 'Gears', r.gears],
-        ['star', ICONS.star, 'Stars', r.fallenStars],
-        ['dirt', ICONS.dirt, 'Dirt', r.dirt],
-        ['plank', ICONS.plank, 'Planks', r.planks],
-        ['rope', ICONS.rope, 'Rope', r.ropes],
-        ['campfire', ICONS.campfire, 'Campfires', r.campfires],
-      ];
-      if (r.cores > 0) chips.push(['core', ICONS.core, 'Cores', r.cores]);
-      if (r.soup > 0) chips.push(['soup', ICONS.soup, 'Soup', r.soup]);
-      if (r.stew > 0) chips.push(['stew', ICONS.stew, 'Stew', r.stew]);
-      if (r.flask > 0) chips.push(['flask', ICONS.flask, 'Flasks', r.flask]);
-      if (r.elixir > 0) chips.push(['elixir', ICONS.elixir, 'Elixirs', r.elixir]);
-      this.els['resource-row'].innerHTML = chips.map(([key, icon, label, value]) =>
-        `<span class="res-chip" data-res="${key}" title="${label}">${icon}<span class="res-val">${formatNumber(value)}</span><span class="res-label">${label}</span></span>`).join('');
-    }
-
     // Hotbar + tooltip
     const sword = state.sword;
     const pickSig = PICKAXE_IDS.map((id) => state.pickaxes[id].upgradeLevel).join(',');
@@ -507,13 +500,14 @@ export class UI {
     // Boss bar (the Warden or the Desert King, whichever fight is running)
     const bossBar = this.els['boss-bar'];
     const kingOn = g.king.isFightActive();
-    const fightOn = g.boss.isFightActive() || kingOn;
+    const engineOn = g.engine.isFightActive();
+    const fightOn = g.boss.isFightActive() || kingOn || engineOn;
     const hudEl = this.els['hud'];
     if (hudEl.classList.contains('boss-active') !== fightOn) hudEl.classList.toggle('boss-active', fightOn);
     const bossShown = !bossBar.classList.contains('hidden');
     if (fightOn !== bossShown) bossBar.classList.toggle('hidden', !fightOn);
     if (fightOn) {
-      const boss = kingOn ? g.king : g.boss;
+      const boss = kingOn ? g.king : engineOn ? g.engine : g.boss;
       const ratio = clamp(boss.hpRatio(), 0, 1);
       const fill = this.els['boss-fill'];
       fill.style.width = `${(ratio * 100).toFixed(1)}%`;
@@ -521,12 +515,14 @@ export class UI {
       fill.classList.toggle('phase-3', boss.phase === 3);
       const phaseText = kingOn
         ? KING_PHASE_LABELS[boss.phase] ?? ''
-        : boss.phase === 1 ? 'PHASE I — THE AWAKENING' : boss.phase === 2 ? 'PHASE II — THE OVERGROWTH' : 'PHASE III — THE RESONANCE LEAK';
-      const phaseSig = `${kingOn ? 'k' : 'w'}|${boss.phase}|${Math.ceil(boss.hp)}`;
+        : engineOn
+          ? ENGINE_PHASE_LABELS[boss.phase] ?? ''
+          : boss.phase === 1 ? 'PHASE I — THE AWAKENING' : boss.phase === 2 ? 'PHASE II — THE OVERGROWTH' : 'PHASE III — THE RESONANCE LEAK';
+      const phaseSig = `${kingOn ? 'k' : engineOn ? 'e' : 'w'}|${boss.phase}|${Math.ceil(boss.hp)}`;
       if (this.cache.get('boss') !== phaseSig) {
         this.cache.set('boss', phaseSig);
-        setText(this.els['boss-name'], kingOn ? 'DESERT KING' : 'OVERGROWN WARDEN');
-        setText(this.els['boss-meta'], kingOn ? 'Ancient sun king · Lord of the Scorched Sands' : 'Ancient Zenith core · Warden of the slumber');
+        setText(this.els['boss-name'], kingOn ? 'DESERT KING' : engineOn ? 'THE WORLD ENGINE' : 'OVERGROWN WARDEN');
+        setText(this.els['boss-meta'], kingOn ? 'Ancient sun king · Lord of the Scorched Sands' : engineOn ? 'Warden of the Core · The seal that breaks' : 'Ancient Zenith core · Warden of the slumber');
         setText(this.els['boss-phase'], phaseText);
         setText(this.els['boss-hp-text'], `${Math.ceil(boss.hp)} / ${boss.maxHp}`);
       }
@@ -671,7 +667,38 @@ export class UI {
     let btn: string;
     let tab: WorkshopTab;
 
-    if (!flags.wardenDefeated) {
+    if (flags.worldEngineDefeated) {
+      step = stepLabel(7);
+      title = 'The Shattering';
+      const shatterheart = hasRelic(state.relics, 'shatterheart');
+      items = [
+        { text: 'The World Engine falls and the seal in the Core breaks', done: true },
+        { text: 'The open sky turns to the cosmic nebula — and stays that way', done: true },
+        { text: `<span class="q-count">${r.voidIron}/8</span> Void-Iron — mine it in the Caverns (needs the Star Metal pickaxe)`, done: r.voidIron >= 8 },
+        { text: `<span class="q-count">${r.starMetalHard}/6</span> Star-Metal — mine it in the Core (needs the Ignis pickaxe)`, done: r.starMetalHard >= 6 },
+        { text: 'Forge the Shatterheart at the Forge — 500 gold', done: shatterheart, ready: r.voidIron >= 8 && r.starMetalHard >= 6 && !shatterheart },
+      ];
+      footer = shatterheart
+        ? 'The Shatterheart is forged. The hardmode ores keep growing in the deep — gather more whenever you need.'
+        : 'Void-Iron grows in the Caverns and Star-Metal in the Core. Both are on the World Thread card; the Forge makes the Shatterheart from them.';
+      btn = 'Go to the Crafting Table';
+      tab = 'craft';
+    } else if (flags.glassification) {
+      step = stepLabel(7);
+      title = 'The World Engine';
+      const sigil = r.engineSigil > 0;
+      const engineFight = g.engine.isFightActive();
+      items = [
+        { text: `Forge the Engine Sigil at the Crafting Table (${ENGINE_RECIPE.ignisOre} Ignis Ore, ${ENGINE_RECIPE.abyssalOre} Abyssal Ore, ${ENGINE_RECIPE.prismShards} Prismatic Shards, ${formatNumber(ENGINE_RECIPE.gold)} gold)`, done: sigil, ready: !sigil },
+        { text: 'Select the Sigil on the hotbar and press LMB anywhere to summon The World Engine', done: engineFight, ready: sigil },
+        { text: 'Defeat The World Engine — strike the glowing core for double damage', done: false, ready: engineFight },
+      ];
+      footer = engineFight
+        ? 'Dash through the beam and the charges. The core in its chest takes double damage.'
+        : 'The Engine sleeps beneath the Core. Its Sigil wakes it anywhere in the world.';
+      btn = 'Go to the Crafting Table';
+      tab = 'craft';
+    } else if (!flags.wardenDefeated) {
       if (r.awakening < 1) {
         const gOk = r.gears >= 10;
         const wOk = r.wood >= 50;
@@ -821,6 +848,7 @@ export class UI {
           <span><i class="legend-dot" style="background:#ffb65c"></i>Sanctuary</span>
           <span><i class="legend-dot" style="background:#ff6ee7"></i>Warden</span>
           <span><i class="legend-dot" style="background:#ffc45c"></i>Sun Throne</span>
+          <span><i class="legend-dot" style="background:#ffb15c"></i>World Engine</span>
           <span><i class="legend-dot" style="background:#ffb347"></i>Golem</span>
           <span><i class="legend-dot" style="background:#8ff7ff"></i>Sky Gate</span>
           <span><i class="legend-dot" style="background:#f0b56a"></i>Storage</span>
@@ -1133,6 +1161,7 @@ export class UI {
         </div>
         <div class="pause-body">
           <button class="btn btn-primary" type="button" data-action="resume">Resume Journey</button>
+          ${this.soundSettingsHTML()}
           <button class="btn" type="button" data-action="save">Save Progress</button>
           <button class="btn" type="button" data-action="help">How to Play</button>
           <button class="btn" type="button" data-action="title">Return to Title</button>
@@ -1142,6 +1171,34 @@ export class UI {
       </div>`;
     this.pauseEl.classList.remove('hidden');
     this.pauseEl.querySelector<HTMLElement>('[data-action="resume"]')?.focus({ preventScroll: true });
+  }
+
+  private soundSettingsHTML(): string {
+    const a = this.game.audio;
+    const music = Math.round(a.settings.music * 100);
+    const sfx = Math.round(a.settings.sfx * 100);
+    const row = (kind: 'music' | 'sfx', label: string, value: number): string => `
+      <label class="sound-row">
+        <span class="sound-name">${label}</span>
+        <input type="range" min="0" max="100" step="1" value="${value}" data-sound="${kind}" aria-label="${label} volume" />
+        <b class="sound-val">${value}%</b>
+      </label>`;
+    return `
+        <div class="sound-box">
+          <div class="sound-head">
+            <span class="sound-title">Sound</span>
+            <button class="btn btn-ghost btn-small" type="button" data-action="toggle-sound">${a.muted ? ICONS.soundOff : ICONS.soundOn} ${a.muted ? 'Muted' : 'On'}</button>
+          </div>
+          ${row('music', 'Music', music)}
+          ${row('sfx', 'Effects', sfx)}
+        </div>`;
+  }
+
+  /** Re-draw the pause panel so the sound button matches the muted state. */
+  refreshPauseSound(): void {
+    if (this.pauseEl.classList.contains('hidden')) return;
+    const box = this.pauseEl.querySelector('.sound-box');
+    if (box) box.outerHTML = this.soundSettingsHTML();
   }
 
   closePause(): void {
@@ -1243,6 +1300,12 @@ export class UI {
       }
       case 'craft-awakening': {
         const res = g.craftAwakening();
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'craft-engine-sigil': {
+        const res = g.craftEngineSigil();
         if (res) this.view.result = res;
         this.renderWorkshop();
         break;
@@ -1414,10 +1477,20 @@ export class UI {
 
   showVictory(data: VictoryData): void {
     const king = data.boss === 'king';
-    const btnLabel = king
-      ? (data.glassPending ? 'Witness the Glassification' : 'Continue Journey')
-      : (data.bloomPending ? 'Witness the Bloom' : 'Continue Journey');
-    const loot = (king
+    const engine = data.boss === 'engine';
+    const btnLabel = engine
+      ? 'Continue Journey'
+      : king
+        ? (data.glassPending ? 'Witness the Glassification' : 'Continue Journey')
+        : (data.bloomPending ? 'Witness the Bloom' : 'Continue Journey');
+    const loot = (engine
+      ? [
+        ['core', 'The World Engine', 'The seal in the Core is broken'],
+        ['stone', 'Refinement Stones ×5', 'Fuel for the final refinements'],
+        ['mastery', '+1,200 Melee XP', "The Engine's Epiphany"],
+        ['gold', '+1,500 Gold', 'Tribute of the Core'],
+      ]
+      : king
       ? [
         ['crest', 'The Glassification', 'Scorched Sands turns to living glass'],
         ['prism', 'Prismatic Shards ×∞', 'New crystal nodes rise across the glass dunes'],
@@ -1436,11 +1509,13 @@ export class UI {
     this.victoryEl.innerHTML = `
       <div class="overlay-panel victory-panel">
         <div class="victory-body">
-          <div class="victory-kicker">Victory · ${king ? 'Scorched Sands' : 'Verdant Expanse'}</div>
-          <h2 class="victory-title">${king ? 'DESERT KING FELLED' : 'WARDEN FELLED'}</h2>
-          <p class="victory-quote">${king
-            ? 'The Desert King shatters into a thousand sunlit shards. Where his crown fell, the dunes begin to shine &mdash; and the glass begins to sing.'
-            : 'The Overgrown Warden collapses into luminous petals. Its core still hums in your hands &mdash; and beneath the roots, something older begins to bloom.'}</p>
+          <div class="victory-kicker">Victory · ${engine ? 'The Core' : king ? 'Scorched Sands' : 'Verdant Expanse'}</div>
+          <h2 class="victory-title">${engine ? 'THE WORLD ENGINE FALLS' : king ? 'DESERT KING FELLED' : 'WARDEN FELLED'}</h2>
+          <p class="victory-quote">${engine
+            ? 'The World Engine grinds to a halt, and the seal it kept shatters. The sky above Aetherfall cracks &mdash; and something on the other side looks back.'
+            : king
+              ? 'The Desert King shatters into a thousand sunlit shards. Where his crown fell, the dunes begin to shine &mdash; and the glass begins to sing.'
+              : 'The Overgrown Warden collapses into luminous petals. Its core still hums in your hands &mdash; and beneath the roots, something older begins to bloom.'}</p>
           <div class="loot-grid">${loot}</div>
           <div class="victory-stats">
             <div><b>${data.timeText}</b>Time in the Wilds</div>

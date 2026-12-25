@@ -4,6 +4,34 @@ export type MusicMode = 'none' | 'title' | 'explore' | 'boss1' | 'boss2' | 'boss
 
 const mtof = (m: number): number => 440 * Math.pow(2, (m - 69) / 12);
 
+// Saved sound settings: mute plus separate music and effects volumes (0..1).
+export interface AudioSettings {
+  muted: boolean;
+  music: number;
+  sfx: number;
+}
+
+const AUDIO_SETTINGS_KEY = 'aetherfall-audio-settings';
+const MASTER_GAIN = 0.62;
+const DEFAULT_SETTINGS: AudioSettings = { muted: false, music: 0.7, sfx: 0.95 };
+
+const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+
+function loadAudioSettings(): AudioSettings {
+  try {
+    const raw = localStorage.getItem(AUDIO_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const data = JSON.parse(raw) as Partial<AudioSettings>;
+    return {
+      muted: typeof data.muted === 'boolean' ? data.muted : DEFAULT_SETTINGS.muted,
+      music: typeof data.music === 'number' ? clamp01(data.music) : DEFAULT_SETTINGS.music,
+      sfx: typeof data.sfx === 'number' ? clamp01(data.sfx) : DEFAULT_SETTINGS.sfx,
+    };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
 interface MusicConfig {
   bpm: number;
   chords: number[][];
@@ -96,7 +124,8 @@ export class AudioEngine {
   private sfxBus!: GainNode;
   private noiseBuf: AudioBuffer | null = null;
 
-  muted = false;
+  readonly settings: AudioSettings = loadAudioSettings();
+  muted = this.settings.muted;
   mode: MusicMode = 'none';
   private cfg: MusicConfig = CONFIG.explore;
   private step = 0;
@@ -110,13 +139,13 @@ export class AudioEngine {
         const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         this.ctx = new AC();
         this.master = this.ctx.createGain();
-        this.master.gain.value = this.muted ? 0 : 0.62;
+        this.master.gain.value = this.muted ? 0 : MASTER_GAIN;
         this.master.connect(this.ctx.destination);
         this.musicBus = this.ctx.createGain();
-        this.musicBus.gain.value = 0.7;
+        this.musicBus.gain.value = this.settings.music;
         this.musicBus.connect(this.master);
         this.sfxBus = this.ctx.createGain();
-        this.sfxBus.gain.value = 0.95;
+        this.sfxBus.gain.value = this.settings.sfx;
         this.sfxBus.connect(this.master);
         this.noiseBuf = this.makeNoise(this.ctx);
         this.nextStepTime = this.ctx.currentTime + 0.08;
@@ -137,10 +166,34 @@ export class AudioEngine {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    this.settings.muted = muted;
+    this.saveSettings();
     if (this.ctx) {
       const now = this.ctx.currentTime;
       this.master.gain.cancelScheduledValues(now);
-      this.master.gain.setTargetAtTime(muted ? 0 : 0.62, now, 0.04);
+      this.master.gain.setTargetAtTime(muted ? 0 : MASTER_GAIN, now, 0.04);
+    }
+  }
+
+  setMusicVolume(volume: number): void {
+    const v = clamp01(volume);
+    this.settings.music = v;
+    this.saveSettings();
+    if (this.ctx) this.musicBus.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03);
+  }
+
+  setSfxVolume(volume: number): void {
+    const v = clamp01(volume);
+    this.settings.sfx = v;
+    this.saveSettings();
+    if (this.ctx) this.sfxBus.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03);
+  }
+
+  private saveSettings(): void {
+    try {
+      localStorage.setItem(AUDIO_SETTINGS_KEY, JSON.stringify(this.settings));
+    } catch {
+      // Private mode or a full quota: the settings still apply for this session.
     }
   }
 

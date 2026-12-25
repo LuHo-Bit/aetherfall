@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { World } from './world';
 import {
-  SPAWN_Y, POT_X, ALEMBIC_X, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, rowTopY, formatNumber,
+  SPAWN_Y, POT_X, ALEMBIC_X, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, CAMP_SURFACE_ROW, SKY_ROWS, rowTopY, formatNumber,
 } from '../core/types';
 import { makeGlowSprite, makeTextSprite } from './textures';
 import { BIOMES } from './biomes';
@@ -37,7 +37,7 @@ export function createStarPickups(scene: THREE.Scene, world: World, collected: n
   const out: StarPickup[] = [];
   const geo = new THREE.OctahedronGeometry(0.27, 0);
   world.starCols.forEach((col, index) => {
-    const row = world.surfaceRows[col] ?? 22;
+    const row = world.surfaceRows[col] ?? CAMP_SURFACE_ROW;
     const x = col + 0.5;
     const baseY = rowTopY(row) + 1.35;
     const group = new THREE.Group();
@@ -441,12 +441,12 @@ export interface GatherNode {
 
 // Cave patches under the valley: each sits on the solid floor row of a carved chamber or tunnel.
 export const CAVE_GATHER: { kind: GatherKind; col: number; floorRow: number }[] = [
-  { kind: 'glowherb', col: 38, floorRow: 42 },
-  { kind: 'glowherb', col: 49, floorRow: 44 },
-  { kind: 'glowherb', col: 61, floorRow: 43 },
-  { kind: 'embercap', col: 42, floorRow: 42 },
-  { kind: 'embercap', col: 53, floorRow: 44 },
-  { kind: 'embercap', col: 59, floorRow: 43 },
+  { kind: 'glowherb', col: 38, floorRow: 42 + SKY_ROWS },
+  { kind: 'glowherb', col: 49, floorRow: 44 + SKY_ROWS },
+  { kind: 'glowherb', col: 61, floorRow: 43 + SKY_ROWS },
+  { kind: 'embercap', col: 42, floorRow: 42 + SKY_ROWS },
+  { kind: 'embercap', col: 53, floorRow: 44 + SKY_ROWS },
+  { kind: 'embercap', col: 59, floorRow: 43 + SKY_ROWS },
 ];
 
 function buildHerbNode(): { group: THREE.Group; glow: THREE.Sprite; head: THREE.Group } {
@@ -510,7 +510,7 @@ export function createGatherNodes(scene: THREE.Scene, world: World): GatherNode[
   const out: GatherNode[] = [];
   const add = (kind: GatherKind, cols: number[]) => {
     cols.forEach((col, i) => {
-      const row = world.surfaceRows[col] ?? 22;
+      const row = world.surfaceRows[col] ?? CAMP_SURFACE_ROW;
       const built = kind === 'glowherb' ? buildHerbNode() : buildCapNode();
       const x = col + 0.5;
       const baseY = rowTopY(row);

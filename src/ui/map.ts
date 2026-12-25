@@ -5,7 +5,7 @@
 // hover location data.
 import type { Game } from '../game';
 import {
-  Tile, WORLD_W, WORLD_H, ZENITH_ROWS, CAVERN_TOP_ROW, CORE_TOP_ROW,
+  Tile, WORLD_W, WORLD_H, ZENITH_ROWS, CAVERN_TOP_ROW, CORE_TOP_ROW, SKY_ROWS,
   SANCTUARY_X, SPAWN_Y, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y,
   clamp, tileKey,
 } from '../core/types';
@@ -50,8 +50,8 @@ const BLOOM_PALETTE = [
 
 const STRATA: { name: string; r0: number; r1: number; color: string }[] = [
   { name: 'ZENITH', r0: 0, r1: ZENITH_ROWS, color: '#9fe9ff' },
-  { name: 'SURFACE', r0: ZENITH_ROWS, r1: 32, color: '#8fe05a' },
-  { name: 'UNDERGROUND', r0: 32, r1: CAVERN_TOP_ROW, color: '#d2ae83' },
+  { name: 'SURFACE', r0: ZENITH_ROWS, r1: 32 + SKY_ROWS, color: '#8fe05a' },
+  { name: 'UNDERGROUND', r0: 32 + SKY_ROWS, r1: CAVERN_TOP_ROW, color: '#d2ae83' },
   { name: 'CAVERNS', r0: CAVERN_TOP_ROW, r1: CORE_TOP_ROW, color: '#98a6ff' },
   { name: 'CORE', r0: CORE_TOP_ROW, r1: WORLD_H, color: '#ff8a5a' },
 ];
@@ -124,6 +124,9 @@ export function collectMarkers(game: Game): MapMarker[] {
   // The Warden has no fixed home: it appears on the map only while it is summoned and fighting.
   if (game.boss.isFightActive()) {
     out.push({ kind: 'warden', x: game.boss.x, y: toMapY(game.boss.y), label: 'Overgrown Warden (fight)', color: '#ff6ee7', priority: 5 });
+  }
+  if (game.engine.isFightActive()) {
+    out.push({ kind: 'king', x: game.engine.x, y: toMapY(game.engine.y), label: 'The World Engine (fight)', color: '#ffb15c', priority: 5 });
   }
   if (game.king.isFightActive()) {
     out.push({ kind: 'king', x: game.king.x, y: toMapY(DESERT_ARENA_GROUND_Y + 3.4), label: 'Desert King (fight)', color: '#ffc45c', priority: 5 });

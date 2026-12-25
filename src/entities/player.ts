@@ -96,6 +96,10 @@ export class Player {
   // Combat / tools
   private attackTimer = 0;
   private attackCooldown = 0;
+  // A click made just before the swing is ready still fires: this keeps fast clicking from being lost.
+  private attackBuffer = 0;
+  private lastAttackInterval = 0.5;
+  private lastAttackHeavy = false;
   private swingHitAt = 0.12;
   private swingHitDone = true;
   private swingReady = false;
@@ -413,7 +417,7 @@ export class Player {
     this.dashTimer = 0; this.dashIFrames = 0; this.dashCooldown = 0;
     this.dropTimer = 0; this.coyote = 0; this.jumpBuffer = 0; this.jumpsUsed = 0;
     this.liquidKind = null; this.liquidSurfaceY = null; this.liquidFxTimer = 0;
-    this.attackTimer = 0; this.attackCooldown = 0; this.swingHitDone = true; this.swingReady = false;
+    this.attackTimer = 0; this.attackCooldown = 0; this.attackBuffer = 0; this.swingHitDone = true; this.swingReady = false;
     this.toolSwingT = 1;
     this.grounded = false; this.onPlatform = false;
     this.visual.visible = true;
@@ -530,14 +534,27 @@ export class Player {
   }
 
   tryAttack(interval: number, heavy: boolean): boolean {
-    if (this.dead || this.attackCooldown > 0) return false;
-    this.attackCooldown = Math.max(0.24, interval);
+    if (this.dead) return false;
+    this.lastAttackInterval = Math.max(0.24, interval);
+    this.lastAttackHeavy = heavy;
+    if (this.attackCooldown > 0) {
+      // Remember the click for a moment so quick taps land as soon as the swing is ready.
+      this.attackBuffer = Math.max(this.attackBuffer, 0.18);
+      return false;
+    }
+    this.startSwing();
+    return true;
+  }
+
+  private startSwing(): void {
+    this.attackCooldown = this.lastAttackInterval;
     this.attackTimer = ATTACK_DUR;
     this.swingHitAt = 0.12;
     this.swingHitDone = false;
     this.swingReady = false;
-    this.audio.sfx(heavy ? 'swingHeavy' : 'swing');
-    return true;
+    // A small step-in on the ground makes the swing feel driven instead of static.
+    if (this.grounded && this.dashTimer <= 0) this.vx += this.facing * 1.5;
+    this.audio.sfx(this.lastAttackHeavy ? 'swingHeavy' : 'swing');
   }
 
   // Returns true once per swing, at the moment the blade connects.
@@ -605,6 +622,13 @@ export class Player {
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     if (this.dropTimer > 0) this.dropTimer = Math.max(0, this.dropTimer - dt);
     if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    if (this.attackBuffer > 0) {
+      this.attackBuffer = Math.max(0, this.attackBuffer - dt);
+      if (this.attackCooldown <= 0 && !this.dead && this.attackTimer <= 0) {
+        this.attackBuffer = 0;
+        this.startSwing();
+      }
+    }
     if (this.hurtFlash > 0) this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.6);
     if (this.blinkTimer > 0) this.blinkTimer = Math.max(0, this.blinkTimer - dt);
     if (this.hurtLight > 0) this.hurtLight = Math.max(0, this.hurtLight - dt * 3.5);
