@@ -4,7 +4,7 @@ import type { Effects } from '../fx/effects';
 import type { World } from '../world/world';
 import type { Player } from './player';
 import {
-  WORLD_W, WORLD_H, ARENA_LEFT, ARENA_RIGHT, ARENA_GROUND_Y, clamp, lerp, easeOutCubic,
+  WORLD_W, WORLD_H, clamp, lerp, easeOutCubic,
 } from '../core/types';
 import { stepBody } from '../world/physics';
 import { getShadowTexture, getGlowTexture } from '../world/textures';
@@ -1124,8 +1124,8 @@ export class Enemy {
     if (player.dead) { tx = Math.cos(time + this.phase) * 0.8; ty = 0.3; }
     this.vx += (tx - this.vx) * Math.min(1, dt * 2.4);
     this.vy += (ty - this.vy) * Math.min(1, dt * 2.4);
-    this.x = clamp(this.x + this.vx * dt, ARENA_LEFT + 1.0, ARENA_RIGHT - 1.0);
-    this.y = clamp(this.y + this.vy * dt, ARENA_GROUND_Y + 1.2, ARENA_GROUND_Y + 12.0);
+    this.x = clamp(this.x + this.vx * dt, 1.2, WORLD_W - 1.2);
+    this.y = clamp(this.y + this.vy * dt, 0.5, WORLD_H + 8);
 
     if (!player.dead) {
       const d2 = Math.hypot(player.centerX - this.x, player.centerY - this.y);

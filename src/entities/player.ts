@@ -61,6 +61,8 @@ export class Player {
   facing: 1 | -1 = 1;
   hp = 100;
   maxHp = 100;
+  // Multiplier on incoming damage (Blood Oath keystone raises it). Set by the Game on stat refresh.
+  damageTakenMult = 1;
   dead = false;
 
   // Timers
@@ -484,7 +486,21 @@ export class Player {
     }
   }
 
-  setPickaxeTier(level: number, awakened: boolean): void {
+  // Tints the held blade to the equipped weapon's color (sword stays its own cyan).
+  private weaponTint: string | null = null;
+  setWeaponTint(color: string | null): void {
+    this.weaponTint = color;
+    if (color && !this.swordAwakened && color.toLowerCase() !== '#8ff7ff') {
+      this.bladeMat.color.set(color);
+      this.bladeMat.emissive.set(color);
+      this.bladeGlow.material.color.set(color);
+      (this.slashMesh.material as THREE.MeshBasicMaterial).color.set(color);
+      (this.slashMesh2.material as THREE.MeshBasicMaterial).color.set(color);
+      this.aura.material.color.set(color);
+    }
+  }
+
+  setPickaxeTier(level: number, awakened: boolean, tint = '#8ff7ff'): void {
     this.pickLevel = level;
     this.pickAwakened = awakened;
     if (awakened) {
@@ -496,10 +512,12 @@ export class Player {
       this.pickGlow.scale.set(1.9, 1.9, 1);
     } else {
       const boosted = level >= 6;
-      this.pickHeadMat.color.set(boosted ? '#d8fbff' : '#c5edf4');
-      this.pickHeadMat.emissive.set(boosted ? '#46e2ff' : '#2c9ebf');
+      // Each pickaxe tier tints the metal: copper, iron, astral, star metal and ignis read at a glance.
+      const c = new THREE.Color(tint);
+      this.pickHeadMat.color.copy(c).lerp(new THREE.Color('#ffffff'), boosted ? 0.4 : 0.55);
+      this.pickHeadMat.emissive.copy(c);
       this.pickHeadMat.emissiveIntensity = 0.7 + level * 0.12;
-      this.pickGlow.material.color.set('#5be7ff');
+      this.pickGlow.material.color.copy(c);
       this.pickGlow.material.opacity = 0.14 + level * 0.025;
       this.pickGlow.scale.set(1.2, 1.2, 1);
     }
@@ -542,6 +560,7 @@ export class Player {
     if (this.dashIFrames > 0) return 'dodged';
     if (this.invuln > 0) return 'ignored';
     if (amount <= 0) return 'ignored';
+    amount = amount * this.damageTakenMult;
     if (this.hitAbsorber && this.hitAbsorber()) {
       // Short grace window so one blow or a touching enemy cannot drain the shield on the next frame.
       this.invuln = Math.max(this.invuln, 0.5);

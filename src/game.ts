@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H, PLAYER_MAX_Y,
-  SPAWN_X, SPAWN_Y, ALTAR_X, ARENA_GROUND_Y, ARENA_LEFT, ARENA_RIGHT, RECIPE,
+  SPAWN_X, SPAWN_Y, RECIPE,
   HOTBAR_SIZE, POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
   DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
@@ -15,7 +15,7 @@ import {
   BIOMES, biomeAtCol, biomeById, isZenithPosition, type BiomeId, type DepthBand, type EnemyVariantId, type HazardKind,
 } from './world/biomes';
 import {
-  createDefaultSave, normalizeLoadedSave, computeSwordStats, computePickaxeStats,
+  createDefaultSave, normalizeLoadedSave, computeSwordStats, computePickaxeStats, createWeapon, createDefaultPickaxe, ensurePickaxe,
   addMasteryXp, applyOrb as applyOrbToItem,
   REFINE_STEPS, STONE_PRICE, ORB_INFO, ORB_ORDER, UPGRADE_BONUS, sumAffix,
   type OrbResult,
@@ -25,9 +25,9 @@ import {
   createExploredMask, decodeExplored, encodeExplored, exploredBoundsInRect as maskExploredBoundsInRect,
   isMapCellRevealed, REVEAL_RADIUS, revealCircle as revealMaskCircle, type ExploredBounds,
 } from './systems/exploration';
-import { World, CAVE_BOSS_SPAWN, CAVE_SHAFT_COLS } from './world/world';
+import { World, CAVE_BOSS_SPAWN, CAVE_SHAFT_COLS, type TreasureDef } from './world/world';
 import {
-  DEFAULT_MAP_SEED, parseSeedInput, randomSeed, VERDANT_INITIAL_SPAWNS, VERDANT_WILD_SPAWN_COLS, VERDANT_BLOOM_SPAWN_COLS,
+  DEFAULT_MAP_SEED, parseSeedInput, randomSeed, VERDANT_INITIAL_SPAWNS, VERDANT_BLOOM_SPAWN_COLS,
 } from './world/mapgen';
 import { Background } from './world/background';
 import { Effects } from './fx/effects';
@@ -35,24 +35,26 @@ import { AudioEngine } from './core/audio';
 import { Input } from './core/input';
 import { Player } from './entities/player';
 import { Enemy, type EnemyKind, type EnemyContext } from './entities/enemies';
+import { Arsenal, type ExtraTarget } from './entities/arsenal';
 import { ProjectileSystem, type ProjectileHooks } from './entities/projectiles';
 import { Boss, type BossHooks } from './entities/boss';
 import { DesertKing, type KingHooks } from './entities/desertKing';
 import {
-  createStarPickups, updateStarPickups, removeStarPickups, createSanctuaryProps, createAltarProp, createSunThroneProp,
-  createTombstone, createGatherNodes, updateGatherNodeVisuals, createWorkstations,
+  createStarPickups, updateStarPickups, removeStarPickups, createSanctuaryProps, createSunThroneProp,
+  createTombstone, createGatherNodes, updateGatherNodeVisuals, createWorkstations, CRAFTING_TABLE_X,
   createSkyGateProps, updateSkyGateVisuals, disposePropGroup,
-  type StarPickup, type AltarProp, type SunThroneProp, type GatherNode, type Workstations, type SkyGateProp,
+  type StarPickup, type SunThroneProp, type GatherNode, type Workstations, type SkyGateProp,
 } from './world/props';
-import { makeTextSprite } from './world/textures';
+import { getCrackTextures, makeTextSprite } from './world/textures';
 import { UI, type VictoryData } from './ui/ui';
 import type { WorkshopTab, WorkshopResult } from './ui/workshop';
 import type { StorageNote } from './ui/storage';
-import type { SwordStats, PickaxeStats, OrbType } from './core/types';
+import type { SwordStats, PickaxeStats, OrbType, WeaponId, WeaponClass, ClassMastery, PickaxeId, RefineTarget, ItemInstance } from './core/types';
 import {
-  ITEM_DEFS, ITEM_ORDER, STACK_MAX, CHEST_SLOTS, createChestSlots, findChest, chestAdd, chestTotals,
-  bagCapacity as computeBagCapacity, invKeyName, isToolKey, stackMaxFor,
+  ITEM_DEFS, ITEM_ORDER, STACK_MAX, CHEST_SLOTS, createChestSlots, findChest, chestAdd, chestTotals, chestUsed,
+  bagCapacity as computeBagCapacity, invKeyName, isToolKey, isPickaxeKey, stackMaxFor,
 } from './systems/storage';
+import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, pickaxeForHardness } from './systems/tools';
 import {
   PACK_MAX, invAdd, invCanFit, invTransaction, packOverflow, packUsed, sortSlots, syncInventoryResources,
   takeFromSlot, isConsumableKey,
@@ -62,9 +64,13 @@ import {
   PROVISION_BY_ID, HOME_BY_ID, CONSUMABLE_META, type ConsumableKey, type HomeRecipeId,
 } from './systems/provisions';
 import { RELIC_BY_ID, hasRelic, OUTER_RELICS } from './systems/relics';
+import {
+  WEAPON_DEFS, SKILL_TREES, WEAPON_CLASS_BY_ID, weaponDef, weaponClassOf,
+  allocateSkillNode, rankOf, isNodeUnlocked, createDefaultClassMastery, createDefaultClassMasteries,
+} from './systems/weapons';
 
 export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition' | 'inventory' | 'chest' | 'map';
-type Zone = 'sanctuary' | 'wilds' | 'arena';
+type Zone = 'sanctuary' | 'wilds';
 
 interface PromptInfo { key?: string; text: string; locked?: boolean; }
 interface TileTipInfo { x: number; y: number; text: string; hard?: string; blocked?: boolean; }
@@ -142,6 +148,9 @@ export class Game {
   // Runtime
   private hitstopTimer = 0;
   private useCooldown = 0;
+  // Hold-to-mine state: the block under the cursor, how far the break has gone, and the crack sprite.
+  private mining: { col: number; row: number; progress: number; total: number } | null = null;
+  private mineCrack: THREE.Sprite | null = null;
   private swiftTimer = 0;
   private wellFedTimer = 0;
   private stewTimer = 0;
@@ -166,6 +175,8 @@ export class Game {
   private victoryBoss: 'warden' | 'king' = 'warden';
   private helpReturnMode: GameMode = 'playing';
   private workshopDirty = false;
+  // The pickaxe Q swaps back to when the sword is held.
+  private lastPickaxeKey: PickaxeId = 'copperPickaxe';
   private chromaOn = false;
   private lastZone: Zone = 'sanctuary';
   // Fog of war: runtime explored bitmask, saved as a base64 string in state.explored.
@@ -192,7 +203,6 @@ export class Game {
   private gravityWell: { x: number; y: number } | null = null;
   private titleHintTimer = 0;
   private tombstone: { group: THREE.Group; x: number; y: number; gold: number; orbs: OrbCounts } | null = null;
-  private altarProp: AltarProp;
   private throneProp: SunThroneProp;
   private elaraOrbs: THREE.Mesh[];
   private enemyCtx: EnemyContext;
@@ -200,6 +210,12 @@ export class Game {
   private kingHooks: KingHooks;
   private projectileHooks: ProjectileHooks;
   private lastFrame = 0;
+  private arsenal: Arsenal;
+  // Runtime mana for Magic weapons (refills at the start of every journey).
+  private mana = 100;
+  // Shadow Dance keystone: the next attack before this time is a guaranteed critical.
+  private shadowUntil = -1;
+  private wasDashing = false;
 
   constructor() {
     this.canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -232,9 +248,6 @@ export class Game {
     const sanctuaryLight = new THREE.PointLight('#68dcff', 16, 14, 2);
     sanctuaryLight.position.set(12.2, SPAWN_Y + 3.4, 4);
     this.scene.add(sanctuaryLight);
-    const arenaLight = new THREE.PointLight('#62e6ff', 26, 24, 2);
-    arenaLight.position.set(ALTAR_X, ARENA_GROUND_Y + 6.5, 5);
-    this.scene.add(arenaLight);
 
     // Core systems
     this.audio = new AudioEngine();
@@ -249,6 +262,7 @@ export class Game {
     this.player = new Player(this.scene, this.audio, this.fx);
     this.player.bindWorld(this.world);
     this.projectiles = new ProjectileSystem(this.scene);
+    this.arsenal = new Arsenal(this.scene);
     this.boss = new Boss(this.scene, this.audio, this.fx, this.projectiles);
     if (loaded?.flags.wardenDefeated) this.boss.setDefeated();
     this.king = new DesertKing(this.scene, this.audio, this.fx, this.projectiles);
@@ -256,7 +270,6 @@ export class Game {
 
     const sanctuary = createSanctuaryProps(this.scene);
     this.elaraOrbs = sanctuary.elaraOrbs;
-    this.altarProp = createAltarProp(this.scene, loadedBloom);
     this.throneProp = createSunThroneProp(this.scene, loadedGlass);
     this.gatherNodes = createGatherNodes(this.scene, this.world);
     this.skyGateProps = createSkyGateProps(this.scene, this.world);
@@ -370,8 +383,7 @@ export class Game {
 
   private zoneFor(x: number): Zone {
     if (x < 29.5) return 'sanctuary';
-    if (x < 69.5) return 'wilds';
-    return 'arena';
+    return 'wilds';
   }
 
   getRegionLabel(): string {
@@ -385,12 +397,12 @@ export class Game {
       if (this.areaBiome === 'verdant' && p.x > 29.5 && p.x < 69.5) {
         return this.state.flags.bloom ? 'Glimmering Caverns' : 'Valley Caverns';
       }
+      if (this.areaBiome === 'verdant') return this.state.flags.bloom ? 'Glimmering Wilds Caverns' : 'Verdant Wilds Caverns';
       return b.undergroundName;
     }
     // Surface band.
     if (this.areaBiome === 'verdant') {
       const z = this.zoneFor(p.x);
-      if (z === 'arena') return 'Warden\'s Arena';
       if (z === 'wilds') return this.state.flags.bloom ? 'Blooming Wilds' : 'Verdant Wilds';
       return 'Sanctuary';
     }
@@ -402,9 +414,9 @@ export class Game {
     return b.name;
   }
 
-  // Depth band and biome of a world position. The Zenith starts above the low-gravity line (but not
-  // in the boss arena's airspace below the island over it), rows 92+ are the Core, rows 58-91 the
-  // Caverns, rows below the local surface row + 4 the Underground, and everything else is the Surface.
+  // Depth band and biome of a world position. The Zenith starts above the low-gravity line,
+  // rows 92+ are the Core, rows 58-91 the Caverns, rows below the local surface row + 4 the
+  // Underground, and everything else is the Surface.
   private computeArea(x: number, y: number): { biome: BiomeId; band: DepthBand } {
     const col = clamp(Math.floor(x), 0, WORLD_W - 1);
     const biome = biomeAtCol(col).id;
@@ -517,7 +529,7 @@ export class Game {
     }
   }
 
-  // True while either three-phase boss fight runs: the Warden's arena or the Desert King's court.
+  // True while either three-phase boss fight runs: the summoned Warden or the Desert King.
   get bossFightActive(): boolean {
     return this.boss.isFightActive() || this.king.isFightActive();
   }
@@ -595,6 +607,7 @@ export class Game {
     this.storageChestKey = -1;
     this.warmthActive = false;
     this.useCooldown = 0;
+    this.stopMining();
     this.respawnTimer = 0;
     this.respawnQueued = false;
     this.autosaveTimer = 0;
@@ -606,6 +619,7 @@ export class Game {
     this.workshopDirty = false;
 
     this.ensureInventory();
+    this.lastPickaxeKey = this.hotbarPickaxe() ?? 'copperPickaxe';
     state.collectedStars = Array.isArray(state.collectedStars) ? state.collectedStars : [];
     this.initExploration();
 
@@ -615,6 +629,8 @@ export class Game {
     this.enemyCtx.glassified = state.flags.glassification;
     this.background.setMood(state.flags.bloom);
     this.syncChests();
+    // Chest sync can drop stale stores; re-check so the player always keeps at least one pickaxe.
+    ensurePickaxe(state.hotbar, state.pack, computeBagCapacity(state.bag), state.chests);
     for (const n of this.gatherNodes) {
       n.active = true;
       n.respawn = 0;
@@ -622,7 +638,6 @@ export class Game {
     }
     this.rebuildStars();
     this.spawnInitialEnemies();
-    this.applyAltarVisual();
     if (state.flags.wardenDefeated) this.boss.setDefeated(); else this.boss.resetDormant();
     if (state.flags.desertKingDefeated) this.king.setDefeated(); else this.king.resetDormant();
     this.applyThroneVisual();
@@ -645,6 +660,9 @@ export class Game {
     this.revealAtPlayer(true);
     this.refreshPlayerStats(false);
     if (isNew) this.player.hp = this.player.maxHp;
+    this.mana = this.weaponStats().manaMax;
+    this.shadowUntil = -1;
+    this.wasDashing = false;
 
     this.mode = 'playing';
     this.lastZone = this.zoneFor(this.player.x);
@@ -712,7 +730,6 @@ export class Game {
     this.bannerKey = '';
     this.background.setBiome(this.state.flags.bloom ? 'verdantBloom' : 'verdant', 0, true);
     this.background.setMood(this.state.flags.bloom);
-    this.applyAltarVisual();
     if (this.state.flags.wardenDefeated) this.boss.setDefeated(); else this.boss.resetDormant();
     if (this.state.flags.desertKingDefeated) this.king.setDefeated(); else this.king.resetDormant();
     this.applyThroneVisual();
@@ -826,15 +843,16 @@ export class Game {
   private updateCamera(dt: number): void {
     if (this.mode === 'title' || !this.hasStarted) {
       this.setCameraView(16.4);
-      const baseX = ALTAR_X - 0.19 * this.halfW * 2;
-      const tx = baseX + Math.sin(this.titleTime * 0.06) * 1.8;
-      const ty = ARENA_GROUND_Y + 6.25 + Math.sin(this.titleTime * 0.1) * 0.3;
+      // The title screen looks at the sanctuary camp; no boss waits in the world until it is summoned.
+      const tx = SPAWN_X + 2.0 + Math.sin(this.titleTime * 0.06) * 1.8;
+      const ty = SPAWN_Y + 4.2 + Math.sin(this.titleTime * 0.1) * 0.3;
       this.camX = tx;
       this.camY = ty;
       this.currentCamX = tx;
       this.currentCamY = ty;
       this.camera.position.set(tx, ty, 40);
       this.background.update(tx, ty, this.titleTime, dt);
+      this.world.updateVisibility(tx, this.halfW);
       this.shakeAmount = 0;
       return;
     }
@@ -848,15 +866,13 @@ export class Game {
     let targetX: number;
     if (this.halfW * 2 >= WORLD_W) targetX = WORLD_W / 2;
     else targetX = clamp(lookX, this.halfW, WORLD_W - this.halfW);
-    // Both arena cameras keep their floors and bosses in view, but every Zenith sky island uses the normal follow camera.
+    // The Sunken Court camera keeps its floor, the King and all platform rows in view;
+    // the summoned Warden follows the player, so every other place uses the normal follow camera.
     const zenith = isZenithPosition(p.x, p.y);
-    const inArena = p.x > ARENA_LEFT && p.x < ARENA_RIGHT && !zenith;
     const inCourt = p.x > DESERT_ARENA_LEFT && p.x < DESERT_ARENA_RIGHT && !zenith;
     const fightOn = this.boss.isFightActive() || kingFightOn;
     let targetY = p.y + 2.0;
-    if (inArena) targetY = Math.max(p.y + (fightOn ? 4.8 : 3.5), ARENA_GROUND_Y + 4.7);
-    // The King stands on the ground, so the court camera keeps the floor, the King and all platform rows in view.
-    else if (inCourt) targetY = Math.max(DESERT_ARENA_GROUND_Y + 4.7, Math.min(p.y + (kingFightOn ? 3.0 : 2.5), DESERT_ARENA_GROUND_Y + 5.3));
+    if (inCourt) targetY = Math.max(DESERT_ARENA_GROUND_Y + 4.7, Math.min(p.y + (kingFightOn ? 3.0 : 2.5), DESERT_ARENA_GROUND_Y + 5.3));
 
     if (this.snapCameraNext) {
       this.camX = targetX;
@@ -878,6 +894,7 @@ export class Game {
     }
     this.camera.position.set(this.camX + ox, this.camY + oy, 40);
     this.background.update(this.camX, this.camY, this.time, dt);
+    this.world.updateVisibility(this.camX, this.halfW);
   }
 
   private mouseWorld(): { wx: number; wy: number } {
@@ -896,10 +913,6 @@ export class Game {
 
   private updateAmbientProps(dt: number): void {
     updateSkyGateVisuals(this.skyGateProps, this.time);
-    this.altarProp.crystal.rotation.y += dt * 1.25;
-    this.altarProp.crystal.position.y = 1.85 + Math.sin(this.time * 2.0) * 0.11;
-    this.altarProp.glowMat.opacity = 0.42 + 0.1 * Math.sin(this.time * 3.4);
-    this.altarProp.label.visible = !this.boss.isFightActive();
     this.throneProp.glowMat.opacity = 0.36 + 0.12 * Math.sin(this.time * 2.6);
     this.throneProp.label.visible = !this.bossFightActive;
     for (let i = 0; i < this.elaraOrbs.length; i++) {
@@ -922,21 +935,6 @@ export class Game {
       ws.potGlow.opacity = 0.3 + 0.08 * Math.sin(this.time * 4.2);
       ws.alembicGlow.opacity = 0.3 + 0.1 * Math.sin(this.time * 2.6 + 1);
     }
-  }
-
-  private applyAltarVisual(): void {
-    const bloom = this.state.flags.bloom;
-    const a = this.altarProp;
-    a.crystalMat.color.set(bloom ? '#ff9be0' : '#9ff8ff');
-    a.crystalMat.emissive.set(bloom ? '#ff4ecb' : '#37d7ea');
-    a.glowMat.color.set(bloom ? '#ff8fd6' : '#7ff7ff');
-    const labelText = bloom ? 'THE BLOOM RESTS' : 'OFFER THE AWAKENING';
-    const oldLabel = a.label;
-    const label = makeTextSprite("WARDEN'S ALTAR", labelText, bloom ? '#ff9be0' : '#7ff7ff', 0.32);
-    label.position.copy(oldLabel.position);
-    a.group.remove(oldLabel);
-    a.group.add(label);
-    a.label = label;
   }
 
   private applyThroneVisual(): void {
@@ -1010,8 +1008,8 @@ export class Game {
   private updateWildRespawns(dt: number): void {
     const wild = this.enemies.filter((e) => e.alive && WILD_KINDS.includes(e.kind));
     const bloom = this.state.flags.bloom;
-    // The Verdant keeps 10 (14 in the Bloom); the four outer biomes add 44 more.
-    const target = bloom ? 58 : 54;
+    // The wide world holds many more creatures: the Verdant wilds plus the four outer biomes.
+    const target = bloom ? 136 : 130;
     if (wild.length >= target) {
       this.wildRespawnTimer = 5;
       return;
@@ -1023,10 +1021,9 @@ export class Game {
     // Respawns appear in the biome the player is standing in, wearing that biome's colours.
     const biome = biomeAtCol(this.player.x);
     const variant: EnemyVariantId | null = biome.id === 'verdant' ? null : (biome.id as EnemyVariantId);
-    const cols = biome.id === 'verdant' ? VERDANT_WILD_SPAWN_COLS : this.world.layout.biomes[biome.id].spawnCols.map((o) => biome.c0 + o);
+    const cols = biome.id === 'verdant' ? this.world.layout.wildHerbCols : this.world.layout.biomes[biome.id].spawnCols.map((o) => biome.c0 + o);
     const open = cols.filter((col) => {
-      // A tree on this column would block a respawning wisp's shots, so skip it.
-      if (biome.id === 'verdant' && this.world.layout.wildTreeCols.includes(col)) return false;
+      // The Verdant candidates are wild herb columns, which the layout keeps clear of trees and the cave mouth.
       const row = this.world.surfaceRows[col] ?? 22;
       const t = this.world.getTile(col, row);
       if (t === Tile.Air || t === Tile.Campfire || t === Tile.Chest || t === Tile.Water) return false;
@@ -1106,11 +1103,11 @@ export class Game {
   }
 
   private spawnDrones(x: number, y: number, count: number): void {
-    const baseY = clamp(y + 1.3, ARENA_GROUND_Y + 2.2, ARENA_GROUND_Y + 10.0);
+    const baseY = clamp(y + 1.3, 1.0, WORLD_H + 6);
     for (let i = 0; i < count; i++) {
       const dx = (i - (count - 1) / 2) * 2.1;
-      const sx = clamp(x + dx, ARENA_LEFT + 2.2, ARENA_RIGHT - 2.2);
-      const sy = clamp(baseY + (i % 2 === 0 ? 0 : 0.8), ARENA_GROUND_Y + 2.0, ARENA_GROUND_Y + 10.5);
+      const sx = clamp(x + dx, 3, WORLD_W - 3);
+      const sy = clamp(baseY + (i % 2 === 0 ? 0 : 0.8), 0.6, WORLD_H + 8);
       this.spawnEnemy('drone', sx, sy);
       this.fx.ring(sx, sy, '#8cff8f', 1.7, 0.4, 0.8);
       this.fx.burst(sx, sy, { count: 10, colors: ['#8cff8f', '#d6ffb0', '#ffffff'], speed: 4, life: 0.4, size: 0.18 });
@@ -1175,6 +1172,7 @@ export class Game {
     this.clearEnemies();
     this.clearDrones();
     this.projectiles.clear(true);
+    this.arsenal.clear();
     this.removeTombstone();
     removeStarPickups(this.scene, this.starPickups);
     this.starPickups = [];
@@ -1194,7 +1192,7 @@ export class Game {
     return added;
   }
 
-  // True when every listed gain fits at once (before breaking tiles, felling trees or opening treasure).
+  // True when every listed gain fits at once (before breaking tiles or felling trees).
   inventoryFits(gains: [InvKey, number][], allowOverflow = false): boolean {
     return invCanFit(this.state.hotbar, this.state.pack, this.bagCapacity(), gains, allowOverflow);
   }
@@ -1218,20 +1216,89 @@ export class Game {
     this.ui.toast(`Inventory full (${packUsed(this.state.pack, this.bagCapacity())}/${this.bagCapacity()} pack slots and every hotbar slot filled). Store items in a Storage Chest (E) or craft a Leather Satchel at the Forge → Provisions.`, 'danger', 4200);
   }
 
+  // Mastery of the weapon class that is currently equipped. Older saves and code read state.mastery,
+  // so the melee entry is mirrored there.
+  getClassMastery(cls: WeaponClass): ClassMastery {
+    const state = this.state;
+    if (!state.classMastery) state.classMastery = createDefaultClassMasteries();
+    const m = state.classMastery[cls] ?? (state.classMastery[cls] = createDefaultClassMastery());
+    if (cls === 'melee') {
+      state.mastery.level = m.level;
+      state.mastery.xp = m.xp;
+    }
+    return m;
+  }
+
+  weaponClass(): WeaponClass {
+    return weaponClassOf(this.state.sword.id);
+  }
+
+  weaponMastery(): ClassMastery {
+    return this.getClassMastery(this.weaponClass());
+  }
+
+  // Stats of the equipped weapon, including its class mastery and allocated skill nodes.
+  weaponStats(): SwordStats {
+    return computeSwordStats(this.state.sword, this.weaponMastery(), this.state.relics);
+  }
+
+  getManaInfo(): { mana: number; max: number; regen: number; active: boolean; color: string } {
+    const st = this.weaponStats();
+    const def = weaponDef(this.state.sword.id);
+    return { mana: this.mana, max: st.manaMax, regen: st.manaRegen, active: st.weaponClass === 'magic', color: def.color };
+  }
+
   private refreshPlayerStats(keepRatio = true): void {
-    const swordStats = computeSwordStats(this.state.sword, this.state.mastery, this.state.relics);
-    const pickStats = computePickaxeStats(this.state.pickaxe, this.state.relics);
-    const maxHp = 100 + swordStats.lifeBonus + (this.stewTimer > 0 ? STEW_HP_BONUS : 0);
-    this.player.setMaxHp(maxHp, keepRatio && !this.player.dead);
+    const swordStats = this.weaponStats();
+    const maxHp = Math.round((100 + swordStats.lifeBonus) * swordStats.maxHpMult) + (this.stewTimer > 0 ? STEW_HP_BONUS : 0);
+    this.player.setMaxHp(Math.max(10, maxHp), keepRatio && !this.player.dead);
+    this.player.damageTakenMult = swordStats.damageTakenMult;
     this.player.setSwordTier(this.state.sword.upgradeLevel, swordStats.isAwakened);
-    this.player.setPickaxeTier(this.state.pickaxe.upgradeLevel, pickStats.isAwakened);
+    this.player.setWeaponTint(weaponDef(this.state.sword.id).color);
+    this.mana = Math.min(this.mana, swordStats.manaMax);
     this.syncHeldVisual();
   }
 
+  // The held slot decides both the held item pose and which pickaxe tier is active.
   private syncHeldVisual(): void {
     const key = this.heldSlot?.key ?? null;
-    const kind = key === 'pickaxe' ? 'pickaxe' : key === 'sword' ? 'sword' : 'other';
+    const isPick = key !== null && isPickaxeKey(key);
+    const kind = isPick ? 'pickaxe' : key === 'sword' ? 'sword' : 'other';
     this.player.setHeldKind(kind);
+    if (isPick) {
+      this.lastPickaxeKey = key;
+      const stats = this.pickaxeStats(key);
+      this.player.setPickaxeTier(this.pickaxeItem(key).upgradeLevel, stats.isAwakened, PICKAXE_DEFS[key].color);
+    }
+  }
+
+  // ---------- Pickaxe tiers ----------
+
+  pickaxeItem(id: PickaxeId): ItemInstance {
+    const item = this.state.pickaxes[id];
+    if (item) return item;
+    // A hand-edited or damaged save can miss a pickaxe record; rebuild a fresh +0 one.
+    this.state.pickaxes[id] = createDefaultPickaxe(id);
+    return this.state.pickaxes[id];
+  }
+
+  pickaxeStats(id: PickaxeId): PickaxeStats {
+    return computePickaxeStats(this.pickaxeItem(id), this.state.relics);
+  }
+
+  // True while the pickaxe tier is carried or stored in any chest.
+  ownsPickaxe(id: PickaxeId): boolean {
+    const has = (slots: readonly (InvStack | null)[]): boolean => slots.some((s) => s?.key === id);
+    if (has(this.state.hotbar) || has(this.state.pack)) return true;
+    return this.state.chests.some((c) => has(c.slots));
+  }
+
+  // First pickaxe in the hotbar (the fallback for Q when the last pickaxe is not on the hotbar).
+  private hotbarPickaxe(): PickaxeId | null {
+    for (const s of this.state.hotbar) {
+      if (s && isPickaxeKey(s.key)) return s.key;
+    }
+    return null;
   }
 
   // Makes sure the save has a full-size hotbar (10) and pack (50) and rebuilds resource totals.
@@ -1344,6 +1411,7 @@ export class Game {
     if (this.aegisCooldown > 0) this.aegisCooldown = Math.max(0, this.aegisCooldown - dt);
 
     const control = !this.pendingVictory && !p.dead;
+    if (!control) this.stopMining();
 
     if (control) {
       // Hotbar hotkeys (1-9 and 0 for the tenth slot) & quick swap
@@ -1353,9 +1421,18 @@ export class Game {
       }
       if (this.input.wasPressed('KeyQ')) {
         const held = this.heldSlot?.key ?? null;
-        const other = held === 'pickaxe' ? 'sword' : 'pickaxe';
-        const otherIdx = this.state.hotbar.findIndex((s) => s?.key === other);
-        if (otherIdx >= 0) this.selectSlot(otherIdx);
+        if (held !== null && isPickaxeKey(held)) {
+          const swordIdx = this.state.hotbar.findIndex((s) => s?.key === 'sword');
+          if (swordIdx >= 0) this.selectSlot(swordIdx);
+        } else {
+          // Swap from the sword back to the last pickaxe used (or the first pickaxe on the hotbar).
+          let pickIdx = this.state.hotbar.findIndex((s) => s?.key === this.lastPickaxeKey);
+          if (pickIdx < 0) {
+            const anyPick = this.hotbarPickaxe();
+            if (anyPick) pickIdx = this.state.hotbar.findIndex((s) => s?.key === anyPick);
+          }
+          if (pickIdx >= 0) this.selectSlot(pickIdx);
+        }
       }
       if (this.input.wasPressed('KeyE')) this.tryInteract();
     }
@@ -1372,20 +1449,12 @@ export class Game {
       if (regen > 0 && p.hp < p.maxHp) p.heal(regen * dt);
     }
 
-    const swordStats = computeSwordStats(state.sword, state.mastery, state.relics);
-    const pickStats = computePickaxeStats(state.pickaxe, state.relics);
+    const swordStats = this.weaponStats();
     const speedMult = 1 + swordStats.moveBonus + (this.swiftTimer > 0 ? 0.15 : 0) + (this.wellFedTimer > 0 ? 0.10 : 0);
 
     // Relics ride along with the physics step: Rimeglass stops ice slipping, Thrusters allow a second jump.
     p.update(dt, this.input, this.world, control, speedMult, state.hasThrusters, hasRelic(state.relics, 'rimeglassCharm'));
 
-    // The arena seals while the Warden is awake, so the fight cannot be skipped or healed from camp.
-    if (this.boss.isFightActive()) {
-      const lockL = ARENA_LEFT + 0.4;
-      const lockR = ARENA_RIGHT - 0.4;
-      if (p.x < lockL) { p.x = lockL; if (p.vx < 0) p.vx = 0; }
-      else if (p.x > lockR) { p.x = lockR; if (p.vx > 0) p.vx = 0; }
-    }
     // The Sunken Court seals the same way while the Desert King is awake.
     if (this.king.isFightActive()) {
       const lockL = DESERT_ARENA_LEFT + 0.4;
@@ -1415,11 +1484,14 @@ export class Game {
     if (control) {
       const held = this.heldSlot;
       const slot = held?.key ?? null;
-      if (slot === 'sword') this.handleSword(swordStats);
-      else if (slot === 'pickaxe') this.handlePickaxe(pickStats);
-      else if (isConsumableKey(slot)) {
+      if (slot === 'sword') this.handleWeapon(swordStats);
+      else if (slot !== null && isPickaxeKey(slot)) this.handlePickaxe(slot, dt);
+      else if (slot === 'awakening') {
+        if (this.input.mouse.leftPressed) this.useAwakening();
+      } else if (isConsumableKey(slot)) {
         if (this.input.mouse.leftPressed) this.useConsumable(slot);
       }
+      if (slot === null || !isPickaxeKey(slot)) this.stopMining();
       if (this.input.mouse.rightPressed) this.tryPlace();
 
       // Star pickups
@@ -1474,6 +1546,16 @@ export class Game {
         this.enemies[i].destroy(this.scene);
         this.enemies.splice(i, 1);
       }
+    }
+
+    // Weapon effects (shots, minion, turrets), mana regeneration and the Shadow Dance window.
+    if (!p.dead) {
+      const wStats = this.weaponStats();
+      if (wStats.weaponClass === 'magic') this.mana = Math.min(wStats.manaMax, this.mana + wStats.manaRegen * dt);
+      const dashing = p.isDashing();
+      if (wStats.keystones.shadowDance && dashing && !this.wasDashing) this.shadowUntil = this.time + 3;
+      this.wasDashing = dashing;
+      this.arsenal.update(dt, this.time, this.world, this.enemies, this.enemyCtx, this.fx, this.audio, this.weaponExtras(), p);
     }
 
     if (p.dead && !this.pendingVictory && this.mode === 'playing') {
@@ -1551,13 +1633,6 @@ export class Game {
   getPrompt(): PromptInfo | null {
     if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return null;
     if (this.bossFightActive) return null;
-    const p = this.player;
-    const atAltar = Math.abs(p.x - ALTAR_X) < 2.9 && Math.abs(p.y - ARENA_GROUND_Y) < 4.0;
-    if (atAltar) {
-      if (this.state.flags.wardenDefeated) return { text: "The Warden's Altar rests beneath blossoms. Its work is done.", locked: true };
-      if (this.state.hasAwakening) return { key: 'E', text: "Offer the Warden's Awakening — summon the Overgrown Warden" };
-      return { text: "Warden's Altar — requires Warden's Awakening (forge it with B)", locked: true };
-    }
     const candidates = this.interactionCandidates();
     return candidates.length > 0 ? candidates[0].prompt : null;
   }
@@ -1569,6 +1644,9 @@ export class Game {
     const nearFloor = Math.abs(p.y - SPAWN_Y) < 2.2;
     if (nearFloor && Math.abs(p.x - KAELEN_X) < 1.4) {
       out.push({ d: Math.abs(p.x - KAELEN_X), prompt: { key: 'E', text: 'Kaelen, the Ashen Smith — open Refinement' }, run: () => this.openWorkshop('refine') });
+    }
+    if (nearFloor && Math.abs(p.x - CRAFTING_TABLE_X) < 1.5) {
+      out.push({ d: Math.abs(p.x - CRAFTING_TABLE_X), prompt: { key: 'E', text: 'Crafting Table — forge weapons, pickaxes & skills' }, run: () => this.openWorkshop('table', 'sword', true) });
     }
     if (nearFloor && Math.abs(p.x - ELARA_X) < 1.4) {
       out.push({ d: Math.abs(p.x - ELARA_X), prompt: { key: 'E', text: 'Elara, the Void-Weaver — open Attunement' }, run: () => this.openWorkshop('attune') });
@@ -1589,7 +1667,7 @@ export class Game {
     }
     const treasure = this.world.nearestTile(p.x, p.y + 0.4, 2.0, Tile.Treasure);
     if (treasure) {
-      out.push({ d: Math.hypot(p.x - treasure.x, p.y + 0.4 - treasure.y), prompt: { key: 'E', text: 'Open Treasure Chest' }, run: () => this.openTreasure(treasure.col, treasure.row) });
+      out.push({ d: Math.hypot(p.x - treasure.x, p.y + 0.4 - treasure.y), prompt: { key: 'E', text: 'Open Treasure Chest' }, run: () => this.openChest(treasure.key) });
     }
     // Sun Throne: wakes the Desert King once the Bloom has begun and the outer-biome relics are forged.
     if (this.atSunThrone() && !this.king.isFightActive()) {
@@ -1635,24 +1713,35 @@ export class Game {
     const slot = held?.key ?? null;
     const mx = this.input.mouse.x;
     const my = this.input.mouse.y;
-    if (slot === 'pickaxe') {
+    if (slot !== null && isPickaxeKey(slot)) {
       const tile = this.world.getTile(col, row);
       if (tile === Tile.Air) return null;
-      if (tile === Tile.Treasure) return { x: mx, y: my, text: TILE_NAMES[tile], hard: 'Press E to open', blocked: false };
+      if (tile === Tile.Treasure) {
+        const tx = col + 0.5, ty = rowCenterY(row);
+        const distOk = Math.hypot(tx - p.centerX, ty - p.centerY) <= 5.7;
+        const chest = findChest(this.state.chests, tileKey(col, row));
+        const empty = chest !== undefined && chestUsed(chest.slots) === 0;
+        if (!distOk) return { x: mx, y: my, text: TILE_NAMES[tile], hard: 'Out of reach', blocked: true };
+        if (!empty) return { x: mx, y: my, text: TILE_NAMES[tile], hard: 'Open with E and take the items out first', blocked: true };
+        return { x: mx, y: my, text: TILE_NAMES[tile], hard: 'Break to pick up the Storage Chest', blocked: false };
+      }
       if (isUnbreakableTile(tile)) {
         return { x: mx, y: my, text: TILE_NAMES[tile], hard: tile === Tile.Magma ? 'Too hot to mine' : 'Cannot be mined', blocked: true };
       }
-      const stats = computePickaxeStats(this.state.pickaxe, this.state.relics);
+      const stats = this.pickaxeStats(slot);
       const hard = TILE_HARDNESS[tile] ?? 0;
       const tooHard = stats.power < hard;
       const cx = col + 0.5, cy = rowCenterY(row);
       const distOk = Math.hypot(cx - p.centerX, cy - p.centerY) <= 5.7;
+      const secs = breakSeconds(stats, hard) / (1 + sumAffix(this.state.sword, 'miningPct') / 100);
       let hardText = '';
-      if (tooHard) hardText = `Requires Power ${hard} — refine your pickaxe`;
+      if (tooHard) {
+        const better = pickaxeForHardness(hard);
+        hardText = better ? `Needs Power ${hard} — forge the ${better.name}` : `Requires Power ${hard}`;
+      }
       else if (!distOk) hardText = 'Out of reach';
-      else if (BG_TILES[tile]) hardText = 'Chop to fell the tree';
-      else if (hard > 0) hardText = `Power ${hard} · ${(stats.interval / (1 + sumAffix(this.state.sword, 'miningPct') / 100)).toFixed(2)}s`;
-      else hardText = 'Soft';
+      else if (BG_TILES[tile]) hardText = `Hold to chop · ${secs.toFixed(2)}s`;
+      else hardText = `Power ${hard} · ${secs.toFixed(2)}s to break`;
       return { x: mx, y: my, text: TILE_NAMES[tile], hard: hardText, blocked: tooHard || !distOk };
     }
     const info = this.buildSlotInfo(slot);
@@ -1674,16 +1763,8 @@ export class Game {
       if (bloom) this.ui.showAreaBanner('SANCTUARY', 'EMBER IN THE BLOOM', 'Warmth endures at the edge of the wilds');
       else this.ui.showAreaBanner('SANCTUARY', 'THE LAST CAMPFIRE', 'Kaelen and Elara keep the old forge alive');
     } else if (zone === 'wilds') {
-      if (bloom) this.ui.showAreaBanner('VERDANT WILDS', 'THE BLOOMING WILDS', 'Blossoms glow where the Warden once slept');
+      if (bloom) this.ui.showAreaBanner('VERDANT WILDS', 'THE BLOOMING WILDS', 'Blossoms glow across the wide wilds');
       else this.ui.showAreaBanner('VERDANT WILDS', 'THE OVERGROWN PATH', 'Gear nodes glint beneath the hills — fell trees, mine ore, refine');
-    } else {
-      if (this.state.flags.wardenDefeated) {
-        this.ui.showAreaBanner("WARDEN'S ARENA", "THE BLOOM'S CRADLE", 'The old seal is broken; blossoms claim the arena', bloom);
-      } else if (this.state.hasAwakening) {
-        this.ui.showAreaBanner("WARDEN'S ARENA", 'THE SLEEPING ALTAR', "Offer the Warden's Awakening at the altar with E");
-      } else {
-        this.ui.showAreaBanner("WARDEN'S ARENA", 'THE SLEEPING ALTAR', 'Something ancient sleeps here. Forge the Awakening first');
-      }
     }
   }
 
@@ -1849,20 +1930,6 @@ export class Game {
 
   private tryInteract(): void {
     if (this.pendingVictory || this.bossFightActive) return;
-    const p = this.player;
-    const atAltar = Math.abs(p.x - ALTAR_X) < 2.9 && Math.abs(p.y - ARENA_GROUND_Y) < 4.0;
-    if (atAltar) {
-      if (this.state.flags.wardenDefeated) {
-        this.audio.sfx('click');
-        this.ui.toast("The altar rests beneath blossoms. Its work is done.", 'info', 2200);
-      } else if (this.state.hasAwakening) {
-        this.offerAwakening();
-      } else {
-        this.audio.sfx('click');
-        this.ui.toast("The altar is dormant. Forge Warden's Awakening in the Forge (B).", 'info', 2800);
-      }
-      return;
-    }
     const cands = this.interactionCandidates();
     if (cands.length > 0) cands[0].run();
   }
@@ -1880,83 +1947,200 @@ export class Game {
     this.saveGame(false);
   }
 
-  // Cave treasure chests open once with E; the emptied cell is written to tileDiff so it stays open.
-  private openTreasure(col: number, row: number): void {
-    if (this.world.getTile(col, row) !== Tile.Treasure) return;
-    const cfg = this.world.treasureAt(col, row);
-    if (!cfg) return;
+  // First open of a world treasure chest: its gold, stones and orbs go to the wallet with a world
+  // effect, and the returned line is shown inside the chest overlay so the player sees the gain.
+  private grantTreasureWallet(cfg: TreasureDef, col: number, row: number): string {
     const res = this.state.resources;
-    const items = cfg.items;
     const cx = col + 0.5;
     const cy = rowCenterY(row);
-    if (!this.inventoryFits(items)) {
-      this.fx.number(cx, cy + 0.5, 'INVENTORY FULL', '#ffb0b8', 0.4);
-      this.notifyBagFull();
-      return;
-    }
-    const gold = cfg.gold;
-    const stones = cfg.stones;
-    const orbs = cfg.orbs;
-    res.gold += gold;
-    res.stones += stones;
+    res.gold += cfg.gold;
+    res.stones += cfg.stones;
     const orbNames: string[] = [];
     for (const orb of ORB_ORDER) {
-      const n = orbs[orb] ?? 0;
+      const n = cfg.orbs[orb] ?? 0;
       if (n <= 0) continue;
       this.state.orbs[orb] += n;
       orbNames.push(n > 1 ? `${n} ${ORB_INFO[orb].name}s` : ORB_INFO[orb].name);
     }
-    for (const [k, n] of items) this.addItem(k, n);
-
-    this.world.setTile(col, row, Tile.Air, true);
-    this.world.rebuild();
     this.fx.ring(cx, cy, '#ffd36b', 2.7, 0.55, 0.95);
     this.fx.ring(cx, cy, '#8ff7ff', 1.7, 0.4, 0.85);
     this.fx.burst(cx, cy, { count: 28, colors: ['#ffd36b', '#fff3c4', '#8ff7ff', '#ffffff'], speed: 6.5, life: 0.7, size: 0.22, gravity: 3 });
-    this.fx.number(cx, cy + 0.7, `+${formatNumber(gold)} gold`, '#ffd36b', 0.5);
-    const parts = [`${formatNumber(gold)} gold`];
-    if (stones > 0) {
-      this.fx.number(cx, cy + 1.08, `+${stones} Refinement Stone${stones === 1 ? '' : 's'}`, '#bfe9ff', 0.38);
-      parts.push(`${stones} Refinement Stone${stones === 1 ? '' : 's'}`);
+    this.fx.number(cx, cy + 0.7, `+${formatNumber(cfg.gold)} gold`, '#ffd36b', 0.5);
+    const parts = [`${formatNumber(cfg.gold)} gold`];
+    if (cfg.stones > 0) {
+      this.fx.number(cx, cy + 1.08, `+${cfg.stones} Refinement Stone${cfg.stones === 1 ? '' : 's'}`, '#bfe9ff', 0.38);
+      parts.push(`${cfg.stones} Refinement Stone${cfg.stones === 1 ? '' : 's'}`);
     }
     for (const name of orbNames) parts.push(name);
-    for (const [k, n] of items) parts.push(`${n} ${ITEM_DEFS[k].name}`);
     this.audio.sfx('star');
     if (orbNames.length > 0) this.audio.sfx('orb');
-    this.audio.sfx('pickup');
     this.addShake(0.18);
-    this.ui.toast(`Treasure chest opened: ${parts.join(', ')}.`, 'gold', 4600);
-    this.saveGame(false);
+    return `Added to your wallet: ${parts.join(', ')}. The chest holds the items — take them out.`;
   }
 
-  private offerAwakening(): void {
-    if (this.boss.state !== 'dormant' || this.state.flags.wardenDefeated) return;
-    this.audio.sfx('click');
-    if (!this.ensureSwordOnHotbar()) {
-      this.ui.toast('Your sword is not in your inventory. Take it from storage and put it on the hotbar before waking the Warden.', 'danger', 3600);
+  // True once a world treasure chest has been opened (it may still hold items, or be broken).
+  treasureOpened(col: number, row: number): boolean {
+    return this.world.getTile(col, row) !== Tile.Treasure
+      || findChest(this.state.chests, tileKey(col, row)) !== undefined;
+  }
+
+  // Uses Warden's Awakening from the selected hotbar slot: it is consumed and the Overgrown
+  // Warden appears at the player's position, anywhere in the world.
+  private useAwakening(): void {
+    const idx = clamp(this.state.selectedSlot, 0, HOTBAR_SIZE - 1);
+    const stack = this.state.hotbar[idx];
+    if (!stack || stack.key !== 'awakening' || stack.count <= 0) return;
+    if (this.state.flags.wardenDefeated) {
+      this.audio.sfx('click');
+      this.ui.toast('The Overgrown Warden has already fallen. The Awakening is not needed.', 'info', 2400);
       return;
     }
+    if (this.boss.state !== 'dormant') {
+      this.audio.sfx('click');
+      this.ui.toast('The Overgrown Warden is already awake!', 'info', 2000);
+      return;
+    }
+    if (!this.ensureSwordOnHotbar()) {
+      this.audio.sfx('click');
+      this.ui.toast('Your sword is not in your inventory. Take it from storage and put it on the hotbar before summoning the Warden.', 'danger', 3600);
+      return;
+    }
+    this.consumeHeld(1);
+    const p = this.player;
+    const groundY = this.world.floorBelow(p.x, p.y + 0.05, 24) ?? p.y;
     const swordIdx = this.state.hotbar.findIndex((s) => s?.key === 'sword');
     const heldKey = this.heldSlot?.key ?? null;
-    if (heldKey !== 'sword' && heldKey !== 'pickaxe' && swordIdx >= 0) this.selectSlot(swordIdx);
+    if (heldKey !== 'sword' && !(heldKey !== null && isPickaxeKey(heldKey)) && swordIdx >= 0) this.selectSlot(swordIdx);
+    this.audio.sfx('click');
     this.input.reset();
     this.useCooldown = 0;
-    this.boss.startFight(this.bossHooks);
+    this.boss.startFight(this.bossHooks, p.x, groundY);
   }
 
   // ---------- Combat: sword ----------
 
-  private handleSword(stats: SwordStats): void {
-    if (this.input.mouse.left) {
-      this.player.tryAttack(stats.interval, this.bossFightActive);
+  private handleWeapon(stats: SwordStats): void {
+    const p = this.player;
+    const def = weaponDef(this.state.sword.id);
+    const shadowReady = !!stats.keystones.shadowDance && this.time <= this.shadowUntil;
+    if (def.kind === 'melee') {
+      if (this.input.mouse.left) p.tryAttack(stats.interval, this.bossFightActive);
+      if (p.consumeSwingHit()) {
+        const hit = this.resolveSwordHit(stats, shadowReady);
+        if (hit && shadowReady) this.shadowUntil = -1;
+      }
+      return;
     }
-    if (this.player.consumeSwingHit()) this.resolveSwordHit(stats);
+    if (def.kind === 'shot') {
+      if (!this.input.mouse.left) return;
+      if (!p.tryAttack(stats.interval, false)) return;
+      if (this.fireWeaponShot(stats) && shadowReady) this.shadowUntil = -1;
+      return;
+    }
+    if (def.kind === 'minion') {
+      if (!this.input.mouse.leftPressed || !p.tryAttack(stats.interval, false)) return;
+      this.arsenal.spawnMinion({
+        x: p.x - p.facing * 1.2, y: p.y + 1.3, damage: stats.summonDamage, critChance: stats.critChance,
+        duration: stats.summonDuration, interval: stats.summonInterval, range: def.summonRange ?? 9,
+        color: def.color, pact: !!stats.keystones.sacrificialPact,
+      });
+      this.audio.sfx('orb');
+      this.fx.ring(p.x, p.y + 0.5, def.color, 1.6, 0.4, 0.85);
+      this.fx.burst(p.x - p.facing * 1.2, p.y + 1.3, { count: 10, colors: [def.color, '#ffffff'], speed: 4, life: 0.35, size: 0.15 });
+      this.fx.number(p.x, p.y + 1.5, 'MINION', def.color, 0.4);
+      return;
+    }
+    if (def.kind === 'turret') {
+      if (!this.input.mouse.leftPressed || !p.tryAttack(stats.interval, false)) return;
+      const tx = p.x + p.facing * 1.1;
+      const gy = this.world.floorBelow(tx, p.y + 0.6, 6) ?? p.y;
+      this.arsenal.placeTurret({
+        x: tx, y: gy, damage: stats.turretDamage, critChance: stats.critChance,
+        duration: stats.turretDuration, interval: stats.turretInterval, range: def.turretRange ?? 12,
+        color: def.color, explode: !!stats.keystones.overclock,
+      });
+      this.audio.sfx('place');
+      this.fx.ring(tx, gy + 0.4, def.color, 1.4, 0.35, 0.85);
+      this.fx.number(p.x, p.y + 1.5, 'TURRET', def.color, 0.4);
+    }
   }
 
-  private resolveSwordHit(stats: SwordStats): void {
+  // Fires the equipped shot weapon (Bow, Gun, Staff, Tome, Throwing) toward the mouse cursor.
+  private fireWeaponShot(stats: SwordStats): boolean {
+    const p = this.player;
+    const def = weaponDef(this.state.sword.id);
+    const cost = stats.manaCost;
+    if (cost > 0) {
+      if (this.mana < cost) {
+        if (stats.keystones.manaSiphon && p.hp > cost + 1) {
+          p.hp = Math.max(1, p.hp - cost);
+          this.fx.number(p.x, p.y + 1.3, `-${cost} HP`, '#ff9ec4', 0.42);
+        } else {
+          this.fx.number(p.x, p.y + 1.4, 'NO MANA', '#b28cff', 0.4);
+          this.audio.sfx('orbFail');
+          return false;
+        }
+      } else {
+        this.mana -= cost;
+      }
+    }
+    const { wx, wy } = this.mouseWorld();
+    const ox = p.x, oy = p.y + 0.55;
+    let dx = wx - ox, dy = wy - oy;
+    const d = Math.hypot(dx, dy) || 1;
+    dx /= d; dy /= d;
+    p.face(dx >= 0 ? 1 : -1);
+    const count = Math.max(1, Math.round(stats.projectiles));
+    const split = !!stats.keystones.splitShot;
+    const dmg = stats.damage * (split ? 0.7 : 1);
+    const spread = def.spread ?? 0.07;
+    const color = def.color;
+    for (let i = 0; i < count; i++) {
+      const a = count === 1 ? 0 : (i - (count - 1) / 2) * spread;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const speed = def.projSpeed ?? 16;
+      this.arsenal.fireShot({
+        x: ox + dx * 0.45, y: oy + dy * 0.45,
+        vx: (dx * ca - dy * sa) * speed, vy: (dx * sa + dy * ca) * speed,
+        damage: dmg, critChance: stats.critChance, gravity: def.projGravity ?? 0,
+        life: def.projLife ?? 1.2, radius: def.projRadius ?? 0.18, color, rangeMult: stats.range,
+      });
+    }
+    this.audio.sfx('shoot');
+    this.fx.burst(ox + dx * 0.6, oy + dy * 0.6, { count: 5, colors: [color, '#ffffff'], speed: 3, life: 0.22, size: 0.12, angle: Math.atan2(dy, dx), spread: 0.5 });
+    return true;
+  }
+
+  // Bosses and the Desert King as targets for the player's shots, minion and turrets.
+  private weaponExtras(): ExtraTarget[] {
+    const out: ExtraTarget[] = [];
+    if (this.bossFightActive && this.boss.state !== 'dormant' && this.boss.state !== 'dead') {
+      out.push({
+        x: this.boss.x, y: this.boss.y, r: 1.5,
+        hit: (dmg, crit, x, y) => {
+          const b = this.boss.tryMelee(x - 0.05, x + 0.05, y - 0.05, y + 0.05);
+          if (!b) return 0;
+          return this.boss.takeDamage(dmg, b.weak, crit, this.bossHooks).dealt;
+        },
+      });
+    }
+    if (this.king.isFightActive()) {
+      out.push({
+        x: this.king.x, y: DESERT_ARENA_GROUND_Y + 2.4, r: 1.7,
+        hit: (dmg, crit, x, y) => {
+          const b = this.king.tryMelee(x - 0.05, x + 0.05, y - 0.05, y + 0.05);
+          if (!b) return 0;
+          return this.king.takeDamage(dmg, b.weak, crit, this.kingHooks).dealt;
+        },
+      });
+    }
+    return out;
+  }
+
+  private resolveSwordHit(stats: SwordStats, forcedCrit = false): boolean {
     const p = this.player;
     const dir = p.facing;
-    const reach = 2.2;
+    const reach = stats.range;
     const x0 = dir > 0 ? p.x - 0.1 : p.x - reach;
     const x1 = dir > 0 ? p.x + reach : p.x + 0.1;
     const y0 = p.y - 0.4;
@@ -1969,7 +2153,7 @@ export class Game {
       const ex0 = e.x - e.hw, ex1 = e.x + e.hw;
       const ey0 = e.y, ey1 = e.y + e.h;
       if (x1 < ex0 || x0 > ex1 || y1 < ey0 || y0 > ey1) continue;
-      const crit = Math.random() < stats.critChance;
+      const crit = forcedCrit || Math.random() < stats.critChance;
       const dmg = e.previewDamage(stats.damage, crit);
       e.takeDamage(stats.damage, dir, crit, this.enemyCtx);
       this.fx.number(e.x, e.y + e.h + 0.62, crit ? `${dmg}!` : `${dmg}`, crit ? '#ffe08a' : '#ffffff', crit ? 0.7 : 0.56, crit);
@@ -1988,7 +2172,7 @@ export class Game {
 
     const b = this.boss.tryMelee(x0, x1, y0, y1);
     if (b) {
-      const crit = Math.random() < stats.critChance;
+      const crit = forcedCrit || Math.random() < stats.critChance;
       const res = this.boss.takeDamage(stats.damage, b.weak, crit, this.bossHooks);
       if (res.dealt > 0) {
         const strong = b.weak || crit;
@@ -2004,7 +2188,7 @@ export class Game {
 
     const kb = this.king.tryMelee(x0, x1, y0, y1);
     if (kb) {
-      const crit = Math.random() < stats.critChance;
+      const crit = forcedCrit || Math.random() < stats.critChance;
       const res = this.king.takeDamage(stats.damage, kb.weak, crit, this.kingHooks);
       if (res.dealt > 0) {
         const strong = kb.weak || crit;
@@ -2017,7 +2201,15 @@ export class Game {
         hitAny = true;
       }
     }
-    if (hitAny) this.addShake(0.1);
+    if (hitAny) {
+      this.addShake(0.1);
+      // Blood Oath keystone: melee hits heal a share of max HP.
+      if (stats.lifestealPct > 0) {
+        const heal = p.heal(Math.max(1, Math.round(p.maxHp * stats.lifestealPct / 100)));
+        if (heal > 0) this.fx.number(p.x, p.y + 1.3, `+${heal}`, '#7fff9c', 0.42);
+      }
+    }
+    return hitAny;
   }
 
   // ---------- Sandbox: pickaxe, mining, building ----------
@@ -2028,6 +2220,7 @@ export class Game {
       case Tile.Dirt: return ['#8a5e46', '#6d4837', '#c99a75'];
       case Tile.Stone: return ['#7b8aa3', '#55627a', '#c6d2e3'];
       case Tile.Deepstone: return ['#4d5a8c', '#333c64', '#9fb0ea'];
+      case Tile.CopperOre: return ['#e8945a', '#a85f32', '#ffd0a8'];
       case Tile.IronOre: return ['#d6a48c', '#9a7663', '#ffe0cc'];
       case Tile.AstralOre: return ['#6ff2ff', '#bdfbff', '#ffffff'];
       case Tile.GearOre: return ['#ffd36b', '#e2a13e', '#fff3c4'];
@@ -2093,15 +2286,41 @@ export class Game {
     this.addShake(0.08);
   }
 
-  private handlePickaxe(stats: PickaxeStats): void {
-    if (!this.input.mouse.left || this.useCooldown > 0) return;
+  private stopMining(): void {
+    this.mining = null;
+    if (this.mineCrack) this.mineCrack.visible = false;
+  }
+
+  // Draws the crack overlay on the block being mined. The five stages show the break progress.
+  private updateMineCrack(): void {
+    if (!this.mining) { this.stopMining(); return; }
+    const texs = getCrackTextures();
+    if (!this.mineCrack) {
+      const mat = new THREE.SpriteMaterial({
+        map: texs[0], transparent: true, alphaTest: 0.05, depthWrite: false, toneMapped: false,
+      });
+      this.mineCrack = new THREE.Sprite(mat);
+      this.mineCrack.scale.set(1, 1, 1);
+      this.scene.add(this.mineCrack);
+    }
+    const ratio = clamp(this.mining.progress / Math.max(0.001, this.mining.total), 0, 0.999);
+    const stage = Math.min(4, Math.floor(ratio * 5));
+    const mat = this.mineCrack.material as THREE.SpriteMaterial;
+    if (mat.map !== texs[stage]) { mat.map = texs[stage]; mat.needsUpdate = true; }
+    this.mineCrack.visible = true;
+    // Just in front of the tile face (tiles are 0.86 deep from z = -0.44), behind the player.
+    this.mineCrack.position.set(this.mining.col + 0.5, rowCenterY(this.mining.row), 0.02);
+  }
+
+  // Hold LMB to mine. Each block takes time: harder blocks and lower tiers take longer.
+  // Refinement (+0 to +9) only makes the pickaxe faster, never stronger.
+  private handlePickaxe(key: PickaxeId, dt: number): void {
+    const stats = this.pickaxeStats(key);
     const p = this.player;
+    if (!this.input.mouse.left) { this.stopMining(); return; }
     const { col, row, wx, wy } = this.mouseCell();
     p.face(wx >= p.x ? 1 : -1);
-    p.playToolSwing();
-    this.audio.sfx('mine');
-    this.useCooldown = stats.interval / (1 + sumAffix(this.state.sword, 'miningPct') / 100);
-    if (!this.world.isInside(col, row)) return;
+    if (!this.world.isInside(col, row)) { this.stopMining(); return; }
 
     const inReach = (c: number, r: number, maxDist: number): boolean => {
       return Math.hypot(c + 0.5 - p.centerX, rowCenterY(r) - p.centerY) <= maxDist;
@@ -2114,16 +2333,43 @@ export class Game {
       return t;
     };
 
-    const first = canBreak(col, row, 5.8);
-    if (!first) {
+    const tile = canBreak(col, row, 5.8);
+    if (!tile) {
+      this.stopMining();
       const t = this.world.getTile(col, row);
-      if (t !== Tile.Air && !isUnbreakableTile(t) && inReach(col, row, 5.8) && stats.power < (TILE_HARDNESS[t] ?? 0)) {
+      if (this.useCooldown <= 0 && t !== Tile.Air && !isUnbreakableTile(t) && inReach(col, row, 5.8)
+        && stats.power < (TILE_HARDNESS[t] ?? 0)) {
         this.fx.number(col + 0.5, rowCenterY(row) + 0.2, 'TOO HARD', '#ffb0b8', 0.38);
+        this.useCooldown = 0.6;
       }
       return;
     }
 
-    let brokeAny = this.breakTile(col, row);
+    const hardness = TILE_HARDNESS[tile] ?? 0;
+    const pct = 1 + sumAffix(this.state.sword, 'miningPct') / 100;
+    const total = breakSeconds(stats, hardness) / pct;
+    if (!this.mining || this.mining.col !== col || this.mining.row !== row) {
+      this.mining = { col, row, progress: 0, total };
+    } else {
+      this.mining.total = total;
+    }
+
+    // Swing the pickaxe on a steady beat while the block is under the cursor.
+    if (this.useCooldown <= 0) {
+      p.playToolSwing();
+      this.audio.sfx('mine');
+      this.useCooldown = clamp(stats.interval * 0.45, 0.16, 0.34);
+      this.fx.burst(col + 0.5, rowCenterY(row), {
+        count: 3, colors: ['#e6d2b0', '#b49a7a', '#8a7460'], speed: 2.2, life: 0.3, size: 0.12, gravity: 7,
+      });
+    }
+
+    this.mining.progress += dt;
+    this.updateMineCrack();
+    if (this.mining.progress < this.mining.total) return;
+
+    // The block gives way.
+    let brokeAny = this.breakTile(col, row, stats);
 
     if (stats.isAwakened) {
       // 2x2 dig: anchor on the cursor quadrant.
@@ -2133,11 +2379,12 @@ export class Game {
         if (tc === col && tr === row) continue;
         const t = canBreak(tc, tr, 6.3);
         if (!t) continue;
-        brokeAny = this.breakTile(tc, tr) || brokeAny;
+        brokeAny = this.breakTile(tc, tr, stats) || brokeAny;
       }
     }
 
-    if (brokeAny) this.world.rebuild();
+    void brokeAny;
+    this.stopMining();
   }
 
   private fellTree(treeId: number, originCol: number, originRow: number): boolean {
@@ -2180,12 +2427,11 @@ export class Game {
     return true;
   }
 
-  private breakTile(col: number, row: number): boolean {
+  private breakTile(col: number, row: number, stats: PickaxeStats): boolean {
     const tile = this.world.getTile(col, row);
     if (tile === Tile.Air || isUnbreakableTile(tile)) return false;
     const cx = col + 0.5, cy = rowCenterY(row);
     const res = this.state.resources;
-    const stats = computePickaxeStats(this.state.pickaxe, this.state.relics);
     const mult = stats.isAwakened ? 2 : 1;
     // The Abyssal Lodestone relic adds +1 to every ore and shard block.
     const oreBonus = hasRelic(this.state.relics, 'abyssalLodestone') ? 1 : 0;
@@ -2193,6 +2439,34 @@ export class Game {
     const treeId = this.world.treeIdAt(col, row);
     if (treeId !== undefined && BG_TILES[tile]) {
       return this.fellTree(treeId, col, row);
+    }
+
+    // World treasure chests: only an opened, empty chest can be picked up as a Storage Chest item.
+    if (tile === Tile.Treasure) {
+      const cellKey = tileKey(col, row);
+      const chest = findChest(this.state.chests, cellKey);
+      if (!chest || chestUsed(chest.slots) > 0) {
+        this.fx.number(cx, cy + 0.3, 'EMPTY IT FIRST', '#ffd36b', 0.4);
+        this.audio.sfx('click');
+        this.ui.toast('This treasure chest still holds items. Open it with E and take them out first.', 'info', 2800);
+        return false;
+      }
+      if (!this.inventoryFits([['chests', 1]])) {
+        this.fx.number(cx, cy + 0.3, 'INVENTORY FULL', '#ffb0b8', 0.4);
+        this.notifyBagFull();
+        return false;
+      }
+      this.addItem('chests', 1);
+      this.state.chests = this.state.chests.filter((c) => c.key !== cellKey);
+      this.world.setTile(col, row, Tile.Air, true);
+      this.fx.ring(cx, cy, '#ffd36b', 1.9, 0.4, 0.8);
+      this.fx.burst(cx, cy, { count: 14, colors: ['#f0b56a', '#8a5a38', '#ffe6a6'], speed: 4.2, life: 0.45, size: 0.18, gravity: 6 });
+      this.fx.number(cx, cy + 0.2, '+1 Storage Chest', '#f0b56a', 0.42);
+      this.audio.sfx('pickup');
+      this.addShake(0.08);
+      this.ui.toast('Empty chest picked up: Storage Chest. Select it on the hotbar and right-click to place it.', 'good', 3200);
+      this.saveGame(false);
+      return true;
     }
 
     // Work out the yield first, then check the backpack can hold it before the tile is removed.
@@ -2212,6 +2486,9 @@ export class Game {
         break;
       case Tile.Deepstone:
         key = 'stoneBlocks'; count = 1 * mult; label = 'Deepstone'; color = '#9fb0ea';
+        break;
+      case Tile.CopperOre:
+        key = 'copperOre'; count = 1 * mult + oreBonus; label = 'Copper Ore'; color = '#ffb878';
         break;
       case Tile.IronOre:
         key = 'ironOre'; count = 1 * mult + oreBonus; label = 'Iron Ore'; color = '#ffd0bb';
@@ -2297,8 +2574,9 @@ export class Game {
     if (tile === Tile.AstralOre) {
       this.fx.ring(cx, cy, '#62ecf7', 1.9, 0.42, 0.85);
       this.audio.sfx('pickup');
-    } else if (tile === Tile.FireOre || tile === Tile.FrostOre || tile === Tile.JungleOre || tile === Tile.CorruptionShard
-      || tile === Tile.StarMetal || tile === Tile.AbyssalOre || tile === Tile.IgnisOre || tile === Tile.PrismaticShard) {
+    } else if (tile === Tile.CopperOre || tile === Tile.IronOre || tile === Tile.FireOre || tile === Tile.FrostOre
+      || tile === Tile.JungleOre || tile === Tile.CorruptionShard || tile === Tile.StarMetal || tile === Tile.AbyssalOre
+      || tile === Tile.IgnisOre || tile === Tile.PrismaticShard) {
       this.fx.ring(cx, cy, color, 1.9, 0.42, 0.85);
       this.audio.sfx('pickup');
     } else if (tile === Tile.GearOre) {
@@ -2366,7 +2644,7 @@ export class Game {
     if (!this.world.isInside(col, row)) return;
     if (this.world.getTile(col, row) !== Tile.Air) return;
     if (this.world.isReservedCell(col, row)) {
-      this.ui.toast('That ground is reserved for the sanctuary, altar and Sky Gates.', 'info', 1800);
+      this.ui.toast('That ground is reserved for the sanctuary and Sky Gates.', 'info', 1800);
       return;
     }
     const cx = col + 0.5, cy = rowCenterY(row);
@@ -2376,7 +2654,6 @@ export class Game {
     this.consumeHeld(1);
     const cellKey = tileKey(col, row);
     this.world.setTile(col, row, info.tile, true);
-    this.world.rebuild();
     if (info.tile === Tile.Chest) {
       this.state.chests = this.state.chests.filter((c) => c.key !== cellKey);
       this.state.chests.push({ key: cellKey, slots: createChestSlots() });
@@ -2506,7 +2783,9 @@ export class Game {
     // Aether Dust is the alchemy ingredient; it travels in the backpack like any other item.
     const dustRoll = cfg.dust > 0 && Math.random() < cfg.dustChance ? cfg.dust : 0;
     const dustGot = dustRoll > 0 ? this.addItem('aetherDust', dustRoll) : 0;
-    const levels = addMasteryXp(state.mastery, xp);
+    const cls = this.weaponClass();
+    const mastery = this.getClassMastery(cls);
+    const levels = addMasteryXp(mastery, xp);
     this.fx.number(x, y + 0.75, `+${gold} gold`, '#ffd36b', 0.42);
     this.fx.number(x, y + 1.12, `+${xp} XP`, '#c9b4ff', 0.36);
     if (stoneDrop > 0) this.fx.number(x, y + 1.92, `+${stoneDrop} Refinement Stone${stoneDrop > 1 ? 's' : ''}`, '#bfe9ff', 0.34);
@@ -2539,10 +2818,11 @@ export class Game {
     if (levels > 0) {
       this.refreshPlayerStats();
       const p = this.player;
+      const cname = WEAPON_CLASS_BY_ID[cls].name;
       this.fx.ring(p.x, p.y + 0.5, '#c2a8ff', 2.4, 0.6, 0.85);
-      this.fx.number(p.x, p.y + 1.5, `Mastery Lv ${state.mastery.level}!`, '#d9ccff', 0.48);
+      this.fx.number(p.x, p.y + 1.5, `${cname} Mastery Lv ${mastery.level}!`, '#d9ccff', 0.48);
       this.audio.sfx('upgradeSuccess');
-      this.ui.toast(`Melee Mastery Lv ${state.mastery.level}! +2% sword damage.`, 'gold', 3000);
+      this.ui.toast(`${cname} Mastery Lv ${mastery.level}! +1 skill point — spend it at the Crafting Table.`, 'gold', 3600);
     }
 
     // Cave mini-boss: a guaranteed orb pair, a big burst and a permanent flag so it stays down.
@@ -2569,10 +2849,10 @@ export class Game {
     this.audio.setMusic('boss1');
     this.audio.sfx('bossRoar');
     this.addShake(0.5);
-    this.fx.ring(ALTAR_X, ARENA_GROUND_Y + 7.2, '#7ff7ff', 7.5, 0.9, 1);
+    this.fx.ring(this.boss.x, this.boss.y, '#7ff7ff', 7.5, 0.9, 1);
     this.ui.hideAreaBanner();
-    this.ui.showAreaBanner('THE OVERGROWN WARDEN', 'AWAKENING THE SLUMBER', 'Phase I — the arena seals. Read the red warnings, then strike the glowing eye');
-    this.ui.toast('The altar ignites — the Overgrown Warden awakens!', 'danger', 3200);
+    this.ui.showAreaBanner('THE OVERGROWN WARDEN', 'AWAKENING THE SLUMBER', 'Phase I — read the red warnings, then strike the glowing eye');
+    this.ui.toast('The Awakening burns away — the Overgrown Warden awakens!', 'danger', 3200);
     this.saveGame(false);
   }
 
@@ -2581,7 +2861,7 @@ export class Game {
     this.ui.flashPhase(phase);
     this.ui.hideAreaBanner();
     if (phase === 2) {
-      this.ui.showAreaBanner('PHASE II', 'THE OVERGROWTH', 'Drones swarm the arena — cut them down or dash through their shots');
+      this.ui.showAreaBanner('PHASE II', 'THE OVERGROWTH', 'Drones join the fight — cut them down or dash through their shots');
       this.ui.toast('Phase II — The Overgrowth!', 'danger', 2600);
     } else {
       this.ui.showAreaBanner('PHASE III', 'THE RESONANCE LEAK', 'Locking lasers and bouncing Despair orbs — dash through danger');
@@ -2608,7 +2888,7 @@ export class Game {
     state.orbs.augmentation += 1;
     state.orbs.exalted += 1;
     state.hasThrusters = true;
-    addMasteryXp(state.mastery, 500);
+    addMasteryXp(this.weaponMastery(), 500);
     if (packOverflow(state.pack, this.bagCapacity()) > 0) {
       this.ui.toast('Inventory over capacity — store items in a chest or craft a Leather Satchel at the Forge → Provisions.', 'danger', 4600);
     }
@@ -2626,8 +2906,8 @@ export class Game {
     this.addShake(0.8);
     this.ui.hideAreaBanner();
     this.ui.toast("The Overgrown Warden falls! Its core hums in your hands.", 'gold', 3400);
-    this.fx.ring(ALTAR_X, ARENA_GROUND_Y + 2, '#ffd36b', 8, 0.9, 1);
-    this.fx.ring(ALTAR_X, ARENA_GROUND_Y + 2, '#7ff7ff', 5, 0.6, 0.9);
+    this.fx.ring(this.boss.x, this.boss.y - 5, '#ffd36b', 8, 0.9, 1);
+    this.fx.ring(this.boss.x, this.boss.y - 5, '#7ff7ff', 5, 0.6, 0.9);
     this.ui.flashPhase(3);
   }
 
@@ -2644,7 +2924,7 @@ export class Game {
       boss: this.victoryBoss,
       timeText: formatTime(state.playTime),
       kills: state.enemiesKilled,
-      masteryLevel: state.mastery.level,
+      masteryLevel: this.weaponMastery().level,
       swordLevel: state.sword.upgradeLevel,
       deaths: this.deaths,
       bloomPending: !state.flags.bloom,
@@ -2688,7 +2968,6 @@ export class Game {
     this.world.setBloom(true);
     // Verdant turns warm and blooming; the outer biomes keep their own palettes.
     this.applyAreaEnvironment();
-    this.applyAltarVisual();
     // New Bloomlings appear in the wilds (columns clear of tree trunks and existing Mosslings).
     for (const col of VERDANT_BLOOM_SPAWN_COLS) {
       const row = this.world.surfaceRows[col] ?? 22;
@@ -2718,7 +2997,7 @@ export class Game {
     }
     const swordIdx = this.state.hotbar.findIndex((s) => s?.key === 'sword');
     const heldKey = this.heldSlot?.key ?? null;
-    if (heldKey !== 'sword' && heldKey !== 'pickaxe' && swordIdx >= 0) this.selectSlot(swordIdx);
+    if (heldKey !== 'sword' && !(heldKey !== null && isPickaxeKey(heldKey)) && swordIdx >= 0) this.selectSlot(swordIdx);
     this.input.reset();
     this.useCooldown = 0;
     this.king.startFight(this.kingHooks);
@@ -2762,7 +3041,7 @@ export class Game {
     state.orbs.transmutation += 1;
     state.orbs.augmentation += 1;
     state.orbs.exalted += 1;
-    addMasteryXp(state.mastery, 800);
+    addMasteryXp(this.weaponMastery(), 800);
     if (this.player.dead) {
       // A simultaneous knockout still counts as a victory.
       this.player.dead = false;
@@ -2818,11 +3097,12 @@ export class Game {
     state.resources.gold -= goldLoss;
     for (const key of ORB_ORDER) state.orbs[key] = 0;
     if (hasLoot) {
-      const floor = this.world.floorBelow(p.x, p.y + 0.2, 6) ?? Math.max(p.y, ARENA_GROUND_Y);
+      const floor = this.world.floorBelow(p.x, p.y + 0.2, 6) ?? Math.max(p.y, DESERT_ARENA_GROUND_Y);
       this.spawnTombstone(p.x, floor, goldLoss, droppedOrbs);
     }
     // Persist the pile at once. The next life starts at camp, so a reload during the death screen is safe.
-    const fullHp = 100 + computeSwordStats(state.sword, state.mastery, state.relics).lifeBonus;
+    const wStats = this.weaponStats();
+    const fullHp = Math.round((100 + wStats.lifeBonus) * wStats.maxHpMult);
     state.player = { x: SPAWN_X, y: SPAWN_Y, hp: fullHp };
     this.saveGame(false);
     this.deaths += 1;
@@ -2991,18 +3271,19 @@ export class Game {
     this.input.reset();
   }
 
-  openWorkshop(tab: WorkshopTab = 'refine', item: 'sword' | 'pickaxe' = 'sword'): void {
+  openWorkshop(tab: WorkshopTab = 'refine', item: RefineTarget = 'sword', fromTable = tab === 'table'): void {
     if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
     if (this.bossFightActive) {
       this.audio.sfx('click');
       this.ui.toast('No time to forge — finish the fight first!', 'danger', 2400);
       return;
     }
+    this.stopMining();
     this.workshopDirty = false;
     this.mode = 'workshop';
     this.audio.unlock();
     this.audio.sfx('open');
-    this.ui.openWorkshop(tab, item);
+    this.ui.openWorkshop(tab, item, fromTable);
     this.input.reset();
   }
 
@@ -3020,28 +3301,46 @@ export class Game {
 
   // ---------- Backpack, storage chests & chest overlay ----------
 
-  // Keeps the stored chest list in step with Tile.Chest cells after the world is rebuilt.
+  // Keeps the stored chest list in step with the world after it is rebuilt. Placed chests always
+  // have a store; world treasure chests get one only after they are opened (their loot is seeded then).
   private syncChests(): void {
     const kept: ChestSave[] = [];
     for (let row = 0; row < WORLD_H; row++) {
       for (let col = 0; col < WORLD_W; col++) {
-        if (this.world.getTile(col, row) !== Tile.Chest) continue;
+        const tile = this.world.getTile(col, row);
+        if (tile !== Tile.Chest && tile !== Tile.Treasure) continue;
         const key = tileKey(col, row);
-        kept.push(findChest(this.state.chests, key) ?? { key, slots: createChestSlots() });
+        const existing = findChest(this.state.chests, key);
+        if (existing) kept.push(existing);
+        else if (tile === Tile.Chest) kept.push({ key, slots: createChestSlots() });
       }
     }
     this.state.chests = kept;
   }
 
-  private ensureChest(key: number): ChestSave | null {
+  // Finds (or creates) the 24-slot store for a placed chest or a world treasure chest. The first time
+  // a world treasure chest opens, its slots are seeded from the loot table and its wallet loot is
+  // granted; `note` reports that gain so the chest overlay shows it.
+  private openChestStore(key: number): { chest: ChestSave; note: string } | null {
     const existing = findChest(this.state.chests, key);
-    if (existing) return existing;
+    if (existing) return { chest: existing, note: '' };
+    if (key < 0 || key >= WORLD_W * WORLD_H) return null;
     const col = key % WORLD_W;
     const row = Math.floor(key / WORLD_W);
-    if (this.world.getTile(col, row) !== Tile.Chest) return null;
-    const created: ChestSave = { key, slots: createChestSlots() };
-    this.state.chests.push(created);
-    return created;
+    const tile = this.world.getTile(col, row);
+    const slots = createChestSlots();
+    let note = '';
+    if (tile === Tile.Treasure) {
+      const cfg = this.world.treasureAt(col, row);
+      if (!cfg) return null;
+      for (const [k, n] of cfg.items) chestAdd(slots, k, n);
+      note = this.grantTreasureWallet(cfg, col, row);
+    } else if (tile !== Tile.Chest) {
+      return null;
+    }
+    const chest: ChestSave = { key, slots };
+    this.state.chests.push(chest);
+    return { chest, note };
   }
 
   openInventory(): void {
@@ -3064,8 +3363,8 @@ export class Game {
   openChest(key: number): void {
     if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
     if (this.bossFightActive) return;
-    const chest = this.ensureChest(key);
-    if (!chest) return;
+    const opened = this.openChestStore(key);
+    if (!opened) return;
     this.mode = 'chest';
     this.storageChestKey = key;
     this.storageDirty = false;
@@ -3073,8 +3372,10 @@ export class Game {
     this.cursorOrigin = null;
     this.audio.unlock();
     this.audio.sfx('chest');
-    this.ui.openStorage({ kind: 'chest', key, note: '', tone: '' });
+    this.ui.openStorage({ kind: 'chest', key, note: opened.note, tone: opened.note ? 'info' : '' });
     this.input.reset();
+    // A first-open world chest changes the wallet and adds a new store, so write it now.
+    if (opened.note) this.saveGame(false);
   }
 
   closeStorage(): void {
@@ -3468,10 +3769,15 @@ export class Game {
     this.workshopDirty = true;
   }
 
-  refineItem(itemId: 'sword' | 'pickaxe'): WorkshopResult {
+  refineItem(itemId: RefineTarget): WorkshopResult {
     const state = this.state;
-    const item = itemId === 'sword' ? state.sword : state.pickaxe;
-    const name = itemId === 'sword' ? 'Astral Greatsword' : 'Astral Pickaxe';
+    const isPick = itemId !== 'sword';
+    if (isPick && !this.ownsPickaxe(itemId)) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: `${PICKAXE_DEFS[itemId].name} is not forged yet. Forge it at the Crafting Table in the sanctuary first.` };
+    }
+    const item = isPick ? this.pickaxeItem(itemId) : state.sword;
+    const name = item.name;
     const lvl = item.upgradeLevel;
     if (lvl >= 9) {
       this.audio.sfx('click');
@@ -3497,16 +3803,20 @@ export class Game {
         this.audio.sfx('star');
         result = {
           tone: 'gold',
-          text: `<b>AWAKENED!</b> ${name} reaches +9 and bursts into golden light. It gains +80% damage${itemId === 'sword' ? ' and a golden aura' : ', mines a 2×2 area, and doubles ore drops'}.`,
+          text: isPick
+            ? `<b>AWAKENED!</b> ${name} reaches +9 and bursts into golden light. It mines a 2×2 area and doubles ore drops.`
+            : `<b>AWAKENED!</b> ${name} reaches +9 and bursts into golden light. It gains +80% damage and a golden aura.`,
         };
       } else {
         const bonus = Math.round(UPGRADE_BONUS[item.upgradeLevel] * 100);
-        result = { tone: 'success', text: `Refinement succeeded! ${name} is now <b>+${item.upgradeLevel}</b> (+${bonus}% stat bonus).` };
+        result = isPick
+          ? { tone: 'success', text: `Refinement succeeded! ${name} is now <b>+${item.upgradeLevel}</b> (+${item.upgradeLevel * 6}% mining speed). Break power stays ${this.pickaxeStats(item.id as PickaxeId).power}.` }
+          : { tone: 'success', text: `Refinement succeeded! ${name} is now <b>+${item.upgradeLevel}</b> (+${bonus}% stat bonus).` };
       }
     } else {
       item.upgradeLevel = 5;
       this.audio.sfx('upgradeFail');
-      result = { tone: 'fail', text: `Refinement failed. The ${itemId === 'sword' ? 'blade' : 'pickaxe'} fractures — downgraded to <b>+5</b>. Refinement Stones and gold were spent.` };
+      result = { tone: 'fail', text: `Refinement failed. The ${isPick ? 'pickaxe' : 'blade'} fractures — downgraded to <b>+5</b>. Refinement Stones and gold were spent.` };
     }
     this.afterWorkshopChange();
     this.saveGame(false);
@@ -3556,9 +3866,9 @@ export class Game {
       this.audio.sfx('click');
       return { tone: 'info', text: 'The Overgrown Warden has already fallen. The Awakening is no longer needed.' };
     }
-    if (state.hasAwakening) {
+    if (res.awakening > 0) {
       this.audio.sfx('click');
-      return { tone: 'info', text: "You already carry the Warden's Awakening. Offer it at the eastern altar." };
+      return { tone: 'info', text: "You already carry Warden's Awakening. Select it on the hotbar and press LMB anywhere to summon the Overgrown Warden." };
     }
     const lack: string[] = [];
     if (res.gears < RECIPE.gears) lack.push(`${RECIPE.gears - res.gears} more Ancient Gear${RECIPE.gears - res.gears === 1 ? '' : 's'}`);
@@ -3568,17 +3878,129 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you still need ${lack.join(', ')}.` };
     }
-    if (!this.inventoryTx([['gears', RECIPE.gears], ['wood', RECIPE.wood], ['fallenStars', RECIPE.fallenStars]])) {
+    if (!this.inventoryTx([['gears', RECIPE.gears], ['wood', RECIPE.wood], ['fallenStars', RECIPE.fallenStars]], [['awakening', 1]])) {
       this.audio.sfx('upgradeFail');
-      return { tone: 'fail', text: 'Not enough materials to forge the Awakening.' };
+      return { tone: 'fail', text: 'Inventory full — make room before forging the Awakening.' };
     }
-    state.hasAwakening = true;
     this.audio.sfx('craft');
     window.setTimeout(() => { if (this.audio.ready) this.audio.sfx('star'); }, 180);
     this.workshopDirty = true;
     this.saveGame(false);
     this.workshopDirty = false;
-    return { tone: 'gold', text: "<b>Warden's Awakening forged!</b> Travel to the altar in the eastern arena and press E to summon the Overgrown Warden." };
+    return { tone: 'gold', text: "<b>Warden's Awakening forged!</b> Put it on the hotbar, select it and press LMB anywhere in the world to summon the Overgrown Warden." };
+  }
+
+  // Crafting Table: forges a weapon of the chosen type and equips it as the active weapon.
+  craftWeapon(id: WeaponId): WorkshopResult {
+    const def = WEAPON_DEFS[id];
+    if (!def) return { tone: 'info', text: 'Unknown weapon.' };
+    const state = this.state;
+    const res = state.resources;
+    const missing: string[] = [];
+    for (const [key, need] of def.recipe) {
+      const have = res[key] ?? 0;
+      if (have < need) missing.push(`${need - have} more ${ITEM_DEFS[key]?.name ?? key}`);
+    }
+    if (res.gold < def.gold) missing.push(`${formatNumber(def.gold - res.gold)} more gold`);
+    if (missing.length > 0) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `Not enough materials — you still need ${missing.join(', ')}.` };
+    }
+    if (!this.inventoryTx(def.recipe, [])) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Not enough materials carried in your pack.' };
+    }
+    state.resources.gold -= def.gold;
+    state.sword = createWeapon(id);
+    this.refreshPlayerStats();
+    this.ensureSwordOnHotbar();
+    this.mana = this.weaponStats().manaMax;
+    this.shadowUntil = -1;
+    this.arsenal.clear();
+    this.audio.sfx('craft');
+    window.setTimeout(() => { if (this.audio.ready) this.audio.sfx('upgradeSuccess'); }, 160);
+    this.workshopDirty = true;
+    this.saveGame(false);
+    this.workshopDirty = false;
+    return { tone: 'gold', text: `<b>${def.name} forged!</b> ${def.mechanic}` };
+  }
+
+  // Moves a freshly forged pickaxe from the pack to an empty hotbar slot when one is free.
+  private movePickaxeToHotbar(id: PickaxeId): void {
+    if (this.state.hotbar.some((s) => s?.key === id)) return;
+    const pi = this.state.pack.findIndex((s) => s?.key === id);
+    const free = this.state.hotbar.indexOf(null);
+    if (pi < 0 || free < 0) return;
+    this.state.hotbar[free] = this.state.pack[pi];
+    this.state.pack[pi] = null;
+    syncInventoryResources(this.state);
+  }
+
+  // Crafting Table: forges a pickaxe tier as a real tool item. A tier already owned cannot be forged twice.
+  craftPickaxe(id: PickaxeId): WorkshopResult {
+    const def = PICKAXE_DEFS[id];
+    if (!def) return { tone: 'info', text: 'Unknown pickaxe.' };
+    const state = this.state;
+    if (this.ownsPickaxe(id)) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: `You already forged the ${def.name}. It is in your pack, hotbar or a storage chest.` };
+    }
+    const res = state.resources;
+    const missing: string[] = [];
+    for (const [key, need] of def.recipe) {
+      const have = res[key] ?? 0;
+      if (have < need) missing.push(`${need - have} more ${ITEM_DEFS[key]?.name ?? key}`);
+    }
+    if (res.gold < def.gold) missing.push(`${formatNumber(def.gold - res.gold)} more gold`);
+    if (missing.length > 0) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `Not enough materials — you still need ${missing.join(', ')}.` };
+    }
+    if (!this.inventoryTx(def.recipe, [[id, 1]])) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Inventory full — make room before forging this pickaxe.' };
+    }
+    res.gold -= def.gold;
+    state.pickaxes[id] = createDefaultPickaxe(id);
+    this.movePickaxeToHotbar(id);
+    this.refreshPlayerStats();
+    this.audio.sfx('craft');
+    window.setTimeout(() => { if (this.audio.ready) this.audio.sfx('upgradeSuccess'); }, 160);
+    this.workshopDirty = true;
+    this.saveGame(false);
+    this.workshopDirty = false;
+    const onHotbar = state.hotbar.some((s) => s?.key === id);
+    return {
+      tone: 'gold',
+      text: `<b>${def.name} forged!</b> Tier ${def.tier} pickaxe: Power ${def.power}, ${def.time.toFixed(2)}s per block. ${onHotbar ? 'It is on your hotbar — hold LMB to mine.' : 'It is in your pack — free a hotbar slot to equip it, then hold LMB to mine.'} Refine it at Kaelen's anvil.`,
+    };
+  }
+
+  // Spends one skill point of a class tree on a node (validates tier requirements and rank cap).
+  allocateSkill(cls: WeaponClass, nodeId: string): WorkshopResult {
+    const m = this.getClassMastery(cls);
+    const n = SKILL_TREES[cls].find((s) => s.id === nodeId);
+    if (!n) return { tone: 'info', text: 'Unknown skill.' };
+    if (!isNodeUnlocked(cls, m, n)) {
+      this.audio.sfx('click');
+      const req = SKILL_TREES[cls].find((s) => s.id === n.req);
+      return { tone: 'fail', text: `Locked — unlock ${req?.name ?? 'the previous node'} first.` };
+    }
+    if (rankOf(m, nodeId) >= n.maxRank) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: `${n.name} is already at maximum rank.` };
+    }
+    if (!allocateSkillNode(cls, m, nodeId)) {
+      this.audio.sfx('click');
+      return { tone: 'fail', text: 'No skill points left. Defeat enemies with this weapon class equipped to level it up.' };
+    }
+    this.refreshPlayerStats();
+    this.mana = Math.min(this.mana, this.weaponStats().manaMax);
+    this.audio.sfx('upgradeSuccess');
+    this.workshopDirty = true;
+    this.saveGame(false);
+    this.workshopDirty = false;
+    return { tone: 'success', text: `${n.name} is now rank ${rankOf(m, nodeId)}/${n.maxRank}.` };
   }
 
   craftPlanks(): WorkshopResult {

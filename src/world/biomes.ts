@@ -1,8 +1,7 @@
 // The five surface biomes of Aetherfall and the layout that ties them to the world grid.
 // The Verdant Expanse keeps the original column numbers (0-111) so old builds and dungeons stay in place.
 import {
-  WORLD_W, CAMP_SURFACE_ROW, ARENA_SURFACE_ROW, ARENA_LEFT, ARENA_RIGHT, ZENITH_LOW_GRAVITY_Y, ARENA_SKY_Y,
-  DESERT_ARENA_COL0, DESERT_ARENA_COL1, DESERT_ARENA_ROW, clamp, lerp,
+  WORLD_W, ZENITH_LOW_GRAVITY_Y, VERDANT_W, OUTER_BIOME_W, clamp,
 } from '../core/types';
 
 export type BiomeId = 'verdant' | 'desert' | 'snow' | 'mire' | 'astral';
@@ -11,11 +10,10 @@ export type HazardKind = 'sandstorm' | 'blizzard' | 'spores' | 'gravity';
 export type DepthBand = 'zenith' | 'surface' | 'underground' | 'caverns' | 'core';
 
 // One rule for the Zenith, shared by the Player (low gravity), Game (area band) and camera framing:
-// above the low-gravity line and not in the arena airspace below the island that floats over it.
+// everything above the low-gravity line belongs to the sky.
 export function isZenithPosition(x: number, y: number): boolean {
-  if (y <= ZENITH_LOW_GRAVITY_Y) return false;
-  if (x > ARENA_LEFT && x < ARENA_RIGHT && y < ARENA_SKY_Y) return false;
-  return true;
+  void x;
+  return y > ZENITH_LOW_GRAVITY_Y;
 }
 
 export interface BiomeDef {
@@ -50,7 +48,7 @@ export const BIOMES: BiomeDef[] = [
     id: 'verdant',
     name: 'Verdant Expanse',
     c0: 0,
-    c1: 111,
+    c1: VERDANT_W - 1,
     gateCol: 27,
     skyTopRow: 9,
     undergroundName: 'Valley Caverns',
@@ -67,9 +65,9 @@ export const BIOMES: BiomeDef[] = [
   {
     id: 'desert',
     name: 'Scorched Sands',
-    c0: 112,
-    c1: 211,
-    gateCol: 131,
+    c0: VERDANT_W,
+    c1: VERDANT_W + OUTER_BIOME_W - 1,
+    gateCol: VERDANT_W + 190,
     skyTopRow: 9,
     undergroundName: 'Sandstone Tunnels',
     cavernName: 'The Glass Caverns',
@@ -79,22 +77,15 @@ export const BIOMES: BiomeDef[] = [
     hazard: 'sandstorm',
     hazardName: 'Glass Storm',
     hazardToast: 'Glass Storm! Get under solid cover or dash through the shards.',
-    // Two pillars frame each end of the Sunken Court (offsets 29-30 and 72-73); the rest dot the dunes.
-    pillarOffsets: [6, 10, 22, 29, 72, 79, 88, 95],
-    pondRanges: [],
-    rockOffsets: [],
-    shroomOffsets: [],
-    crystalOffsets: [8, 24, 86, 93],
-    spawnCols: [8, 14, 23, 26, 74, 80, 90, 96],
-    glowherbCols: [27, 75],
-    embercapCols: [20, 84],
+    pillarOffsets: [], pondRanges: [], rockOffsets: [], shroomOffsets: [], crystalOffsets: [],
+    spawnCols: [], glowherbCols: [], embercapCols: [],
   },
   {
     id: 'snow',
     name: 'Frostbound Peaks',
-    c0: 212,
-    c1: 311,
-    gateCol: 231,
+    c0: VERDANT_W + OUTER_BIOME_W,
+    c1: VERDANT_W + OUTER_BIOME_W * 2 - 1,
+    gateCol: VERDANT_W + OUTER_BIOME_W + 190,
     skyTopRow: 7,
     undergroundName: 'Frozen Caves',
     cavernName: 'Glacier Caverns',
@@ -104,45 +95,33 @@ export const BIOMES: BiomeDef[] = [
     hazard: 'blizzard',
     hazardName: 'Blizzard',
     hazardToast: 'Blizzard! The gale shoves you across the ice.',
-    pillarOffsets: [30, 35, 57, 62, 84, 89],
-    pondRanges: [],
-    rockOffsets: [],
-    shroomOffsets: [],
-    crystalOffsets: [24, 46, 72, 94],
-    spawnCols: [14, 23, 26, 37, 44, 48, 54, 66, 72, 80, 96],
-    glowherbCols: [27, 75],
-    embercapCols: [50, 92],
+    pillarOffsets: [], pondRanges: [], rockOffsets: [], shroomOffsets: [], crystalOffsets: [],
+    spawnCols: [], glowherbCols: [], embercapCols: [],
   },
   {
     id: 'mire',
     name: 'Fungal Mire',
-    c0: 312,
-    c1: 411,
-    gateCol: 331,
+    c0: VERDANT_W + OUTER_BIOME_W * 2,
+    c1: VERDANT_W + OUTER_BIOME_W * 3 - 1,
+    gateCol: VERDANT_W + OUTER_BIOME_W * 2 + 190,
     skyTopRow: 9,
     undergroundName: 'Root Warrens',
     cavernName: 'Deep Root Caverns',
     cavernKicker: 'DEEP ROOT CAVERNS',
     undergroundSub: 'Thick roots and glowing fungus choke the tunnels',
-    banner: { kicker: 'FUNGAL MIRE', title: 'THE SPORING DEEP', sub: 'Giant caps glow overhead. Toxic spores drift across the marsh' },
+    banner: { kicker: 'FUNGAL MIRE', title: 'THE SPORING DEEP', sub: 'Giant caps glow overhead. Toxic Spores drift across the marsh' },
     hazard: 'spores',
     hazardName: 'Toxic Spores',
     hazardToast: 'Toxic Spores! Take cover under solid blocks.',
-    pillarOffsets: [],
-    pondRanges: [[5, 9], [44, 48], [74, 78]],
-    rockOffsets: [],
-    shroomOffsets: [3, 11, 17, 21, 29, 35, 41, 54, 60, 71, 82, 88, 93, 97],
-    crystalOffsets: [2, 34, 62, 86],
-    spawnCols: [14, 23, 26, 33, 38, 52, 57, 63, 68, 84, 96],
-    glowherbCols: [16, 66],
-    embercapCols: [30, 90],
+    pillarOffsets: [], pondRanges: [], rockOffsets: [], shroomOffsets: [], crystalOffsets: [],
+    spawnCols: [], glowherbCols: [], embercapCols: [],
   },
   {
     id: 'astral',
     name: 'Astral Scar',
-    c0: 412,
-    c1: 511,
-    gateCol: 431,
+    c0: VERDANT_W + OUTER_BIOME_W * 3,
+    c1: WORLD_W - 1,
+    gateCol: VERDANT_W + OUTER_BIOME_W * 3 + 190,
     skyTopRow: 8,
     undergroundName: 'Scar Tunnels',
     cavernName: 'Void Caverns',
@@ -152,14 +131,8 @@ export const BIOMES: BiomeDef[] = [
     hazard: 'gravity',
     hazardName: 'Gravity Well',
     hazardToast: 'A gravity well tears open nearby — it drags you in!',
-    pillarOffsets: [],
-    pondRanges: [],
-    rockOffsets: [8, 14, 28, 34, 52, 58, 76, 82],
-    shroomOffsets: [],
-    crystalOffsets: [24, 46, 66, 88],
-    spawnCols: [16, 24, 27, 33, 37, 45, 54, 57, 63, 74, 93],
-    glowherbCols: [12, 66],
-    embercapCols: [30, 90],
+    pillarOffsets: [], pondRanges: [], rockOffsets: [], shroomOffsets: [], crystalOffsets: [],
+    spawnCols: [], glowherbCols: [], embercapCols: [],
   },
 ];
 
@@ -179,65 +152,6 @@ export function biomeAtCol(col: number): BiomeDef {
   return BIOMES[BIOMES.length - 1];
 }
 
-// ---------- Surface heights ----------
-
-function baseSurface(col: number): number {
-  if (col <= 111) {
-    // Original Verdant Expanse code, kept verbatim so its terrain and saves line up.
-    if (col <= 29) return CAMP_SURFACE_ROW;
-    if (col >= 68) return ARENA_SURFACE_ROW;
-    let raw = 22 + 1.7 * Math.sin((col - 30) * 0.26) + 1.15 * Math.sin(col * 0.12 + 1.4);
-    raw = clamp(raw, 19, 24);
-    let h = Math.round(raw);
-    if (col < 34) h = Math.round(lerp(CAMP_SURFACE_ROW, h, (col - 29) / 5));
-    if (col > 62) h = Math.round(lerp(h, ARENA_SURFACE_ROW, (col - 62) / 5));
-    return h;
-  }
-  const b = biomeAtCol(col);
-  const off = col - b.c0;
-  switch (b.id) {
-    case 'desert':
-      return Math.round(clamp(22.6 + 1.8 * Math.sin(off * 0.085 + 0.7) + 1.1 * Math.sin(off * 0.19 + 2.2), 19, 25));
-    case 'snow':
-      return Math.round(clamp(19.6 + 2.5 * Math.sin(off * 0.07 + 0.3) + 1.7 * Math.sin(off * 0.16 + 1.1) + 1.0 * Math.sin(off * 0.31), 17, 25));
-    case 'mire':
-      return Math.round(clamp(24.4 + 1.1 * Math.sin(off * 0.08 + 1.9) + 0.7 * Math.sin(off * 0.21 + 0.3), 22, 27));
-    default:
-      return Math.round(clamp(21.4 + 2.0 * Math.sin(off * 0.10 + 2.6) + 1.2 * Math.sin(off * 0.24 + 0.9), 18, 25));
-  }
-}
-
-const SURFACE_ROWS: number[] = (() => {
-  const rows: number[] = new Array<number>(WORLD_W);
-  for (let col = 0; col < WORLD_W; col++) rows[col] = baseSurface(col);
-  // Smooth the four biome seams so walking east never hits a wall higher than a jump.
-  // Seams that reshape both sides get an eight-column ramp centred on the boundary (one row per column at most).
-  const seams: [number, boolean][] = [[112, false], [212, true], [312, true], [412, true]];
-  for (const [seam, bothSides] of seams) {
-    const lv = rows[seam - 1];
-    const rv = rows[seam];
-    for (let k = 1; k <= 4; k++) rows[seam - 1 + k] = Math.round(lerp(lv, rv, bothSides ? (4 + k) / 9 : k / 5));
-    if (bothSides) {
-      for (let k = 1; k <= 4; k++) rows[seam - k] = Math.round(lerp(lv, rv, (5 - k) / 9));
-    }
-  }
-  // Scorched Sands: the Sunken Court — a flat arena floor (row 23) with a five-column ramp on each side.
-  const a0 = DESERT_ARENA_COL0, a1 = DESERT_ARENA_COL1, aRow = DESERT_ARENA_ROW;
-  const leftBase = rows[a0 - 6];
-  for (let col = a0 - 5; col < a0; col++) rows[col] = Math.round(lerp(leftBase, aRow, (col - (a0 - 6)) / 6));
-  for (let col = a0; col <= a1; col++) rows[col] = aRow;
-  const rightBase = rows[a1 + 6];
-  for (let col = a1 + 1; col <= a1 + 5; col++) rows[col] = Math.round(lerp(aRow, rightBase, (col - a1) / 6));
-  return rows;
-})();
-
-// The classic seed's surface profile. Seeded worlds build their own rows in mapgen.ts.
-export const DEFAULT_SURFACE_ROWS: readonly number[] = SURFACE_ROWS;
-
-export function surfaceRowFor(col: number): number {
-  return SURFACE_ROWS[clamp(Math.floor(col), 0, WORLD_W - 1)];
-}
-
 // ---------- Zenith sky islands ----------
 
 export interface SkyIsland {
@@ -249,21 +163,6 @@ export interface SkyIsland {
   gate: boolean;
 }
 
-function buildSkyIslands(): SkyIsland[] {
-  const out: SkyIsland[] = [];
-  for (const b of BIOMES) {
-    const centers = [19, 42, 64, 86].map((o) => b.c0 + o);
-    const extraTops = [b.skyTopRow + 2, b.skyTopRow - 3, b.skyTopRow + 1].map((t) => clamp(t, 4, 9));
-    centers.forEach((center, i) => {
-      const topRow = i === 0 ? b.skyTopRow : extraTops[i - 1];
-      out.push({ biome: b.id, center, col0: center - 6, col1: center + 6, topRow, gate: i === 0 });
-    });
-  }
-  return out;
-}
-
-export const SKY_ISLANDS: SkyIsland[] = buildSkyIslands();
-
 // Each surface biome has one Sky Gate below its gate island; the island has a matching Descent Rune.
 export interface SkyGateDef {
   biome: BiomeId;
@@ -271,14 +170,6 @@ export interface SkyGateDef {
   landingCol: number; // column of the Descent Rune on the gate island
   landingRow: number;
 }
-
-export const SKY_GATES: SkyGateDef[] = BIOMES.map((b) => ({
-  biome: b.id,
-  col: b.gateCol,
-  // The gate island is the first sky island of the biome (centre c0 + 19).
-  landingCol: b.c0 + 19,
-  landingRow: b.skyTopRow,
-}));
 
 // ---------- Background tints ----------
 

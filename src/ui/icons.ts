@@ -57,3 +57,24 @@ export const ICONS: Record<string, string> = {
   ignis: `<svg viewBox="0 0 64 64" fill="none"><path d="M32 8L52 20L50 44L32 57L14 44L12 20L32 8Z" fill="#5c2620"/><path d="M32 8L52 20L32 32V8Z" fill="#e8643a"/><path d="M52 20L50 44L32 32L52 20Z" fill="#b8402a"/><path d="M32 32L50 44L32 57V32Z" fill="#7a2c1c"/><path d="M12 20L32 32L14 44L12 20Z" fill="#c94e30"/><path d="M32 8L32 32L12 20L32 8Z" fill="#ff8a4a"/><path d="M32 15C36 21 40 24 38 32C37 38 35 41 32 41C28 41 25 38 25 32C25 28 29 25 29 20C31 22 32 18 32 15Z" fill="#ffd36b"/><path d="M32 25C34 28 35 31 34 35C33.5 38 33 39 32 39C30 39 29 37 29 34C29 30 31 29 32 25Z" fill="#fff6d8"/><circle cx="50" cy="11" r="2.4" fill="#ffb347"/><circle cx="11" cy="40" r="1.8" fill="#ffd36b"/></svg>`,
   stoneBlock: `<svg viewBox="0 0 64 64" fill="none"><rect x="9" y="12" width="46" height="40" rx="6" fill="#6f7d95"/><path d="M9 18C9 15 12 12 15 12H49C52 12 55 15 55 18V24H9V18Z" fill="#9fb0c8"/><rect x="15" y="24" width="14" height="4" rx="2" fill="#55627a"/><rect x="35" y="30" width="15" height="4" rx="2" fill="#55627a"/><rect x="16" y="38" width="10" height="4" rx="2" fill="#8797b0"/><rect x="32" y="42" width="12" height="4" rx="2" fill="#55627a"/><rect x="40" y="17" width="8" height="4" rx="2" fill="#c6d2e3"/></svg>`,
 };
+
+// ---------- Tiered tool & ore icons ----------
+
+// Recolors the pickaxe head for each pickaxe tier (the wooden handle and wrap stay the same).
+function tintedPickaxe(head: string, highlight: string, dark: string, tip: string, gem: string): string {
+  let svg = ICONS.pickaxe;
+  const swap = (from: string, to: string): void => { svg = svg.split(from).join(to); };
+  swap('#a8eef6', head);
+  swap('#e7fdff', highlight);
+  swap('#4aa2b5', dark);
+  swap('#d5f8fd', tip);
+  swap('#9ff7ff', gem);
+  return svg;
+}
+
+ICONS.copper = `<svg viewBox="0 0 64 64" fill="none"><path d="M32 8L52 20L50 44L32 57L14 44L12 20L32 8Z" fill="#7a4a34"/><path d="M32 8L52 20L32 32V8Z" fill="#d98a55"/><path d="M52 20L50 44L32 32L52 20Z" fill="#a8623a"/><path d="M32 32L50 44L32 57V32Z" fill="#7c4630"/><path d="M12 20L32 32L14 44L12 20Z" fill="#c2774a"/><path d="M32 8L32 32L12 20L32 8Z" fill="#f0a56a"/><circle cx="25" cy="23" r="4" fill="#ffd0a8"/><circle cx="38" cy="40" r="4.5" fill="#ffd0a8"/><circle cx="22" cy="40" r="3" fill="#ffd0a8"/><circle cx="41" cy="20" r="2.5" fill="#ffe6d0"/></svg>`;
+ICONS.pickaxeCopper = tintedPickaxe('#e8995c', '#ffe0c4', '#a8622e', '#ffd3b0', '#ffe0b8');
+ICONS.pickaxeIron = tintedPickaxe('#c7d2e0', '#f4f9ff', '#7c8a9c', '#e6eef8', '#dff6ff');
+ICONS.pickaxeAstral = ICONS.pickaxe;
+ICONS.pickaxeStarMetal = tintedPickaxe('#ffd36b', '#fff3c0', '#bf8a2e', '#fff0b8', '#fffbe0');
+ICONS.pickaxeIgnis = tintedPickaxe('#ff8a5a', '#ffd6b8', '#a83a24', '#ffc09a', '#ffd36b');

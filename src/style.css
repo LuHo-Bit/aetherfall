@@ -1096,3 +1096,90 @@ button { font-family: inherit; color: inherit; }
   .map-legend { padding: 7px 14px 10px; gap: 5px 9px; }
   .map-hover { flex: 1 1 100%; font-size: 10.5px; }
 }
+
+/* ---------- Crafting Table tab: weapons & skill trees ---------- */
+
+.bar.mana { margin-top: 6px; }
+.bar.mana .bar-fill { background: linear-gradient(90deg, #7a67ff, #c08bff 58%, #8ff7ff); box-shadow: 0 0 14px rgba(150, 120, 255, 0.5); }
+.table-wrap { display: flex; flex-direction: column; gap: 0; }
+.wt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.wt-class { border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.07); background: rgba(255, 255, 255, 0.025); padding: 11px 12px; }
+.wt-class-head { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; flex-wrap: wrap; }
+.wt-class-head svg { width: 22px; height: 22px; flex: 0 0 auto; }
+.wt-class-head b { font-family: var(--font-display); font-size: 14.5px; color: #f6f1e2; letter-spacing: 0.03em; }
+.wt-class-head small { font-size: 11px; color: var(--muted); font-weight: 600; }
+.wt-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.wt-card { display: flex; flex-direction: column; gap: 4px; border-radius: 11px; border: 1px solid rgba(255, 255, 255, 0.07); background: rgba(3, 9, 16, 0.5); padding: 9px 10px; }
+.wt-card.equipped { border-color: rgba(246, 207, 122, 0.5); box-shadow: 0 0 0 1px rgba(246, 207, 122, 0.18) inset; }
+.wt-card-head { display: flex; justify-content: space-between; gap: 6px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
+.wt-sub { color: var(--gold-soft); }
+.wt-dmg { color: #9fe9f4; white-space: nowrap; }
+.wt-name { font-family: var(--font-display); font-size: 13.5px; font-weight: 700; color: #f8f3e5; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wt-desc { font-size: 11px; color: #b9cbd2; line-height: 1.4; }
+.wt-mech { font-size: 11px; color: #e6d9b5; line-height: 1.38; }
+.wt-card .recipe-costs { margin-top: 2px; }
+.wt-card .recipe-costs .ing { padding: 2px 6px; font-size: 10.5px; }
+.wt-card .recipe-costs .ing svg { width: 14px; height: 14px; }
+.wt-card .recipe-costs .ing small { font-size: 10px; }
+.wt-btn { align-self: flex-start; margin-top: 4px; }
+.skill-class-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 12px; }
+.skill-class-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 11px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(8, 20, 32, 0.65); color: #def4f4; font-weight: 800; font-size: 12px; cursor: pointer; transition: all 0.15s; }
+.skill-class-btn small { font-size: 10px; color: var(--muted); font-weight: 600; }
+.skill-class-btn:hover { border-color: rgba(127, 247, 255, 0.45); }
+.skill-class-btn.active { border-color: rgba(246, 207, 122, 0.65); background: rgba(246, 207, 122, 0.12); color: #ffe9b8; }
+.skill-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 2px; }
+.skill-points { font-size: 12px; font-weight: 800; color: #ffe08a; padding: 5px 10px; border-radius: 9px; border: 1px solid rgba(246, 207, 122, 0.35); background: rgba(246, 207, 122, 0.08); white-space: nowrap; }
+.skill-tree { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(4, auto); gap: 10px; margin-top: 12px; }
+.skill-node { display: flex; flex-direction: column; gap: 4px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.028); padding: 9px 10px; }
+.skill-node.keystone { border-color: rgba(255, 200, 100, 0.3); }
+.skill-node.locked { opacity: 0.56; }
+.skill-node.ready { border-color: rgba(127, 247, 255, 0.3); }
+.skill-node.owned { border-color: rgba(127, 247, 255, 0.45); background: rgba(80, 200, 230, 0.07); }
+.skill-node.maxed { border-color: rgba(246, 207, 122, 0.6); background: rgba(246, 207, 122, 0.08); }
+.skill-node-top { display: flex; justify-content: space-between; gap: 6px; font-size: 10px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
+.skill-node.keystone .skill-tier { color: #ffd36b; }
+.skill-rank { color: #bfe9ff; }
+.skill-name { font-family: var(--font-display); font-size: 13.5px; font-weight: 700; color: #f8f3e5; }
+.skill-desc { font-size: 11.5px; color: #b9cbd2; line-height: 1.42; flex: 1; }
+.skill-node .btn { align-self: flex-start; margin-top: 4px; }
+@media (max-width: 900px) {
+  .wt-grid { grid-template-columns: 1fr; }
+  .wt-cards { grid-template-columns: 1fr; }
+  .skill-tree { grid-template-columns: 1fr; grid-template-rows: none; }
+  .skill-node { grid-row: auto !important; grid-column: auto !important; }
+}
+
+/* Pickaxe tiers: forge cards in the Crafting Table and compact selector cards in Refine. */
+.pick-group-title { font-size: 9.5px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); margin: 3px 2px -2px; }
+.pick-card.compact { padding: 7px 9px; gap: 8px; border-radius: 11px; }
+.pick-card.compact svg { width: 26px; height: 26px; }
+.pick-card.compact .pick-name { font-size: 11.5px; }
+.pick-card.compact .pick-sub { font-size: 10px; margin-top: 1px; }
+.pick-card.compact .pick-lvl { font-size: 12px; }
+.pick-card.unowned { opacity: 0.55; }
+.pick-card.unowned:hover { opacity: 0.85; }
+.pick-card.unowned.active { opacity: 1; }
+.lvl-pill.locked-pill { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.18); color: #9fb6bf; }
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 9px; margin-top: 10px; }
+.tool-card { display: flex; flex-direction: column; gap: 5px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.07); background: rgba(3, 9, 16, 0.5); padding: 10px 11px; }
+.tool-card.owned { border-color: rgba(93, 240, 215, 0.32); background: rgba(93, 240, 215, 0.045); }
+.tool-head { display: flex; align-items: center; gap: 8px; }
+.tool-icon { display: inline-flex; width: 34px; height: 34px; flex: 0 0 auto; }
+.tool-icon svg { width: 34px; height: 34px; }
+.tool-head-text { min-width: 0; }
+.tool-tier { font-size: 9.5px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold-soft); }
+.tool-name { font-family: var(--font-display); font-size: 13.5px; font-weight: 700; color: #f8f3e5; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tool-name .tag { font-size: 9px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; padding: 2px 6px; border-radius: 6px; background: rgba(93, 240, 215, 0.12); border: 1px solid rgba(93, 240, 215, 0.28); color: #9af7e6; }
+.tool-stats { font-size: 11px; font-weight: 800; color: #9fe9f4; letter-spacing: 0.02em; }
+.tool-desc { font-size: 11px; color: #b9cbd2; line-height: 1.38; }
+.tool-card .recipe-costs { margin-top: 1px; }
+.tool-card .recipe-costs .ing { padding: 2px 6px; font-size: 10.5px; }
+.tool-card .recipe-costs .ing svg { width: 14px; height: 14px; }
+.tool-card .recipe-costs .ing small { font-size: 10px; }
+.tool-card .tool-btn { align-self: flex-start; margin-top: auto; }
+@media (max-width: 900px) {
+  .pick-group-title { flex: 1 0 100%; }
+}
+@media (max-width: 640px) {
+  .tool-grid { grid-template-columns: 1fr; }
+}

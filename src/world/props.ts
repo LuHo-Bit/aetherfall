@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import type { World } from './world';
 import {
-  ALTAR_X, ARENA_GROUND_Y, SPAWN_Y, POT_X, ALEMBIC_X, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, rowTopY, formatNumber,
+  SPAWN_Y, POT_X, ALEMBIC_X, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, rowTopY, formatNumber,
 } from '../core/types';
 import { makeGlowSprite, makeTextSprite } from './textures';
 import { BIOMES } from './biomes';
+
+// Sanctuary Crafting Table position (between Kaelen and Elara on the camp floor).
+export const CRAFTING_TABLE_X = 19.85;
 
 // Frees GPU geometry and materials of a prop group that is removed during a world rebuild.
 // Shared image textures are cached elsewhere and stay alive; sprites use a shared geometry.
@@ -257,62 +260,69 @@ export function createSanctuaryProps(scene: THREE.Scene): { root: THREE.Group; e
   elaraLabel.renderOrder = 8;
   root.add(elaraLabel);
 
+  // ----- Crafting Table -----
+  const table = new THREE.Group();
+  table.position.set(CRAFTING_TABLE_X, ground, 0.5);
+  const woodDark = mat('#5b3d28', { roughness: 0.9 });
+  const woodTop = mat('#b98552', { roughness: 0.82 });
+  const woodEdge = mat('#8a5e3a', { roughness: 0.88 });
+  const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.14, 0.72), woodTop);
+  tableTop.position.y = 0.86;
+  table.add(tableTop);
+  const tableTrim = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.06, 0.8), woodEdge);
+  tableTrim.position.y = 0.78;
+  table.add(tableTrim);
+  for (const [lx, lz] of [[-0.64, 0.24], [0.64, 0.24], [-0.64, -0.24], [0.64, -0.24]]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.78, 0.13), woodDark);
+    leg.position.set(lx, 0.39, lz);
+    table.add(leg);
+  }
+  // Cross brace and lower shelf.
+  const brace = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.09, 0.6), woodEdge);
+  brace.position.y = 0.26;
+  table.add(brace);
+  // Blueprint sheet with faint rune lines.
+  const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.03, 0.42), mat('#e9e2c8', { roughness: 0.95 }));
+  sheet.position.set(-0.34, 0.945, 0.04);
+  table.add(sheet);
+  const sheetLine = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.02, 0.06), mat('#7fb6d8', { roughness: 0.8, emissive: '#3b7fa8', emissiveIntensity: 0.4 }));
+  sheetLine.position.set(-0.34, 0.965, 0.06);
+  table.add(sheetLine);
+  // Golden cog emblem and a small gear on the tabletop.
+  const emblem = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.055, 8, 18), mat('#ffd36b', { metalness: 0.6, roughness: 0.35, emissive: '#a8741f', emissiveIntensity: 0.6 }));
+  emblem.position.set(0.42, 0.955, 0.02);
+  emblem.rotation.x = Math.PI / 2;
+  table.add(emblem);
+  const emblemHub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.07, 10), mat('#8a9bb0', { metalness: 0.7, roughness: 0.3 }));
+  emblemHub.position.set(0.42, 0.975, 0.02);
+  table.add(emblemHub);
+  // A mallet and chisel resting on the right side.
+  const malletHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.46, 7), mat('#6f4a33', { roughness: 0.9 }));
+  malletHandle.position.set(0.78, 1.0, 0.2);
+  malletHandle.rotation.z = 0.5;
+  malletHandle.rotation.x = 0.35;
+  table.add(malletHandle);
+  const malletHead = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.11, 0.12), mat('#9aa8b8', { metalness: 0.65, roughness: 0.35 }));
+  malletHead.position.set(0.89, 1.18, 0.26);
+  malletHead.rotation.z = 0.5;
+  table.add(malletHead);
+  const chisel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.036, 0.34, 6), mat('#c8d4e2', { metalness: 0.75, roughness: 0.28 }));
+  chisel.position.set(0.1, 0.965, 0.2);
+  chisel.rotation.z = 1.35;
+  chisel.rotation.y = 0.5;
+  table.add(chisel);
+  const tableGlow = makeGlowSprite('#ffd36b', 1.5, 0.3);
+  tableGlow.position.set(0.42, 1.0, 0.1);
+  table.add(tableGlow);
+  root.add(table);
+  const tableLabel = makeTextSprite('CRAFTING TABLE', 'WEAPONS & SKILL TREES', '#ffd36b', 0.34);
+  tableLabel.position.set(CRAFTING_TABLE_X, ground + 2.55, 0.68);
+  tableLabel.material.depthTest = false;
+  tableLabel.renderOrder = 8;
+  root.add(tableLabel);
+
   scene.add(root);
   return { root, elaraOrbs };
-}
-
-export interface AltarProp {
-  group: THREE.Group;
-  crystal: THREE.Mesh;
-  crystalMat: THREE.MeshStandardMaterial;
-  glow: THREE.Sprite;
-  glowMat: THREE.SpriteMaterial;
-  label: THREE.Sprite;
-}
-
-export function createAltarProp(scene: THREE.Scene, bloom: boolean): AltarProp {
-  const group = new THREE.Group();
-  group.position.set(ALTAR_X, ARENA_GROUND_Y, 0);
-  const stoneA = mat('#39465b', { roughness: 0.85 });
-  const stoneB = mat('#4c5c76', { roughness: 0.8 });
-  const runeMat = mat('#7ff7ff', { emissive: '#38d7ea', emissiveIntensity: 1.8, roughness: 0.35 });
-  const base = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.3, 0.95), stoneA);
-  base.position.set(0, 0.15, 0.5);
-  group.add(base);
-  const step = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, 0.82), stoneB);
-  step.position.set(0, 0.45, 0.5);
-  group.add(step);
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.58, 0.5, 8), stoneA);
-  plinth.position.set(0, 0.85, 0.5);
-  group.add(plinth);
-  const runeRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.05, 6, 20), runeMat);
-  runeRing.position.set(0, 1.12, 0.5);
-  runeRing.rotation.x = Math.PI / 2;
-  group.add(runeRing);
-  for (const sx of [-1, 1]) {
-    const shard = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.85, 5), stoneB);
-    shard.position.set(sx * 0.95, 0.72, 0.5);
-    shard.rotation.z = sx * -0.14;
-    group.add(shard);
-    const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), runeMat);
-    tip.position.set(sx * 1.02, 1.22, 0.5);
-    group.add(tip);
-  }
-  const crystalMat = mat(bloom ? '#ff9be0' : '#9ff8ff', {
-    emissive: bloom ? '#ff4ecb' : '#37d7ea', emissiveIntensity: 2.4, roughness: 0.25, metalness: 0.2,
-  });
-  const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), crystalMat);
-  crystal.scale.set(0.8, 1.35, 0.8);
-  crystal.position.set(0, 1.85, 0.5);
-  group.add(crystal);
-  const glow = makeGlowSprite(bloom ? '#ff8fd6' : '#7ff7ff', 2.8, 0.5);
-  glow.position.set(0, 1.88, 0.46);
-  group.add(glow);
-  const label = makeTextSprite("WARDEN'S ALTAR", bloom ? 'THE BLOOM RESTS' : 'OFFER THE AWAKENING', '#7ff7ff', 0.32);
-  label.position.set(0, 3.4, 0.5);
-  group.add(label);
-  scene.add(group);
-  return { group, crystal, crystalMat, glow, glowMat: glow.material as THREE.SpriteMaterial, label };
 }
 
 // The Sun Throne at the east end of the Sunken Court. The Desert King rises in front of it when woken.

@@ -3,7 +3,7 @@ import type { AudioEngine } from '../core/audio';
 import type { Effects } from '../fx/effects';
 import type { World } from '../world/world';
 import type { Player } from './player';
-import { ARENA_LEFT, ARENA_RIGHT, ARENA_GROUND_Y, WORLD_W, clamp } from '../core/types';
+import { WORLD_W } from '../core/types';
 import { getGlowTexture } from '../world/textures';
 
 export type ProjectileKind = 'spore' | 'radial' | 'despair' | 'thorn' | 'wispbolt' | 'shard' | 'glass';
@@ -155,25 +155,21 @@ export class ProjectileSystem {
       const nx = p.x + p.vx * dt;
       const ny = p.y + p.vy * dt;
 
-      // Arena bounds for bouncing orbs
+      // Desperation orbs bounce off solid terrain (and fall back when the fuse ends).
       if (p.kind === 'despair') {
-        const floorY = ARENA_GROUND_Y + p.r;
-        const ceilY = 39.2;
         let bounced = false;
-        if (ny - p.r <= floorY && p.vy < 0) {
-          p.y = floorY + p.r;
+        if (world.solidAtWorld(nx, ny - p.r) && p.vy < 0) {
+          p.y = ny + 0.06;
           p.vy = Math.abs(p.vy) * 0.84 + 0.6;
           p.vx *= 0.96;
           p.bounces--;
           bounced = true;
-          fx.ring(p.x, ARENA_GROUND_Y + 0.1, '#ff8a5c', 0.9, 0.25, 0.5);
-        } else if (ny + p.r >= ceilY && p.vy > 0) {
-          p.y = ceilY - p.r;
+          fx.ring(p.x, ny - p.r, '#ff8a5c', 0.9, 0.25, 0.5);
+        } else if (world.solidAtWorld(nx, ny + p.r) && p.vy > 0) {
+          p.y = ny - 0.06;
           p.vy = -Math.abs(p.vy) * 0.7;
           bounced = true;
         }
-        if (nx - p.r <= ARENA_LEFT + 0.3 && p.vx < 0) { p.vx = Math.abs(p.vx) * 0.86; bounced = true; p.x = ARENA_LEFT + 0.3 + p.r; }
-        else if (nx + p.r >= ARENA_RIGHT - 0.3 && p.vx > 0) { p.vx = -Math.abs(p.vx) * 0.86; bounced = true; p.x = ARENA_RIGHT - 0.3 - p.r; }
         if (!bounced) { p.x = nx; p.y = ny; }
         if (p.bounces <= 0) {
           // Still explodes when the fuse ends; just settles under gravity.

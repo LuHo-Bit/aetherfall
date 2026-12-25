@@ -248,6 +248,49 @@ function makeIronOreTile(): HTMLCanvasElement {
   return canvas;
 }
 
+function makeCopperOreTile(): HTMLCanvasElement {
+  const { canvas, ctx, rng } = tileBase(959, ['#51433f', '#5c4b45', '#453936'], 16);
+  ctx.fillStyle = 'rgba(28, 22, 22, 0.22)';
+  ctx.fillRect(0, 0, 64, 64);
+  // Thin copper seams through the rock.
+  ctx.strokeStyle = 'rgba(214, 128, 74, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(8, 22);
+  ctx.lineTo(20, 27);
+  ctx.lineTo(27, 38);
+  ctx.lineTo(40, 42);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(36, 14);
+  ctx.lineTo(45, 20);
+  ctx.lineTo(54, 18);
+  ctx.stroke();
+  const clusters = [
+    { x: 11, y: 12, n: 5 },
+    { x: 34, y: 24, n: 6 },
+    { x: 17, y: 40, n: 5 },
+    { x: 44, y: 46, n: 4 },
+  ];
+  for (const c of clusters) {
+    for (let i = 0; i < c.n; i++) {
+      const px = c.x + Math.floor(rng() * 11);
+      const py = c.y + Math.floor(rng() * 10);
+      const s = 3 + Math.floor(rng() * 4);
+      ctx.fillStyle = '#6e3a24';
+      ctx.fillRect(px, py + s, s + 2, 2);
+      ctx.fillStyle = '#c9753c';
+      ctx.fillRect(px, py, s + 2, s);
+      ctx.fillStyle = '#f2a565';
+      ctx.fillRect(px + 1, py + 1, Math.max(2, s - 2), 2);
+      ctx.fillStyle = '#ffd9b0';
+      ctx.fillRect(px + 1, py + 1, 2, 2);
+    }
+  }
+  finishTile(ctx);
+  return canvas;
+}
+
 function makeGearOreTile(): HTMLCanvasElement {
   const { canvas, ctx, rng } = tileBase(606, ['#4a463f', '#575047', '#3b3834', '#61574b'], 22);
   ctx.fillStyle = 'rgba(24, 22, 21, 0.35)';
@@ -1103,6 +1146,7 @@ export function getTileTextureSet(bloom: boolean): TileTextureSet {
       [Tile.Grass]: toTex(makeGrassTile(bloom)),
       [Tile.Stone]: toTex(makeStoneTile()),
       [Tile.Deepstone]: toTex(makeDeepstoneTile()),
+      [Tile.CopperOre]: toTex(makeCopperOreTile()),
       [Tile.IronOre]: toTex(makeIronOreTile()),
       [Tile.AstralOre]: toTex(makeAstralOreTile()),
       [Tile.GearOre]: toTex(makeGearOreTile()),
@@ -1194,6 +1238,54 @@ export function getStarTexture(): THREE.CanvasTexture {
   ctx.fill();
   starTex = texFromCanvas(canvas, { mipmaps: false });
   return starTex;
+}
+
+// Five crack stages drawn on the block under the pickaxe. Stage 0 is a small chip, stage 4 is nearly broken.
+let crackTexs: THREE.CanvasTexture[] | null = null;
+export function getCrackTextures(): THREE.CanvasTexture[] {
+  if (crackTexs) return crackTexs;
+  const rng = mulberry32(9127);
+  const out: THREE.CanvasTexture[] = [];
+  for (let stage = 0; stage < 5; stage++) {
+    const { canvas, ctx } = makeCanvas(64, 64);
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.strokeStyle = `rgba(10,7,12,${0.75 + stage * 0.05})`;
+    ctx.lineCap = 'round';
+    const arms = 4 + stage * 2;
+    for (let a = 0; a < arms; a++) {
+      const ang = (a / arms) * Math.PI * 2 + rng() * 0.7;
+      let x = 32 + (rng() - 0.5) * 5;
+      let y = 32 + (rng() - 0.5) * 5;
+      let dir = ang;
+      const len = 9 + stage * 5 + rng() * 4;
+      const steps = 3 + stage;
+      ctx.lineWidth = 1.8 + stage * 0.9;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let s = 0; s < steps; s++) {
+        dir += (rng() - 0.5) * 0.7;
+        const d = len / steps;
+        x += Math.cos(dir) * d;
+        y += Math.sin(dir) * d;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      // A short twig off the middle of the arm makes the break look less like a spider.
+      if (stage > 0) {
+        ctx.lineWidth = 1.2 + stage * 0.4;
+        const bx = 32 + Math.cos(ang) * len * 0.55;
+        const by = 32 + Math.sin(ang) * len * 0.55;
+        const tw = ang + (rng() < 0.5 ? 0.9 : -0.9);
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(tw) * (3 + stage * 1.5), by + Math.sin(tw) * (3 + stage * 1.5));
+        ctx.stroke();
+      }
+    }
+    out.push(texFromCanvas(canvas, { nearest: true }));
+  }
+  crackTexs = out;
+  return out;
 }
 
 let softTex: THREE.CanvasTexture | null = null;

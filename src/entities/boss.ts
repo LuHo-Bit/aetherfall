@@ -5,8 +5,7 @@ import type { World } from '../world/world';
 import type { Player } from './player';
 import type { ProjectileSystem } from './projectiles';
 import {
-  BOSS_MAX_HP, ALTAR_X, ARENA_LEFT, ARENA_RIGHT, ARENA_GROUND_Y,
-  clamp, lerp, damp, easeOutCubic,
+  BOSS_MAX_HP, WORLD_W, WORLD_H, clamp, lerp, damp, easeOutCubic, rowTopY, yToRow,
 } from '../core/types';
 import { makeGlowSprite } from '../world/textures';
 import { makeCoreTexture, makeOverlayTexture } from './bossTextures';
@@ -41,8 +40,12 @@ const CYCLES: Record<number, AttackName[]> = {
 
 const PHASE_COLORS = ['#7ff7ff', '#9dffd0', '#ff6ee7'];
 const DORMANT_COLOR = '#3f7f88';
-const HOVER_Y = ARENA_GROUND_Y + 7.15;
-const PILLAR_TOP = ARENA_GROUND_Y + 10.2;
+// The Warden hovers this far above the ground under it and its root pillar rises this far.
+const HOVER_OFFSET = 7.15;
+const PILLAR_TOP_OFFSET = 10.2;
+// The Warden can be summoned anywhere in the world, so its only limits are the world edges.
+const BOUND_LEFT = 3;
+const BOUND_RIGHT = WORLD_W - 3;
 
 export const PHASE_LABELS: Record<number, string> = {
   1: 'PHASE I — THE AWAKENING',
@@ -56,20 +59,24 @@ export class Boss {
   hp = BOSS_MAX_HP;
   readonly maxHp = BOSS_MAX_HP;
   phase = 1;
-  x = ALTAR_X;
-  y = HOVER_Y + 0.25;
+  x = 0;
+  y = 0;
   stateTime = 0;
   currentAttack: AttackName | null = null;
 
   private hooks: BossHooks | null = null;
+  private summonX = 0;
+  // Ground height under the Warden; follows the player's ground after it is summoned.
+  private groundY = 105;
+  private slamGroundY = 105;
   private cyclePos = 0;
   private activeDur = 1;
   private fired = 0;
   private attackFired = false;
   private dashHit = false;
   private dashDir: 1 | -1 = 1;
-  private laneY = HOVER_Y;
-  private slamX = ALTAR_X;
+  private laneY = 0;
+  private slamX = 0;
   private aimAngle = 0;
   private beamAngle = 0;
   private laserLocked = false;
@@ -406,6 +413,11 @@ export class Boss {
 
   hpRatio(): number { return this.hp / this.maxHp; }
 
+  // True while the Warden waits, unsummoned: no body and no hazards are drawn.
+  isDormant(): boolean { return this.state === 'dormant'; }
+
+  private get hoverY(): number { return this.groundY + HOVER_OFFSET; }
+
   resetDormant(): void {
     this.state = 'dormant';
     this.hp = this.maxHp;
@@ -413,9 +425,10 @@ export class Boss {
     this.stateTime = 0;
     this.currentAttack = null;
     this.cyclePos = 0;
-    this.x = ALTAR_X;
-    this.y = HOVER_Y + 0.25;
-    this.group.visible = true;
+    this.x = 0;
+    this.y = 0;
+    this.summonX = 0;
+    this.group.visible = false;
     this.group.scale.setScalar(1);
     this.group.rotation.set(0, 0, 0);
     this.flashTimer = 0;
@@ -431,7 +444,8 @@ export class Boss {
     this.clearHazards();
   }
 
-  startFight(hooks: BossHooks): void {
+  // Summons the Warden at (x, groundY): the player can use the Awakening item anywhere.
+  startFight(hooks: BossHooks, x: number, groundY: number): void {
     if (this.state !== 'dormant') return;
     this.hooks = hooks;
     this.hp = this.maxHp;
@@ -441,13 +455,29 @@ export class Boss {
     this.state = 'intro';
     this.stateTime = 0;
     this.flashTimer = 0;
-    this.x = ALTAR_X;
-    this.y = HOVER_Y + 0.25;
+    this.summonX = clamp(x, BOUND_LEFT, BOUND_RIGHT);
+    this.x = this.summonX;
+    this.groundY = groundY;
+    this.slamX = this.summonX;
+    this.slamGroundY = groundY;
+    this.laneY = this.groundY + HOVER_OFFSET;
+    this.y = this.hoverY + 0.25;
+    this.group.position.set(this.x, this.y, 0.78);
     this.group.visible = true;
     this.group.scale.setScalar(1);
     this.applyPhase(1);
     this.clearHazards();
     hooks.onIntroStart();
+  }
+
+  // Top of the first solid floor below the player, used to keep the Warden at the player's ground level.
+  private groundUnder(world: World, x: number, y: number): number {
+    const col = Math.floor(clamp(x, 1, WORLD_W - 2));
+    const startRow = Math.max(0, yToRow(y + 1.0));
+    for (let row = startRow; row < Math.min(WORLD_H, startRow + 40); row++) {
+      if (world.isSolid(col, row) || world.isPlatform(col, row)) return rowTopY(row);
+    }
+    return y - 1.35;
   }
 
   // ---------- Damage ----------
@@ -559,10 +589,11 @@ export class Boss {
     this.dashHit = false;
     this.laserLocked = false;
     if (name === 'slam') {
-      this.slamX = clamp(player.x, ARENA_LEFT + 2.0, ARENA_RIGHT - 2.0);
+      this.slamX = clamp(player.x, BOUND_LEFT + 2.0, BOUND_RIGHT - 2.0);
+      this.slamGroundY = this.groundY;
     } else if (name === 'dash') {
       let dir: 1 | -1 = player.x >= this.x ? 1 : -1;
-      if (this.x + dir * 5 > ARENA_RIGHT - 2.5 || this.x + dir * 5 < ARENA_LEFT + 2.5) dir = dir === 1 ? -1 : 1;
+      if (this.x + dir * 5 > BOUND_RIGHT - 2.5 || this.x + dir * 5 < BOUND_LEFT + 2.5) dir = dir === 1 ? -1 : 1;
       this.dashDir = dir;
       this.laneY = this.y;
     } else if (name === 'laser') {
@@ -580,7 +611,7 @@ export class Boss {
     this.activeDur = ATTACKS[name].active;
     const hooks = this.hooks;
     if (name === 'summon') {
-      hooks?.spawnDrones(clamp(this.x, 76, 103), this.y + 0.5, 2);
+      hooks?.spawnDrones(clamp(this.x, BOUND_LEFT, BOUND_RIGHT), this.y + 0.5, 2);
       this.attackFired = true;
       this.audio.sfx('teleport');
       this.fx.ring(this.x, this.y, '#9dffb0', 2.8, 0.4, 0.8);
@@ -623,7 +654,7 @@ export class Boss {
     const name = this.currentAttack!;
     const hooks = this.hooks;
     if (!hooks) return;
-    const ground = ARENA_GROUND_Y;
+    const ground = this.groundY;
     if (name === 'spore') {
       const thresholds = [0, 0.2, 0.4];
       while (this.fired < 3 && this.stateTime >= thresholds[this.fired]) {
@@ -650,7 +681,7 @@ export class Boss {
         hooks.shake(0.12);
       }
     } else if (name === 'dash') {
-      this.x = clamp(this.x + this.dashDir * 26 * dt, ARENA_LEFT + 2.2, ARENA_RIGHT - 2.2);
+      this.x = clamp(this.x + this.dashDir * 26 * dt, BOUND_LEFT + 2.2, BOUND_RIGHT - 2.2);
       this.fx.trail(this.x - this.dashDir * 1.2, this.y + (Math.random() - 0.5) * 1.5, '#9dffd0', 0.34, 0.35);
       this.fx.trail(this.x - this.dashDir * 1.6, this.y + (Math.random() - 0.5) * 1.2, '#ff6b7a', 0.22, 0.3);
       if (!this.dashHit && !player.dead) {
@@ -666,12 +697,13 @@ export class Boss {
           }
         }
       }
-      const atEdge = this.dashDir > 0 ? this.x >= ARENA_RIGHT - 2.25 : this.x <= ARENA_LEFT + 2.25;
+      const atEdge = this.dashDir > 0 ? this.x >= BOUND_RIGHT - 2.25 : this.x <= BOUND_LEFT + 2.25;
       if (atEdge) this.endActive();
     } else if (name === 'slam') {
+      const slamGround = this.slamGroundY;
       if (!this.attackFired && this.stateTime >= 0.06) {
         this.attackFired = true;
-        const hit = Math.abs(player.centerX - this.slamX) < 1.7 && player.y < ground + 2.0;
+        const hit = Math.abs(player.centerX - this.slamX) < 1.7 && player.y < slamGround + 2.0;
         if (hit && !player.dead) {
           const res = player.takeDamage(18, this.slamX);
           if (res === 'dodged') {
@@ -681,12 +713,12 @@ export class Boss {
         }
         this.audio.sfx('slam');
         hooks.shake(0.55);
-        this.fx.ring(this.slamX, ground + 0.15, '#ffb35c', 3.7, 0.5, 0.9);
-        this.fx.ring(this.slamX, ground + 0.2, '#c8ff8a', 2.4, 0.4, 0.7);
-        this.fx.burst(this.slamX, ground + 0.2, { count: 26, colors: ['#ffb35c', '#6b4a35', '#c8ff8a', '#ffffff'], speed: 8, life: 0.65, size: 0.22, angle: Math.PI / 2, spread: 2.5, gravity: 14 });
+        this.fx.ring(this.slamX, slamGround + 0.15, '#ffb35c', 3.7, 0.5, 0.9);
+        this.fx.ring(this.slamX, slamGround + 0.2, '#c8ff8a', 2.4, 0.4, 0.7);
+        this.fx.burst(this.slamX, slamGround + 0.2, { count: 26, colors: ['#ffb35c', '#6b4a35', '#c8ff8a', '#ffffff'], speed: 8, life: 0.65, size: 0.22, angle: Math.PI / 2, spread: 2.5, gravity: 14 });
       }
       if (this.attackFired && Math.random() < dt * 26) {
-        this.fx.burst(this.slamX + (Math.random() - 0.5) * 2.6, ground + 0.15, { count: 1, colors: ['#c8ff8a', '#ffb35c'], speed: 2.5, life: 0.5, size: 0.18, angle: Math.PI / 2, spread: 1.6, gravity: 6 });
+        this.fx.burst(this.slamX + (Math.random() - 0.5) * 2.6, slamGround + 0.15, { count: 1, colors: ['#c8ff8a', '#ffb35c'], speed: 2.5, life: 0.5, size: 0.18, angle: Math.PI / 2, spread: 1.6, gravity: 6 });
       }
     } else if (name === 'laser') {
       const t = clamp(this.stateTime / this.activeDur, 0, 1);
@@ -733,9 +765,15 @@ export class Boss {
 
   // ---------- Update ----------
 
-  update(dt: number, time: number, player: Player, _world: World, hooks: BossHooks): void {
+  update(dt: number, time: number, player: Player, world: World, hooks: BossHooks): void {
     this.time = time;
     this.hooks = hooks;
+    if (this.state === 'dormant') {
+      // Not summoned: the Warden is fully hidden.
+      this.group.visible = false;
+      this.clearHazards();
+      return;
+    }
     if (this.state === 'dead') {
       this.stateTime += dt;
       this.updateDead(dt);
@@ -743,15 +781,14 @@ export class Boss {
     }
     if (this.flashTimer > 0) this.flashTimer = Math.max(0, this.flashTimer - dt);
     this.stateTime += dt;
+    // Follow the ground under the player so the fight works on any terrain.
+    const playerGround = this.groundUnder(world, player.x, player.y);
+    this.groundY = damp(this.groundY, clamp(playerGround, 2, WORLD_H - 4), 2.2, dt);
     const sm = this.phaseSpeed;
     switch (this.state) {
-      case 'dormant':
-        this.x = damp(this.x, ALTAR_X, 1.5, dt);
-        this.y = damp(this.y, HOVER_Y + 0.25 + Math.sin(time * 1.1) * 0.28, 1.6, dt);
-        break;
       case 'intro':
-        this.x = damp(this.x, ALTAR_X + Math.sin(time * 0.7) * 0.8, 1.4, dt);
-        this.y = damp(this.y, HOVER_Y + 0.55 + Math.sin(time * 2.2) * 0.2, 2.2, dt);
+        this.x = damp(this.x, this.summonX + Math.sin(time * 0.7) * 0.8, 1.4, dt);
+        this.y = damp(this.y, this.hoverY + 0.55 + Math.sin(time * 2.2) * 0.2, 2.2, dt);
         if (this.stateTime >= 1.8) { this.state = 'idle'; this.stateTime = 0; }
         break;
       case 'idle': {
@@ -774,8 +811,8 @@ export class Boss {
         break;
       }
       case 'transition':
-        this.x = damp(this.x, 88.5, 2.4, dt);
-        this.y = damp(this.y, HOVER_Y + 0.35 + Math.sin(time * 2.3) * 0.25, 2.2, dt);
+        this.x = damp(this.x, clamp(player.x, BOUND_LEFT, BOUND_RIGHT), 2.4, dt);
+        this.y = damp(this.y, this.hoverY + 0.35 + Math.sin(time * 2.3) * 0.25, 2.2, dt);
         if (Math.random() < dt * 20) {
           const a = Math.random() * Math.PI * 2;
           this.fx.burst(this.x + Math.cos(a) * 1.6, this.y + Math.sin(a) * 1.6, { count: 2, colors: [PHASE_COLORS[this.phase - 1], '#ffffff'], speed: 3.5, life: 0.55, size: 0.22 });
@@ -792,11 +829,11 @@ export class Boss {
   }
 
   private hoverIdle(dt: number, time: number, player: Player, speedMult: number): void {
-    const targetX = clamp(player.x, 75, 105);
+    const targetX = clamp(player.x, BOUND_LEFT, BOUND_RIGHT);
     const maxStep = 2.1 * speedMult * dt;
     if (Math.abs(targetX - this.x) <= maxStep) this.x = targetX;
     else this.x += Math.sign(targetX - this.x) * maxStep;
-    this.y = damp(this.y, HOVER_Y + Math.sin(time * 1.5) * 0.32, 2.6, dt);
+    this.y = damp(this.y, this.hoverY + Math.sin(time * 1.5) * 0.32, 2.6, dt);
   }
 
   private updateHazardVisuals(time: number): void {
@@ -806,22 +843,23 @@ export class Boss {
     this.sightGroup.visible = false;
     this.beamGroup.visible = false;
     const name = this.currentAttack;
-    const ground = ARENA_GROUND_Y;
+    const ground = this.groundY;
     if (this.state === 'telegraph' && name) {
       const pulse = 0.5 + 0.5 * Math.sin(time * 21);
       const ch = this.charge;
       if (name === 'slam') {
+        const sg = this.slamGroundY;
         this.slamWarnGroup.visible = true;
-        this.slamColumn.position.set(this.slamX, ground, 1.45);
+        this.slamColumn.position.set(this.slamX, sg, 1.45);
         this.slamColumn.scale.set(0.1 + ch * 0.1, 11.5, 1);
         this.slamColumnMat.opacity = 0.36 + pulse * 0.5;
-        this.slamZone.position.set(this.slamX, ground + 0.13, 1.5);
-        this.slamGlow.position.set(this.slamX, ground + 0.26, 1.32);
+        this.slamZone.position.set(this.slamX, sg + 0.13, 1.5);
+        this.slamGlow.position.set(this.slamX, sg + 0.26, 1.32);
         this.slamZoneMat.opacity = 0.42 + pulse * 0.48;
         this.slamGlowMat.opacity = 0.14 + pulse * 0.16 + ch * 0.1;
       } else if (name === 'dash') {
         this.dashWarnGroup.visible = true;
-        const boundary = this.dashDir > 0 ? ARENA_RIGHT - 0.4 : ARENA_LEFT + 0.4;
+        const boundary = this.dashDir > 0 ? BOUND_RIGHT - 0.4 : BOUND_LEFT + 0.4;
         const length = Math.max(1, Math.abs(boundary - this.x));
         const mid = (this.x + boundary) / 2;
         this.dashLane.scale.set(length, 2.0, 1);
@@ -845,8 +883,9 @@ export class Boss {
         this.rootPillarGroup.visible = true;
         const p = clamp(this.stateTime / 0.08, 0, 1);
         const retract = 1 - clamp((this.stateTime - 0.38) / 0.17, 0, 1);
-        const len = (PILLAR_TOP - ground - 0.02) * easeOutCubic(p) * retract;
-        this.rootPillarGroup.position.set(this.slamX, PILLAR_TOP, 1.36);
+        const pillarTop = this.slamGroundY + PILLAR_TOP_OFFSET;
+        const len = (pillarTop - this.slamGroundY - 0.02) * easeOutCubic(p) * retract;
+        this.rootPillarGroup.position.set(this.slamX, pillarTop, 1.36);
         this.rootPillarGroup.scale.set(1, Math.max(0.01, len), 1);
       } else if (name === 'laser') {
         this.beamGroup.visible = true;

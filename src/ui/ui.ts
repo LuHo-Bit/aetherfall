@@ -1,7 +1,7 @@
 import type { Game } from '../game';
 import {
   HOTBAR_SIZE, WORLD_W, WORLD_H, Tile,
-  formatNumber, clamp, hotbarKeyLabel, type InvKey, type InvStack, type RelicId,
+  formatNumber, clamp, hotbarKeyLabel, type InvKey, type InvStack, type PickaxeId, type RefineTarget, type RelicId, type WeaponClass, type WeaponId,
 } from '../core/types';
 import { PHASE_LABELS as KING_PHASE_LABELS } from '../entities/desertKing';
 import {
@@ -20,7 +20,8 @@ import {
   MapRenderer, MINIMAP_ZOOM_LEVELS, MINIMAP_ZOOM_LABELS, MAP_MAX_ZOOM,
   fitWorldZoom, locationLabel, playerMapPos, type MapView,
 } from './map';
-import { invKeyDef } from '../systems/storage';
+import { invKeyDef, isPickaxeKey } from '../systems/storage';
+import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, isPickaxeId } from '../systems/tools';
 import type { SlotKind } from '../systems/inventory';
 
 export interface VictoryData {
@@ -58,7 +59,7 @@ const HELP_HTML = `
         <div class="help-row"><span>Aether Dash (i-frames)</span><span class="keys"><span class="key">Shift</span></span></div>
         <div class="help-row"><span>Use held item / attack</span><span class="keys"><span class="key">LMB</span></span></div>
         <div class="help-row"><span>Place block / platform</span><span class="keys"><span class="key">RMB</span></span></div>
-        <div class="help-row"><span>Swap pickaxe / sword</span><span class="keys"><span class="key">Q</span></span></div>
+        <div class="help-row"><span>Swap sword / pickaxe</span><span class="keys"><span class="key">Q</span></span></div>
         <div class="help-row"><span>Pick a hotbar slot</span><span class="keys"><span class="key">1</span>–<span class="key">9</span><span class="key">0</span><span>or wheel</span></span></div>
         <div class="help-row"><span>Open inventory</span><span class="keys"><span class="key">I</span><span>or</span><span class="key">Tab</span></span></div>
         <div class="help-row"><span>Move items in the inventory</span><span class="keys"><span>Click</span><span>·</span><span>Right-click</span><span>·</span><span>Shift-click</span></span></div>
@@ -69,9 +70,9 @@ const HELP_HTML = `
       </div>
       <div class="help-section">
         <h4>The Loop</h4>
-        <p><b>1. Gear up.</b> Mine ore, fell whole trees by breaking any log or leaf block, and collect the five golden <b>Gear Nodes</b> in the wilds. Each gives two Ancient Gears.</p>
+        <p><b>1. Gear up.</b> Mine copper, iron and astral ore, fell whole trees by breaking any log or leaf block, and collect the golden <b>Gear Nodes</b> in the wilds. Each Gear Node gives two Ancient Gears.</p>
         <p><b>2. Forge.</b> Press <b>B</b> anywhere to open the Sanctuary Forge. Refine gear from +0 to +9: +1→+5 are safe, +6→+9 can downgrade to +5, and +9 awakens the item. Elara can rewrite weapon affixes with orbs.</p>
-        <p><b>3. Awaken the Warden.</b> Forge <b>Warden's Awakening</b> (10 gears, 50 wood, 1 Fallen Star) and offer it at the eastern altar.</p>
+        <p><b>3. Awaken the Warden.</b> Forge <b>Warden's Awakening</b> (10 gears, 50 wood, 1 Fallen Star), put it on the hotbar, select it and press <b>LMB</b> anywhere in the world to summon the Overgrown Warden.</p>
         <p><b>4. Read the fight.</b> Every attack is telegraphed: red pillar = Root Slam, red lane = dash, red sightline = laser lock. <b>Shift-dash through bullets and beams</b> — you are invulnerable for 0.24s. Hit the glowing eye for double damage.</p>
         <p><b>5. The Bloom.</b> Victory reshapes the Verdant Expanse and grants the Overgrown Thrusters (double jump). Bloomlings now drop Refinement Stones for the optional +9 chase. The World Thread card then points to the Deepstone Golem, the outer-biome relics and the Desert King.</p>
         <p><b>6. The Desert King.</b> Forge all four outer-biome relics, then wake the King at the <b>Sun Throne</b> in the Sunken Court of Scorched Sands (press <b>E</b>). Jump to strike the <b>sun disc</b> on his chest for double damage. Victory brings <b>the Glassification</b>: the desert sand turns to living glass, Prismatic Shards rise from the dunes, and glass-touched creatures answer sword hits with a glass shard. Mine the Living Glass and Prismatic Shards to forge the <b>Prismatic Crown</b> at the Forge, a relic that halves glass shard damage.</p>
@@ -83,11 +84,12 @@ const HELP_HTML = `
           <li>Meals and elixirs are used from the hotbar with <b>LMB</b>. Active buffs show under your health bar with their timers.</li>
           <li>When your inventory is full (pack and hotbar), pickups stay in the world and a warning appears. Store items in a chest or upgrade your pack.</li>
           <li>Right-click places the chosen block. Wooden platforms are one-way: jump up through them, hold <b>S + Space</b> to drop.</li>
-          <li><b>Caves under the valley:</b> a glowing cave mouth in the western wilds drops into the Valley Caverns. Climb the zig-zag ledges inside the mouth (or build steps) to get back out. Inside are cave patches of Glowherb and Ember Cap, extra Astral Ore, three treasure chests (press <b>E</b>) and the Deepstone Golem.</li>
+          <li><b>Caves under the valley:</b> a glowing cave mouth in the western wilds drops into the Valley Caverns. Climb the zig-zag ledges inside the mouth (or build steps) to get back out. Inside are cave patches of Glowherb and Ember Cap, extra Astral Ore, three treasure chests and the Deepstone Golem. Press <b>E</b> at a chest to open it and take the items inside; when a chest is empty, break it with your pickaxe to keep it as a Storage Chest.</li>
+          <li><b>Pickaxe tiers:</b> you start with a <b>Copper Pickaxe</b>. Mine <b>Copper Ore</b> in the hills east of camp and forge better pickaxes at the <b>Crafting Table</b>: Copper → Iron → Astral → Star Metal → Ignis. Each tier mines faster and breaks harder blocks: Iron breaks Deepstone, Obsidian and Corestone; Astral breaks Star Metal and Abyssal Ore; Star Metal breaks Ignis Ore; Ignis breaks Demon Brick. Every pickaxe you forge stays in your inventory and keeps its own +0→+9 refinement. Refinement adds break speed only, never break power. Hold LMB on a block until the cracks fill; harder blocks take longer.</li>
           <li><b>Five surface biomes:</b> head east from the Verdant Expanse into the <b>Scorched Sands</b>, <b>Frostbound Peaks</b>, <b>Fungal Mire</b> and <b>Astral Scar</b>. Each has its own blocks, ore (Fire Ore, Frost Ore, Jungle Ore, Corruption Shards) and biome-coloured creatures that drop bonus materials. Ice is slick; mire ponds and deep cavern lakes float you at the surface (hold jump to swim up, hold <b>S</b> to dive, and press jump at the surface to leap out). The biome ores forge permanent relics at the Forge. Defeating the <b>Desert King</b> turns the Scorched Sands to living glass.</li>
           <li><b>Weather:</b> the outer biomes raise hazards on the surface: Glass Storm, Blizzard (shoves you sideways), Toxic Spores and Gravity Wells. Storms and spores do no harm under a solid roof — dig into a hill, stand under a floating rock, or build cover.</li>
           <li><b>Strata:</b> every biome has five layers: the <b>Zenith</b> sky islands, the Surface, the Underground, the <b>Caverns</b> (rows 58-91: lakes, Abyssal Ore and hidden vaults) and the <b>Core</b> (magma pools, Ignis Ore and five Demon Brick halls).</li>
-          <li><b>Sky Gates:</b> each biome has one Sky Gate on the surface; press <b>E</b> to rise to its island in the Zenith (low gravity, Star Metal, and a treasure chest on two islands). Stand on the Descent Rune and press <b>E</b> to come back down.</li>
+          <li><b>Sky Gates:</b> each biome has one Sky Gate on the surface; press <b>E</b> to rise to its island in the Zenith (low gravity, Star Metal, and a treasure chest on two islands that you can loot and then take). Stand on the Descent Rune and press <b>E</b> to come back down.</li>
           <li><b>Forge Relics:</b> Forge → Crafting has eight permanent relics made from the new ores, Living Glass and Prismatic Shards. <b>Cinder Band</b> (Fire Ore): Glass Storms and magma deal half damage, +8% sword damage. <b>Rimeglass Charm</b> (Frost Ore): ice never slips and Blizzards shove 70% less. <b>Sporeward Crown</b> (Jungle Ore): Toxic Spores do no harm, +10 max HP and +1 HP/s regeneration. <b>Voidpulse Lens</b> (Corruption Shards): Gravity Wells pull 70% less, +8% crit. <b>Star-Forged Signet</b> (Star Metal): +12% sword damage, +10% crit. <b>Abyssal Lodestone</b> (Abyssal Ore): +25% mining speed and +1 ore from every ore or shard block. <b>Emberheart</b> (Ignis Ore): +25% sword damage, +30 max HP and +10% move speed. <b>Prismatic Crown</b> (Living Glass and Prismatic Shards from the Glassified desert): +20% sword damage, +12% crit, +25 max HP, and living glass shards deal half damage to you. A relic is always active and takes no slot.</li>
           <li><b>Magma:</b> magma in the Core is thick — you move and sink slowly in it, and it burns for 10 damage (5 with the Cinder Band). Holding jump claws slowly upward; press jump again for a heavy leap (a little over one tile above the surface). Magma cannot be mined: bridge it with Dirt, or dig or build your way out of a Core vault.</li>
           <li>Death is forgiving: respawn at camp and recover your dropped gold and orbs from a tombstone where you fell. If you die again first, that pile is lost.</li>
@@ -97,11 +99,11 @@ const HELP_HTML = `
       <div class="help-section">
         <h4>Provisions &amp; Pack</h4>
         <ul>
-          <li><b>Inventory:</b> press <b>I</b> or <b>Tab</b> to open the Terraria-style inventory: 10 hotbar slots plus a pack of 20 slots, upgraded to 30 with a <b>Leather Satchel</b> and 50 with an <b>Aether-Weave Backpack</b> (Forge → Provisions). Every material, meal, chest and both tools live in real slots; a stack holds up to 99 items and each tool uses one slot.</li>
+          <li><b>Inventory:</b> press <b>I</b> or <b>Tab</b> to open the Terraria-style inventory: 10 hotbar slots plus a pack of 20 slots, upgraded to 30 with a <b>Leather Satchel</b> and 50 with an <b>Aether-Weave Backpack</b> (Forge → Provisions). Every material, meal, chest and pickaxe lives in real slots; a stack holds up to 99 items and each tool uses one slot.</li>
           <li><b>Moving items:</b> <b>left-click</b> picks up a stack, then click a slot to place, swap or merge it; <b>right-click</b> picks up half or places one item. With a chest open, <b>Shift-click</b> quick-moves a stack. <b>Sort Pack</b> merges and sorts the pack; the hotbar stays as you arranged it. Closing the inventory returns a carried stack safely. Gold, stones and orbs sit in your wallet and never take slots.</li>
           <li><b>Hotbar:</b> all 10 positions are always visible; keys <b>1</b>–<b>9</b> and <b>0</b> or the mouse wheel select them. Put a stack in a hotbar slot to use it (right-click places blocks, <b>LMB</b> uses meals and tools). Pickups fill the pack from the bottom-right, then use empty hotbar slots.</li>
-          <li><b>Storage Chests:</b> craft a Storage Chest, put it on the hotbar, select it and right-click to place it, then press <b>E</b> to open 24 slots. Click or Shift-click to move stacks; Sort Chest, Deposit All and Take All tidy up. Breaking a chest returns its contents.</li>
-          <li><b>Map &amp; minimap:</b> the player-centred minimap stays at the bottom-right (also on small screens); click it or press <b>N</b> (or the map icon) to open the World Map. Drag to pan, wheel or +/− to zoom, Center on Me and Fit World recentre it, and hover for biome, stratum, column and row. Markers show you, the Sanctuary, altars, Sky Gates, bosses, gear nodes and unopened treasure once their area is revealed. The map stays black where you have not been; it fills in as you explore and your discoveries are saved.</li>
+          <li><b>Storage Chests:</b> craft a Storage Chest, put it on the hotbar, select it and right-click to place it, then press <b>E</b> to open 24 slots. Click or Shift-click to move stacks; Sort Chest, Deposit All and Take All tidy up. Breaking a chest returns its contents. <b>Treasure chests</b> found on the map (caves, sky islands, cavern vaults and Core halls) open the same 24-slot chest: gold, stones and orbs go to your wallet on the first open, and the items stay inside for you to take out. When a treasure chest is empty, break it with your pickaxe to collect it as a Storage Chest.</li>
+          <li><b>Map &amp; minimap:</b> the player-centred minimap stays at the bottom-right (also on small screens); click it or press <b>N</b> (or the map icon) to open the World Map. Drag to pan, wheel or +/− to zoom, Center on Me and Fit World recentre it, and hover for biome, stratum, column and row. Markers show you, the Sanctuary, Sky Gates, summoned bosses, the Sun Throne, gear nodes and treasure chests once their area is revealed. The map stays black where you have not been; it fills in as you explore and your discoveries are saved.</li>
           <li><b>Cooking Pot &amp; Alchemy Table</b> at the sanctuary (or Forge → Provisions): <b>Swiftness Soup</b> (+15% speed, 60s), <b>Hearty Stew</b> (+30 max HP and +1.5 HP/s, 120s), <b>Aegis Flask</b> (absorbs the next hit, then recharges every 30s, 120s), <b>Tesla Elixir</b> (melee hits chain lightning to 3 nearby foes, 60s).</li>
           <li><b>Ingredients:</b> Glowherb and Ember Cap regrow in the wilds and on cave floors under the valley; Aether Dust drops from creatures. Put meals and elixirs on the hotbar, then use them with <b>LMB</b>.</li>
         </ul>
@@ -194,7 +196,7 @@ export class UI {
       'hotbar', 'item-tooltip', 'minimap', 'sigil', 'btn-map', 'btn-help', 'btn-sound', 'btn-menu', 'minimap-zoom',
       'btn-new', 'btn-new-label', 'btn-new-ico', 'btn-continue', 'title-save-meta',
       'seed-input', 'btn-seed-random',
-      'hp-fill', 'hp-text', 'dash-fill', 'dash-label', 'buff-tray', 'region-chip',
+      'hp-fill', 'hp-text', 'mana-row', 'mana-fill', 'mana-text', 'dash-fill', 'dash-label', 'buff-tray', 'region-chip',
       'resource-row', 'quest-step', 'quest-title', 'quest-list', 'quest-footer', 'quest-btn',
       'boss-bar', 'boss-fill', 'boss-phase', 'boss-hp-text', 'boss-name', 'boss-meta', 'toasts',
       'miniboss-bar', 'miniboss-fill', 'miniboss-hp-text',
@@ -428,6 +430,17 @@ export class UI {
     hpFill.parentElement?.classList.toggle('low', p.hp / p.maxHp < 0.3 && !p.dead);
     setText(this.els['hp-text'], `${Math.ceil(p.hp)} / ${p.maxHp}`);
 
+    // Mana bar: visible only while a Magic weapon (Staff or Tome) is equipped.
+    const mana = g.getManaInfo();
+    const manaRow = this.els['mana-row'];
+    const showMana = mana.active;
+    if (manaRow && manaRow.style.display !== (showMana ? '' : 'none')) manaRow.style.display = showMana ? '' : 'none';
+    if (manaRow && showMana) {
+      const manaPct = clamp(mana.mana / Math.max(1, mana.max), 0, 1) * 100;
+      this.els['mana-fill'].style.width = `${manaPct.toFixed(1)}%`;
+      setText(this.els['mana-text'], `${Math.floor(mana.mana)} / ${Math.round(mana.max)} MANA`);
+    }
+
     const dashRatio = p.getDashCooldownRatio();
     this.els['dash-fill'].style.width = `${(dashRatio * 100).toFixed(1)}%`;
     const dashLabel = this.els['dash-label'];
@@ -473,11 +486,11 @@ export class UI {
 
     // Hotbar + tooltip
     const sword = state.sword;
-    const pick = state.pickaxe;
+    const pickSig = PICKAXE_IDS.map((id) => state.pickaxes[id].upgradeLevel).join(',');
     const affixSig = `${sword.affixes.prefix?.id ?? ''}${sword.affixes.prefix?.value ?? ''}${sword.affixes.suffix?.id ?? ''}${sword.affixes.suffix?.value ?? ''}`;
     const hotSig = [
       state.selectedSlot, state.hotbar.map((s) => (s ? `${s.key}:${s.count}` : '-')).join(','),
-      sword.upgradeLevel, pick.upgradeLevel, state.mastery.level, affixSig, state.relics.join(','),
+      sword.id, sword.upgradeLevel, pickSig, g.weaponMastery().level, affixSig, state.relics.join(','),
       g.bossFightActive ? 1 : 0,
     ].join('|');
     if (this.cache.get('hotbar') !== hotSig) {
@@ -606,13 +619,14 @@ export class UI {
       return;
     }
     let html = '';
-    if (stack.key === 'pickaxe') {
-      const pick = state.pickaxe;
+    if (isPickaxeKey(stack.key)) {
+      const pick = state.pickaxes[stack.key];
       const s = computePickaxeStats(pick, state.relics);
-      const mineInterval = s.interval / (1 + sumAffix(state.sword, 'miningPct') / 100);
-      html = `<span class="tip-name">${pick.name}</span><span class="tip-level ${s.isAwakened ? 'awake' : ''}">+${pick.upgradeLevel}${s.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">Power ${s.power} · ${mineInterval.toFixed(2)}s${s.isAwakened ? ' · 2×2 digs, ×2 ore' : ''}</span>`;
+      const mineInterval = breakSeconds(s, 1) / (1 + sumAffix(state.sword, 'miningPct') / 100);
+      const def = PICKAXE_DEFS[stack.key];
+      html = `<span class="tip-name">${pick.name}</span><span class="tip-level ${s.isAwakened ? 'awake' : ''}">+${pick.upgradeLevel}${s.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">Tier ${def.tier} · Power ${s.power} · ${mineInterval.toFixed(2)}s/stone${s.isAwakened ? ' · 2×2 digs, ×2 ore' : ''}</span>`;
     } else if (stack.key === 'sword') {
-      const st = computeSwordStats(state.sword, state.mastery, state.relics);
+      const st = this.game.weaponStats();
       html = `<span class="tip-name">${state.sword.name}</span><span class="tip-level ${st.isAwakened ? 'awake' : ''}">+${state.sword.upgradeLevel}${st.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">DMG ${Math.round(st.damage)} · ${st.displaySpeed.toFixed(2)}s · Crit ${Math.round(st.critChance * 100)}%</span>`;
     } else {
       const meta = slotMeta(state, stack);
@@ -657,7 +671,7 @@ export class UI {
     let tab: WorkshopTab;
 
     if (!flags.wardenDefeated) {
-      if (!state.hasAwakening) {
+      if (r.awakening < 1) {
         const gOk = r.gears >= 10;
         const wOk = r.wood >= 50;
         const sOk = r.fallenStars >= 1;
@@ -678,11 +692,11 @@ export class UI {
         step = stepLabel(2);
         title = 'The Overgrown Warden';
         items = [
-          { text: 'Travel east to the arena and offer the Awakening at the altar', done: false, ready: g.boss.isFightActive() },
+          { text: 'Select Warden\'s Awakening on the hotbar and press LMB anywhere to summon the Warden', done: false, ready: g.boss.isFightActive() },
           { text: 'Optional: refine gear toward +9 and attune affixes', done: swordLvl >= 9, ready: false },
-          { text: 'Set platforms and campfires before the ritual', done: false, ready: false },
+          { text: 'Optional: place campfires and platforms before the fight', done: false, ready: false },
         ];
-        footer = 'The altar lies at the far eastern end of the arena. There are three rows of platforms — use them.';
+        footer = 'The Warden appears where you stand, wherever that is in the world. Use the Awakening from the hotbar with LMB.';
         btn = 'Refine Gear';
         tab = 'refine';
       }
@@ -717,8 +731,8 @@ export class UI {
       btn = 'Open Forge';
       tab = 'craft';
     } else {
-      // The Deepstone Vault chest is opened when its cell no longer holds the treasure tile.
-      const vaultOpen = g.world.getTile(DEEPSTONE_VAULT_CHEST.col, DEEPSTONE_VAULT_CHEST.row) !== Tile.Treasure;
+      // The Deepstone Vault chest counts as opened once its store exists (empty or broken).
+      const vaultOpen = g.treasureOpened(DEEPSTONE_VAULT_CHEST.col, DEEPSTONE_VAULT_CHEST.row);
       if (!flags.caveBossDefeated || !vaultOpen) {
         step = stepLabel(4);
         title = 'The Deepstone Golem';
@@ -785,7 +799,7 @@ export class UI {
           <div>
             <div class="modal-kicker">World Atlas · ${g.getRegionLabel()}</div>
             <h2 class="modal-title">World Map</h2>
-            <div class="modal-sub">Drag to pan and use the wheel or buttons to zoom. Unexplored ground stays black until you travel there. Live markers show you, the Sanctuary, altars, Sky Gates, bosses, unopened treasure, remaining gear nodes and placed chests once their area is revealed.</div>
+            <div class="modal-sub">Drag to pan and use the wheel or buttons to zoom. Unexplored ground stays black until you travel there. Live markers show you, the Sanctuary, Sky Gates, the summoned Warden, the Desert King, the Sun Throne, treasure chests, remaining gear nodes and placed chests once their area is revealed.</div>
           </div>
           <button class="modal-close" type="button" data-action="close-map" aria-label="Close map">${ICONS.close}</button>
         </div>
@@ -854,7 +868,7 @@ export class UI {
 
   private minMapZoom(): number {
     // Always allow the exact Fit World zoom on narrow screens, plus a little room to zoom out further.
-    return Math.max(0.3, fitWorldZoom(this.mapCssW, this.mapCssH) * 0.82);
+    return Math.max(0.05, fitWorldZoom(this.mapCssW, this.mapCssH) * 0.82);
   }
 
   private clampMapView(): void {
@@ -1144,8 +1158,8 @@ export class UI {
     this.helpEl.innerHTML = '';
   }
 
-  openWorkshop(tab: WorkshopTab, item: 'sword' | 'pickaxe' = 'sword'): void {
-    this.view = { tab, item, result: null };
+  openWorkshop(tab: WorkshopTab, item: RefineTarget = 'sword', fromTable = false): void {
+    this.view = { tab, item, result: null, fromTable };
     this.workshopScrollKey = '';
     this.renderWorkshop();
     this.workshopEl.classList.remove('hidden');
@@ -1172,6 +1186,11 @@ export class UI {
     if (this.view.relicResult) {
       this.workshopEl.querySelector<HTMLElement>('.relic-box .result-banner')?.scrollIntoView({ block: 'nearest' });
     }
+    // Table results (weapon or pickaxe forging) show at the top of the table; bring them into view
+    // when the clicked Forge button sits lower down the page.
+    if (this.view.tab === 'table' && this.view.result) {
+      this.workshopEl.querySelector<HTMLElement>('.table-wrap > .result-banner')?.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   private onWorkshopAction(action: string, data: DOMStringMap): void {
@@ -1193,7 +1212,8 @@ export class UI {
         break;
       }
       case 'pick-item': {
-        const item = data.item === 'pickaxe' ? 'pickaxe' : 'sword';
+        const raw = data.item ?? '';
+        const item: RefineTarget = raw === 'sword' ? 'sword' : isPickaxeId(raw) ? raw : 'sword';
         if (item !== this.view.item) {
           this.view.item = item;
           this.view.result = null;
@@ -1253,6 +1273,31 @@ export class UI {
       }
       case 'home-craft': {
         const res = g.craftHome(data.recipe as HomeRecipeId);
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'craft-weapon': {
+        const res = g.craftWeapon(data.weapon as WeaponId);
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'craft-pickaxe': {
+        const res = g.craftPickaxe(data.pickaxe as PickaxeId);
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'skill-class': {
+        this.view.skillClass = data.class as WeaponClass;
+        this.view.result = null;
+        g.audio.sfx('click');
+        this.renderWorkshop();
+        break;
+      }
+      case 'allocate-skill': {
+        const res = g.allocateSkill(data.class as WeaponClass, data.node ?? '');
         if (res) this.view.result = res;
         this.renderWorkshop();
         break;

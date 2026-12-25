@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import {
-  Tile, WORLD_W, WORLD_H, CAMP_SURFACE_ROW, ARENA_SURFACE_ROW, SOLID_TILES, PLATFORM_TILES, BG_TILES,
-  CAVERN_TOP_ROW, CORE_TOP_ROW,
-  ALTAR_X, clamp, lerp, rowTopY, rowCenterY, yToRow, tileKey,
+  Tile, WORLD_W, WORLD_H, VERDANT_W, CAMP_SURFACE_ROW, SOLID_TILES, PLATFORM_TILES, BG_TILES,
+  CAVERN_TOP_ROW, CORE_TOP_ROW, DESERT_ARENA_COL0,
+  clamp, rowTopY, rowCenterY, yToRow, tileKey,
   type ItemKey, type OrbCounts,
 } from '../core/types';
 import {
@@ -21,8 +21,11 @@ import { createChestProp, createTreasureProp } from './props';
 export interface TreasureDef {
   col: number; row: number; gold: number; stones: number; orbs: Partial<OrbCounts>; items: [ItemKey, number][];
 }
-export const CORE_HALLS = [56, 162, 262, 362, 462];
-export const CAVERN_VAULTS: [number, number][] = [[56, 80], [276, 80]];
+export const CORE_HALLS = [56, 430, 800, 1160, 1500, 1860, 2260, 2660, 3060, 3460, 3860, 4260, 4660, 5030];
+export const CAVERN_VAULTS: [number, number][] = [
+  [56, 80], [276, 80], [780, 80], [1280, 80], [1780, 80], [2280, 80],
+  [2780, 80], [3280, 80], [3780, 80], [4280, 80], [4780, 80],
+];
 // The Deepstone Vault chest (vault cols 60-68, floor row 43): the cave mini-boss guards it.
 export const DEEPSTONE_VAULT_CHEST = { col: 68, row: 42 };
 const VERDANT_TREASURE_SPOTS: TreasureDef[] = [
@@ -36,15 +39,24 @@ const SKY_VAULT_LOOT: Record<'desert' | 'snow', Omit<TreasureDef, 'col' | 'row'>
   snow: { gold: 480, stones: 3, orbs: { transmutation: 1, augmentation: 1 }, items: [['starMetal', 3], ['frostOre', 4], ['flask', 1]] },
 };
 const DEEP_TREASURE_SPOTS: TreasureDef[] = [
-  // Hidden cavern vaults
-  { col: 56, row: 79, gold: 760, stones: 4, orbs: { augmentation: 1, exalted: 1 }, items: [['abyssalOre', 5], ['astralOre', 4], ['aetherDust', 3]] },
-  { col: 276, row: 79, gold: 820, stones: 4, orbs: { transmutation: 1, scouring: 1, exalted: 1 }, items: [['abyssalOre', 6], ['frostOre', 4], ['stew', 1]] },
-  // Core halls
-  { col: 56, row: 117, gold: 900, stones: 5, orbs: { exalted: 1, augmentation: 1 }, items: [['ignisOre', 5], ['starMetal', 1], ['abyssalOre', 3]] },
-  { col: 162, row: 117, gold: 1020, stones: 5, orbs: { exalted: 1, augmentation: 1 }, items: [['ignisOre', 5], ['starMetal', 1], ['abyssalOre', 3]] },
-  { col: 262, row: 117, gold: 1140, stones: 5, orbs: { exalted: 1, augmentation: 1 }, items: [['ignisOre', 6], ['starMetal', 1], ['abyssalOre', 4]] },
-  { col: 362, row: 117, gold: 1260, stones: 6, orbs: { exalted: 1, augmentation: 1 }, items: [['ignisOre', 6], ['starMetal', 2], ['abyssalOre', 4]] },
-  { col: 462, row: 117, gold: 1380, stones: 6, orbs: { exalted: 2, augmentation: 1 }, items: [['ignisOre', 7], ['starMetal', 2], ['abyssalOre', 5]] },
+  // Hidden cavern vaults, one in each stretch of the deep caverns.
+  ...CAVERN_VAULTS.map(([col, floorRow], i): TreasureDef => ({
+    col, row: floorRow - 1,
+    gold: 760 + i * 90,
+    stones: 4 + Math.min(2, Math.floor(i / 4)),
+    orbs: i % 2 === 0 ? { augmentation: 1, exalted: 1 } : { transmutation: 1, scouring: 1, exalted: 1 },
+    items: i % 2 === 0
+      ? [['abyssalOre', 5], ['astralOre', 4], ['aetherDust', 3]]
+      : [['abyssalOre', 6], ['frostOre', 4], ['stew', 1]],
+  })),
+  // Core halls, spread across the whole Core.
+  ...CORE_HALLS.map((col, i): TreasureDef => ({
+    col, row: 117,
+    gold: 900 + i * 40,
+    stones: 5 + Math.min(1, Math.floor(i / 6)),
+    orbs: i === CORE_HALLS.length - 1 ? { exalted: 2, augmentation: 1 } : { exalted: 1, augmentation: 1 },
+    items: [['ignisOre', 5 + Math.min(2, Math.floor(i / 5))], ['starMetal', 1 + Math.min(1, Math.floor(i / 6))], ['abyssalOre', 3 + Math.min(2, Math.floor(i / 4))]],
+  })),
 ];
 
 function buildTreasureSpots(layout: MapLayout): TreasureDef[] {
@@ -80,6 +92,9 @@ const LIQUID_BOX = new THREE.BoxGeometry(1.03, 0.8, 0.82);
 // Background-layer tiles (tree trunks and canopies) sit this far behind the foreground tile face,
 // so the player, creatures and foreground blocks always draw in front of them.
 const BG_TILE_Z = -0.86;
+// Tiles render in 64-column chunks; only chunks near the camera are drawn.
+const CHUNK_COLS = 64;
+const CHUNK_COUNT = Math.ceil(WORLD_W / CHUNK_COLS);
 // Slightly darker, cooler tint that reads as a layer behind the playfield.
 const BG_TINT: [number, number, number] = [0.85, 0.88, 0.93];
 
@@ -108,6 +123,11 @@ function getTileMaterial(tile: Tile, bloom: boolean): THREE.MeshStandardMaterial
     mat = new THREE.MeshStandardMaterial({
       map, roughness: 0.65, metalness: 0.35,
       emissive: new THREE.Color('#8a5d24'), emissiveMap: map, emissiveIntensity: 0.55,
+    });
+  } else if (tile === Tile.CopperOre) {
+    mat = new THREE.MeshStandardMaterial({
+      map, roughness: 0.62, metalness: 0.22,
+      emissive: new THREE.Color('#7a3c1c'), emissiveMap: map, emissiveIntensity: 0.3,
     });
   } else if (tile === Tile.Plank) {
     mat = new THREE.MeshStandardMaterial({ map, roughness: 0.85, metalness: 0.05 });
@@ -197,11 +217,17 @@ export type LiquidInfo = { kind: 'water' | 'magma'; surfaceY: number };
 
 export class World {
   readonly group = new THREE.Group();
-  // Background layer (trees): drawn behind the foreground tiles and never collides.
-  private bgRoot = new THREE.Group();
-  private tileRoot = new THREE.Group();
+  // Tiles are drawn in 64-column chunks so only the chunks near the camera are submitted.
+  // Background tiles (trees) sit behind the foreground tiles and never collide.
+  private chunkRoot = new THREE.Group();
+  private propRoot = new THREE.Group();
   private decorRoot = new THREE.Group();
   private bloomRoot = new THREE.Group();
+  private chunks: { group: THREE.Group; bg: THREE.Group; fg: THREE.Group }[] = [];
+  private chunkDirty: boolean[] = [];
+  private chunkVisible: boolean[] = [];
+  private chunksVisible = false;
+  private propsDirty = false;
 
   tiles = new Uint8Array(WORLD_W * WORLD_H);
   diff = new Map<number, Tile>();
@@ -213,7 +239,7 @@ export class World {
   treeCells: number[][] = [];
   readonly gearNodes: { col: number; row: number }[] = [];
   readonly treasureNodes: { col: number; row: number }[] = [];
-  // Fallen Stars: three in the Verdant region (one wilds star and two in the arena airspace) and two in every outer biome.
+  // Fallen Stars: ten on the Verdant surface and ten in every outer biome (from the seeded layout).
   starCols: number[] = [];
   skyGates: SkyGateDef[] = [];
   skyIslands: SkyIsland[] = [];
@@ -232,7 +258,7 @@ export class World {
   constructor(
     scene: THREE.Scene, seed = DEFAULT_MAP_SEED, diff: [number, number][] = [], bloom = false, glass = false,
   ) {
-    this.group.add(this.bgRoot, this.tileRoot, this.decorRoot, this.bloomRoot);
+    this.group.add(this.chunkRoot, this.propRoot, this.decorRoot, this.bloomRoot);
     scene.add(this.group);
     this.reset(seed, diff, bloom, glass);
   }
@@ -352,8 +378,8 @@ export class World {
     }
 
     // ===== Verdant Expanse: the original world, row for row (cols 0-111, rows 0-45) =====
-    // Caves in the forest hills (kept away from the sanctuary and boss arena).
-    for (let col = 30; col <= 68; col++) {
+    // Caves in the forest hills and under the Verdant wilds.
+    for (let col = 30; col < VERDANT_W; col++) {
       const h = this.surfaceRows[col];
       for (let row = h + 5; row < 46; row++) {
         const n = fbm2(col * 0.16 + 3.1, row * 0.22 + 1.7, this.nseed(51), 3);
@@ -378,13 +404,16 @@ export class World {
     carveRoom(55, 59, 43, 4);
     carveRoom(60, 68, 43, 5);
 
-    // Ore veins (kept to cols 2-109 and rows up to 45, as in the original world).
-    for (let col = 2; col < 110; col++) {
+    // Ore veins through the Verdant hills and wilds (rows up to 45, as in the original world).
+    for (let col = 2; col < VERDANT_W - 2; col++) {
       const h = this.surfaceRows[col];
       for (let row = h + 4; row < 46; row++) {
         const idx = tileKey(col, row);
         const t = this.tiles[idx];
         if (t !== Tile.Stone && t !== Tile.Deepstone) continue;
+        // Copper sits in the upper layers (rows up to 30), iron a little deeper, astral below that.
+        const copperN = fbm2(col * 0.34 + 11, row * 0.34 + 4, this.nseed(91), 2);
+        if (row <= 30 && copperN > 0.67) { this.tiles[idx] = Tile.CopperOre; continue; }
         const ironN = fbm2(col * 0.31 + 5, row * 0.31 + 9, this.nseed(101), 2);
         if (row <= 34 && ironN > 0.69) { this.tiles[idx] = Tile.IronOre; continue; }
         const astralN = fbm2(col * 0.28 + 17, row * 0.28 + 2, this.nseed(131), 2);
@@ -398,6 +427,11 @@ export class World {
       this.tiles[tileKey(col, row)] = Tile.GearOre;
       this.gearNodes.push({ col, row });
     }
+    // A visible copper cluster in the first hills east of camp, easy to find on the first dig.
+    for (const [col, off] of [[48, 3], [49, 3], [49, 4], [50, 3], [51, 4], [51, 5], [52, 4]] as [number, number][]) {
+      const row = this.surfaceRows[col] + off;
+      this.tiles[tileKey(col, row)] = Tile.CopperOre;
+    }
     // A visible astral cluster in the central hill, easy to find while digging.
     for (const [col, off] of [[45, 4], [46, 4], [46, 5], [50, 5]] as [number, number][]) {
       const row = this.surfaceRows[col] + off;
@@ -409,16 +443,10 @@ export class World {
     // Shaft ledges are laid after the ore veins so the climb path stays clean Deepstone.
     for (const [col, row] of CAVE_SHAFT_LEDGES) this.tiles[tileKey(col, row)] = Tile.Deepstone;
 
-    // Arena platforms (three staggered rows, 3 tiles apart so each row is jumpable).
+    // Wooden platform helper (the Sunken Court uses it for its staggered fight platforms).
     const addPlatform = (x0: number, x1: number, row: number) => {
       for (let c = x0; c <= x1; c++) this.tiles[tileKey(c, row)] = Tile.Plank;
     };
-    addPlatform(72, 82, 20);
-    addPlatform(91, 106, 20);
-    addPlatform(77, 93, 17);
-    addPlatform(98, 106, 17);
-    addPlatform(72, 88, 14);
-    addPlatform(94, 105, 14);
 
     // Sanctuary campfire (col 14, row 21 sits directly above the ground).
     this.tiles[tileKey(14, CAMP_SURFACE_ROW - 1)] = Tile.Campfire;
@@ -461,13 +489,13 @@ export class World {
           for (let r = h - height; r < h; r++) this.tiles[tileKey(col, r)] = Tile.Obsidian;
         }
       }
-      // The Sunken Court: three rows of platforms for the Desert King fight (same spacing as the Warden arena).
-      addPlatform(146, 157, 20);
-      addPlatform(168, 181, 20);
-      addPlatform(151, 165, 17);
-      addPlatform(172, 180, 17);
-      addPlatform(147, 158, 14);
-      addPlatform(165, 178, 14);
+      // The Sunken Court: three rows of platforms for the Desert King fight (3 tiles apart, so each row is jumpable).
+      addPlatform(DESERT_ARENA_COL0 + 10, DESERT_ARENA_COL0 + 21, 20);
+      addPlatform(DESERT_ARENA_COL0 + 44, DESERT_ARENA_COL0 + 57, 20);
+      addPlatform(DESERT_ARENA_COL0 + 15, DESERT_ARENA_COL0 + 29, 17);
+      addPlatform(DESERT_ARENA_COL0 + 48, DESERT_ARENA_COL0 + 56, 17);
+      addPlatform(DESERT_ARENA_COL0 + 11, DESERT_ARENA_COL0 + 22, 14);
+      addPlatform(DESERT_ARENA_COL0 + 29, DESERT_ARENA_COL0 + 42, 14);
     }
 
     // Frostbound Peaks: Frost Ore veins, frozen machinery and ice spires.
@@ -483,7 +511,7 @@ export class World {
           if (fbm2(col * 0.29 + 41, row * 0.31 + 13, this.nseed(231), 2) > 0.695) this.tiles[idx] = Tile.FrostOre;
         }
       }
-      for (const off of [12, 38, 56, 78, 94]) {
+      for (const off of bo.pillarOffsets) {
         const col = b.c0 + off;
         const h = this.surfaceRows[col];
         for (const [dc, dr] of [[0, 9], [1, 9], [0, 10], [-1, 11], [2, 12]] as [number, number][]) {
@@ -740,10 +768,19 @@ export class World {
   setTile(col: number, row: number, tile: Tile, record = true): void {
     if (!this.isInside(col, row)) return;
     const key = tileKey(col, row);
+    const old = this.tiles[key] as Tile;
     this.tiles[key] = tile;
     if (record) this.diff.set(key, tile);
     if (this.treeTiles.has(key) && tile !== Tile.Log && tile !== Tile.Leaves) {
       this.treeTiles.delete(key);
+    }
+    if (old !== tile) {
+      this.revision += 1;
+      this.chunkDirty[Math.floor(col / CHUNK_COLS)] = true;
+      if (old === Tile.Campfire || old === Tile.Chest || old === Tile.Treasure
+        || tile === Tile.Campfire || tile === Tile.Chest || tile === Tile.Treasure) {
+        this.propsDirty = true;
+      }
     }
   }
 
@@ -856,11 +893,10 @@ export class World {
     return this.treasureSpots.find((t) => t.col === col && t.row === row);
   }
 
-  // Cells kept clear of player-built blocks so NPCs, the altar, spawn and the Sky Gates stay usable.
+  // Cells kept clear of player-built blocks so NPCs, spawn and the Sky Gates stay usable.
   isReservedCell(col: number, row: number): boolean {
     if (col <= 1 || col >= WORLD_W - 2) return true;
     if (col >= 16 && col <= 23 && row >= 20 && row <= CAMP_SURFACE_ROW - 1) return true;
-    if (Math.abs(col - Math.floor(ALTAR_X)) <= 1 && row >= 20 && row <= ARENA_SURFACE_ROW - 1) return true;
     for (const g of this.skyGates) {
       const sy = this.surfaceRows[g.col];
       if (Math.abs(col - g.col) <= 1 && row >= sy - 4 && row <= sy - 1) return true;
@@ -919,29 +955,47 @@ export class World {
 
   // ---------- Rendering ----------
 
+  // Rebuilds every tile chunk and prop sprite. Called after a reset or a Bloom change.
   rebuild(): void {
-    this.bgRoot.clear();
-    this.tileRoot.clear();
-    this.campfireFlickers = [];
-    this.treasureFlickers = [];
     this.revision += 1;
-    const set = getTileTextureSet(this.bloomActive);
-    const buckets = new Map<Tile, TileInstance[]>();
-    const campfires: { col: number; row: number }[] = [];
-    const chests: { col: number; row: number }[] = [];
-    const treasures: { col: number; row: number }[] = [];
+    if (this.chunks.length !== CHUNK_COUNT) {
+      this.chunkRoot.clear();
+      this.chunks = [];
+      this.chunkDirty = new Array<boolean>(CHUNK_COUNT).fill(false);
+    }
+    for (let ci = 0; ci < CHUNK_COUNT; ci++) {
+      this.buildChunk(ci);
+      this.chunkDirty[ci] = false;
+    }
+    this.rebuildProps();
+  }
 
+  private buildChunk(ci: number): void {
+    let ch = this.chunks[ci];
+    if (!ch) {
+      const group = new THREE.Group();
+      const bg = new THREE.Group();
+      const fg = new THREE.Group();
+      group.add(bg, fg);
+      this.chunkRoot.add(group);
+      ch = { group, bg, fg };
+      this.chunks[ci] = ch;
+    }
+    for (const g of [ch.bg, ch.fg]) {
+      g.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
+      g.clear();
+    }
+    const c0 = ci * CHUNK_COLS;
+    const c1 = Math.min(WORLD_W, c0 + CHUNK_COLS);
+    const buckets = new Map<Tile, TileInstance[]>();
     for (let row = 0; row < WORLD_H; row++) {
-      for (let col = 0; col < WORLD_W; col++) {
+      for (let col = c0; col < c1; col++) {
         const t = this.tiles[tileKey(col, row)] as Tile;
-        if (t === Tile.Air) continue;
-        if (t === Tile.Campfire) { campfires.push({ col, row }); continue; }
-        if (t === Tile.Chest) { chests.push({ col, row }); continue; }
-        if (t === Tile.Treasure) { treasures.push({ col, row }); continue; }
+        if (t === Tile.Air || t === Tile.Campfire || t === Tile.Chest || t === Tile.Treasure) continue;
         let bucket = buckets.get(t);
         if (!bucket) { bucket = []; buckets.set(t, bucket); }
         const v = hash2(col, row, 31);
-        let shade = 0.9 + v * 0.14;
+        const shade = 0.9 + v * 0.14;
         let r = shade, g = shade, b = shade;
         if (t === Tile.Leaves) {
           const v2 = hash2(col, row, 17);
@@ -1000,39 +1054,64 @@ export class World {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.frustumCulled = false;
-      (isBg ? this.bgRoot : this.tileRoot).add(mesh);
+      (isBg ? ch.bg : ch.fg).add(mesh);
     }
+    ch.group.visible = !this.chunksVisible || this.chunkVisible[ci];
+  }
 
+  // Shows only the tile chunks near the camera. Called by the camera update.
+  updateVisibility(camX: number, halfW: number): void {
+    const margin = 12;
+    const first = clamp(Math.floor((camX - halfW - margin) / CHUNK_COLS), 0, CHUNK_COUNT - 1);
+    const last = clamp(Math.floor((camX + halfW + margin) / CHUNK_COLS), 0, CHUNK_COUNT - 1);
+    this.chunksVisible = true;
+    for (let ci = 0; ci < CHUNK_COUNT; ci++) {
+      const vis = ci >= first && ci <= last;
+      this.chunkVisible[ci] = vis;
+      const ch = this.chunks[ci];
+      if (ch) ch.group.visible = vis;
+    }
+  }
+
+  // Campfire, chest and treasure sprites sit in their own small root, so they rebuild without touching tiles.
+  private rebuildProps(): void {
+    this.propRoot.clear();
+    this.campfireFlickers = [];
+    this.treasureFlickers = [];
     if (!this.campfireMat) {
+      const set = getTileTextureSet(this.bloomActive);
       this.campfireMat = new THREE.SpriteMaterial({
         map: set.campfire, transparent: true, alphaTest: 0.08, depthWrite: false, toneMapped: false,
       });
     } else {
-      this.campfireMat.map = set.campfire;
+      this.campfireMat.map = getTileTextureSet(this.bloomActive).campfire;
       this.campfireMat.needsUpdate = true;
     }
-    for (const c of campfires) {
-      const sprite = new THREE.Sprite(this.campfireMat);
-      const cx = c.col + 0.5;
-      const cy = rowCenterY(c.row) - 0.02;
-      sprite.position.set(cx, cy, 0.36);
-      sprite.scale.set(1.3, 1.3, 1);
-      this.tileRoot.add(sprite);
-      const glow = makeGlowSprite('#ff9a3c', 2.3, 0.36);
-      glow.position.set(cx, cy + 0.12, 0.3);
-      this.tileRoot.add(glow);
-      this.campfireFlickers.push({ glow, baseScale: 2.3, phase: hash2(c.col, c.row, 9) * 6 });
-    }
-    for (const c of chests) {
-      const prop = createChestProp();
-      prop.position.set(c.col + 0.5, rowCenterY(c.row) - 0.5, 0.12);
-      this.tileRoot.add(prop);
-    }
-    for (const t of treasures) {
-      const prop = createTreasureProp();
-      prop.group.position.set(t.col + 0.5, rowCenterY(t.row) - 0.5, 0.12);
-      this.tileRoot.add(prop.group);
-      this.treasureFlickers.push({ glow: prop.glow, phase: hash2(t.col, t.row, 7) * 6 });
+    for (let row = 0; row < WORLD_H; row++) {
+      for (let col = 0; col < WORLD_W; col++) {
+        const t = this.tiles[tileKey(col, row)] as Tile;
+        if (t === Tile.Campfire) {
+          const sprite = new THREE.Sprite(this.campfireMat);
+          const cx = col + 0.5;
+          const cy = rowCenterY(row) - 0.02;
+          sprite.position.set(cx, cy, 0.36);
+          sprite.scale.set(1.3, 1.3, 1);
+          this.propRoot.add(sprite);
+          const glow = makeGlowSprite('#ff9a3c', 2.3, 0.36);
+          glow.position.set(cx, cy + 0.12, 0.3);
+          this.propRoot.add(glow);
+          this.campfireFlickers.push({ glow, baseScale: 2.3, phase: hash2(col, row, 9) * 6 });
+        } else if (t === Tile.Chest) {
+          const prop = createChestProp();
+          prop.position.set(col + 0.5, rowCenterY(row) - 0.5, 0.12);
+          this.propRoot.add(prop);
+        } else if (t === Tile.Treasure) {
+          const prop = createTreasureProp();
+          prop.group.position.set(col + 0.5, rowCenterY(row) - 0.5, 0.12);
+          this.propRoot.add(prop.group);
+          this.treasureFlickers.push({ glow: prop.glow, phase: hash2(col, row, 7) * 6 });
+        }
+      }
     }
   }
 
@@ -1129,14 +1208,15 @@ export class World {
 
     // The Glassification: prismatic shimmer and little glass sprigs across the glassified dunes.
     if (this.glassActive) {
-      for (let col = 113; col <= 210; col += 2) {
+      const desert = BIOMES[1];
+      for (let col = desert.c0; col <= desert.c1; col += 4) {
         const row = this.surfaceRows[col];
         if (this.getTile(col, row) !== Tile.Glass || this.getTile(col, row - 1) !== Tile.Air) continue;
         const v = hash2(col, 23, 97);
         const glow = makeGlowSprite(v > 0.55 ? '#ffd9f2' : '#8fefff', 1.4 + v * 0.9, 0.2 + v * 0.16);
         glow.position.set(col + 0.5, rowTopY(row) + 0.4, 0.16);
         this.bloomRoot.add(glow);
-        if (v < 0.2) this.addGlassSprig(col, row, hash2(col, 29, 101));
+        if (v < 0.12) this.addGlassSprig(col, row, hash2(col, 29, 101));
       }
     }
   }
@@ -1244,6 +1324,12 @@ export class World {
   }
 
   update(time: number): void {
+    if (this.chunkDirty.length === CHUNK_COUNT) {
+      for (let ci = 0; ci < CHUNK_COUNT; ci++) {
+        if (this.chunkDirty[ci]) { this.buildChunk(ci); this.chunkDirty[ci] = false; }
+      }
+    }
+    if (this.propsDirty) { this.propsDirty = false; this.rebuildProps(); }
     for (const f of this.campfireFlickers) {
       const k = 0.9 + 0.12 * Math.sin(time * 8.5 + f.phase) + 0.06 * Math.sin(time * 17.3 + f.phase * 2.1);
       f.glow.scale.set(f.baseScale * k, f.baseScale * k * 1.08, 1);

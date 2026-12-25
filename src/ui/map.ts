@@ -1,13 +1,13 @@
 // Minimap and full World Map rendering.
 // The minimap is a player-centred local view with three zoom levels and edge pips for nearby
-// objectives. The full map is a pannable/zoomable chart of the whole 512 x 128 tile world with
+// objectives. The full map is a pannable/zoomable chart of the whole 5120 x 128 tile world with
 // fog of war (unexplored tiles stay black), terrain, biome and strata labels, live markers and
 // hover location data.
 import type { Game } from '../game';
 import {
   Tile, WORLD_W, WORLD_H, ZENITH_ROWS, CAVERN_TOP_ROW, CORE_TOP_ROW,
-  SANCTUARY_X, SPAWN_Y, ALTAR_X, ARENA_GROUND_Y, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y,
-  clamp,
+  SANCTUARY_X, SPAWN_Y, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y,
+  clamp, tileKey,
 } from '../core/types';
 import { BIOMES, biomeAtCol, biomeById, isZenithPosition, type BiomeId } from '../world/biomes';
 
@@ -39,13 +39,13 @@ const NORMAL_PALETTE = [
   '', '#684a3b', '#2fbf9b', '#414c67', '#262d4a', '#c79681', '#62ecf7', '#eab24e', '#8a5c3d', '#228f73', '#d6a25c', '#ffb055', '#e0a65e', '#ffcf5c',
   '#e2c27a', '#c08a4a', '#2a2238', '#ff8a3a', '#e8f2ff', '#a8dcf5', '#5f86a8', '#7fd8ff', '#9a5cc0', '#4f6a4a', '#8fe05a', '#3c2f5c', '#6a2c78', '#ff6ee0',
   '#7fe0c0', '#7f9cc0', '#ffd36b', '#6a7cf0', '#6a3a4a', '#ff6a3a', '#5a2a2c', '#ff7a2a', '#3f8fd0',
-  '#9fe9f4', '#ffd9f2',
+  '#9fe9f4', '#ffd9f2', '#d98a55',
 ];
 const BLOOM_PALETTE = [
   '', '#6d4a44', '#3fc191', '#454e6b', '#2a2c50', '#cf9b8e', '#7df0ff', '#f5bd58', '#8f5d45', '#c25a9e', '#e0ab68', '#ffb867', '#f0b56a', '#ffd97a',
   '#e2c27a', '#c08a4a', '#2a2238', '#ff8a3a', '#e8f2ff', '#a8dcf5', '#5f86a8', '#7fd8ff', '#9a5cc0', '#4f6a4a', '#8fe05a', '#3c2f5c', '#6a2c78', '#ff6ee0',
   '#7fe0c0', '#7f9cc0', '#ffd36b', '#6a7cf0', '#6a3a4a', '#ff6a3a', '#5a2a2c', '#ff7a2a', '#3f8fd0',
-  '#9fe9f4', '#ffd9f2',
+  '#9fe9f4', '#ffd9f2', '#e39a62',
 ];
 
 const STRATA: { name: string; r0: number; r1: number; color: string }[] = [
@@ -112,19 +112,18 @@ export function collectMarkers(game: Game): MapMarker[] {
   for (const node of world.remainingGearNodes()) {
     out.push({ kind: 'gear', x: node.col + 0.5, y: node.row + 0.5, label: 'Ancient Gear node', color: '#f6cf7a', priority: 3 });
   }
+  const openedChests = new Set(state.chests.map((c) => c.key));
   for (const t of world.remainingTreasureNodes()) {
-    out.push({ kind: 'treasure', x: t.col + 0.5, y: t.row + 0.5, label: 'Treasure Chest', color: '#ffd24a', priority: 3 });
+    const opened = openedChests.has(tileKey(t.col, t.row));
+    out.push({ kind: 'treasure', x: t.col + 0.5, y: t.row + 0.5, label: opened ? 'Treasure Chest (opened)' : 'Treasure Chest', color: '#ffd24a', priority: 3 });
   }
   for (const s of game.starPickups) {
     if (s.collected) continue;
     out.push({ kind: 'star', x: s.x, y: toMapY(s.y + 0.6), label: 'Fallen Star', color: '#ffe08a', priority: 2 });
   }
+  // The Warden has no fixed home: it appears on the map only while it is summoned and fighting.
   if (game.boss.isFightActive()) {
     out.push({ kind: 'warden', x: game.boss.x, y: toMapY(game.boss.y), label: 'Overgrown Warden (fight)', color: '#ff6ee7', priority: 5 });
-  } else if (state.flags.wardenDefeated) {
-    out.push({ kind: 'bloom', x: ALTAR_X, y: toMapY(ARENA_GROUND_Y + 2.2), label: "Warden's Altar — the Bloom", color: '#ff7ad9', priority: 4 });
-  } else {
-    out.push({ kind: 'altar', x: ALTAR_X, y: toMapY(ARENA_GROUND_Y + 2.2), label: "Warden's Altar", color: '#ff6ee7', priority: 4.5 });
   }
   if (game.king.isFightActive()) {
     out.push({ kind: 'king', x: game.king.x, y: toMapY(DESERT_ARENA_GROUND_Y + 3.4), label: 'Desert King (fight)', color: '#ffc45c', priority: 5 });
@@ -144,6 +143,8 @@ export function collectMarkers(game: Game): MapMarker[] {
   for (const chest of state.chests) {
     const col = chest.key % WORLD_W;
     const row = Math.floor(chest.key / WORLD_W);
+    // Opened world treasure chests already have a treasure marker; only placed chests get this one.
+    if (world.getTile(col, row) === Tile.Treasure) continue;
     out.push({ kind: 'chest', x: col + 0.5, y: row + 0.5, label: 'Storage Chest', color: '#f0b56a', priority: 1 });
   }
   if (state.tombstone) {
@@ -324,7 +325,7 @@ export class MapRenderer {
   private charted: HTMLCanvasElement | null = null;
   private chartedKey = '';
 
-  // Builds (or reuses) a 512 x 128 one-pixel-per-tile terrain image.
+  // Builds (or reuses) a 5120 x 128 one-pixel-per-tile terrain image.
   private ensureTerrain(game: Game): HTMLCanvasElement {
     const world = game.world;
     const bloom = game.state.flags.bloom;
@@ -373,16 +374,13 @@ export class MapRenderer {
       const ctx = this.charted.getContext('2d')!;
       const src = terrain.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, WORLD_W, WORLD_H);
       const out = ctx.createImageData(WORLD_W, WORLD_H);
-      const s = src.data;
-      const d = out.data;
+      // Copy whole pixels in one 32-bit pass; the wide world has over half a million tiles.
+      const s32 = new Uint32Array(src.data.buffer);
+      const d32 = new Uint32Array(out.data.buffer);
       const mask = game.getExploredMask();
-      for (let i = 0; i < WORLD_W * WORLD_H; i++) {
-        const o = i * 4;
-        if ((mask[i >> 3] & (1 << (i & 7))) !== 0) {
-          d[o] = s[o]; d[o + 1] = s[o + 1]; d[o + 2] = s[o + 2]; d[o + 3] = s[o + 3];
-        } else {
-          d[o] = 0; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 255;
-        }
+      const total = WORLD_W * WORLD_H;
+      for (let i = 0; i < total; i++) {
+        d32[i] = (mask[i >> 3] & (1 << (i & 7))) !== 0 ? s32[i] : 0xff000000;
       }
       ctx.putImageData(out, 0, 0);
     }

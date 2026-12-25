@@ -1,7 +1,7 @@
 // Fog-of-war tracking for the minimap and World Map.
 // One bit per world tile marks ground the player has revealed. The mask is stored in the save as a
 // base64 bit field so the map stays black until the player travels there.
-import { WORLD_W, WORLD_H, clamp } from '../core/types';
+import { WORLD_W, WORLD_H, VERDANT_W, OUTER_BIOME_W, LEGACY3_WORLD_W, LEGACY3_WORLD_H, clamp } from '../core/types';
 
 const EXPLORED_TILES = WORLD_W * WORLD_H;
 const EXPLORED_BYTES = Math.ceil(EXPLORED_TILES / 8);
@@ -112,4 +112,38 @@ export function sanitizeExplored(raw: unknown): string {
   const mask = decodeExplored(raw);
   if (!mask) return '';
   return typeof raw === 'string' && raw.length === EXPLORED_B64_LENGTH ? raw : encodeExplored(mask);
+}
+
+// Maps an old 512-wide world column to the current world. The 112-column home region keeps its
+// columns; each old 100-column outer biome stretches ten times into its new 1000-column biome.
+export function migrateCol512(col: number): number {
+  if (col < 112) return col;
+  const b = Math.min(3, Math.floor((col - 112) / 100));
+  const off = (col - 112) - b * 100;
+  return VERDANT_W + b * OUTER_BIOME_W + off * 10;
+}
+
+// Stretches the explored mask of a 512 x 128 save (version 3 or 4) onto the current world.
+export function migrateExplored512(raw: unknown): string {
+  if (typeof raw !== 'string' || raw.length === 0) return '';
+  try {
+    const binary = typeof atob === 'function' ? atob(raw) : '';
+    const oldTiles = LEGACY3_WORLD_W * LEGACY3_WORLD_H;
+    const oldBytes = Math.ceil(oldTiles / 8);
+    if (binary.length !== oldBytes) return '';
+    const out = createExploredMask();
+    for (let row = 0; row < LEGACY3_WORLD_H; row++) {
+      for (let col = 0; col < LEGACY3_WORLD_W; col++) {
+        const oi = row * LEGACY3_WORLD_W + col;
+        if ((binary.charCodeAt(oi >> 3) & (1 << (oi & 7))) === 0) continue;
+        const nc = migrateCol512(col);
+        if (nc < 0 || nc >= WORLD_W) continue;
+        const ni = row * WORLD_W + nc;
+        out[ni >> 3] |= 1 << (ni & 7);
+      }
+    }
+    return encodeExplored(out);
+  } catch {
+    return '';
+  }
 }

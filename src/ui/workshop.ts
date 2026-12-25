@@ -1,6 +1,7 @@
 import type { Game } from '../game';
-import type { ItemInstance, OrbType, RelicId } from '../core/types';
+import type { ItemInstance, OrbType, PickaxeId, RefineTarget, RelicId, WeaponClass } from '../core/types';
 import { RECIPE, formatNumber } from '../core/types';
+import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, hardnessGateLabel, nextHardnessGate } from '../systems/tools';
 import {
   REFINE_STEPS, STONE_PRICE, ORB_INFO, ORB_ORDER, UPGRADE_BONUS,
   computeSwordStats, computePickaxeStats, describeAffix, masteryXpForLevel, masteryBonusFor,
@@ -13,16 +14,23 @@ import { ITEM_DEFS, bagCapacity, CHEST_SLOTS } from '../systems/storage';
 import { packUsed, packOverflow } from '../systems/inventory';
 import { RELICS, hasRelic } from '../systems/relics';
 import { ICONS } from './icons';
+import {
+  WEAPON_CLASSES, WEAPON_CLASS_BY_ID, WEAPON_DEFS, WEAPON_IDS, SKILL_TREES,
+  availablePoints, isNodeUnlocked, rankOf,
+} from '../systems/weapons';
 
-export type WorkshopTab = 'refine' | 'attune' | 'craft' | 'provisions';
+export type WorkshopTab = 'refine' | 'attune' | 'craft' | 'provisions' | 'table';
 export type WorkshopTone = 'success' | 'fail' | 'info' | 'gold';
 export interface WorkshopResult { tone: WorkshopTone; text: string; }
 export interface WorkshopViewState {
   tab: WorkshopTab;
-  item: 'sword' | 'pickaxe';
+  item: RefineTarget;
   result: WorkshopResult | null;
   // Relic forging shows its result next to the relic list, which sits below the other craft cards.
   relicResult?: WorkshopResult | null;
+  // Crafting Table tab: opened at the table, shows weapons and skill trees.
+  fromTable?: boolean;
+  skillClass?: WeaponClass;
 }
 
 function banner(result: WorkshopResult | null): string {
@@ -53,7 +61,7 @@ function affixChips(item: ItemInstance): string {
 function swordShowcase(game: Game): string {
   const state = game.state;
   const sword = state.sword;
-  const stats = computeSwordStats(sword, state.mastery, state.relics);
+  const stats = game.weaponStats();
   const lvl = sword.upgradeLevel;
   const awake = stats.isAwakened;
   const bonusBits: string[] = [];
@@ -91,29 +99,36 @@ function swordShowcase(game: Game): string {
     </div>`;
 }
 
-function pickShowcase(game: Game): string {
-  const pick = game.state.pickaxe;
-  const stats = computePickaxeStats(pick, game.state.relics);
+function pickShowcase(game: Game, pickId: PickaxeId): string {
+  const state = game.state;
+  const def = PICKAXE_DEFS[pickId];
+  const pick = game.pickaxeItem(pickId);
+  const stats = computePickaxeStats(pick, state.relics);
   const lvl = pick.upgradeLevel;
   const awake = stats.isAwakened;
-  const lodestone = hasRelic(game.state.relics, 'abyssalLodestone');
+  const owned = game.ownsPickaxe(pickId);
+  const lodestone = hasRelic(state.relics, 'abyssalLodestone');
+  const gate = hardnessGateLabel(stats.power);
+  const next = nextHardnessGate(stats.power);
   return `
     <div class="showcase ${awake ? 'awake' : ''}">
-      <div class="showcase-icon">${ICONS.pickaxe}</div>
+      <div class="showcase-icon">${ICONS[def.icon] ?? ICONS.pickaxe}</div>
       <div class="showcase-name">${pick.name}</div>
       <div class="showcase-level">
         <span class="lvl-pill ${awake ? 'awake' : ''}">${awake ? 'AWAKENED' : 'REFINEMENT'} +${lvl}</span>
+        <span class="lvl-pill">TIER ${def.tier}</span>
+        ${owned ? '' : '<span class="lvl-pill locked-pill">NOT FORGED</span>'}
         ${awake ? '<span class="lvl-pill awake">Peak Form</span>' : ''}
       </div>
       ${pips(lvl)}
       <div class="stat-grid">
         <div class="stat-cell">
           <div class="stat-label">Mining Power</div>
-          <div class="stat-val ${awake ? 'gold' : ''}">${stats.power} <small>tier ${stats.power}</small></div>
+          <div class="stat-val ${awake ? 'gold' : ''}">${stats.power} <small>tier ${def.tier}</small></div>
         </div>
         <div class="stat-cell">
           <div class="stat-label">Break Time</div>
-          <div class="stat-val">${stats.interval.toFixed(2)}s <small>per block</small></div>
+          <div class="stat-val">${breakSeconds(stats, 1).toFixed(2)}s <small>stone block</small></div>
         </div>
         <div class="stat-cell">
           <div class="stat-label">Ore Yield</div>
@@ -121,18 +136,20 @@ function pickShowcase(game: Game): string {
         </div>
         <div class="stat-cell">
           <div class="stat-label">Hardness Gate</div>
-          <div class="stat-val">${stats.power >= 3 ? 'Deepstone' : 'Stone'} <small>${stats.power >= 3 ? 'unlocked' : 'power 3 at +1'}</small></div>
+          <div class="stat-val">${gate} <small>${next ? `next at Power ${next.power}: ${next.label}` : 'top gate'}</small></div>
         </div>
       </div>
-      <div class="affix-row"><span class="affix-empty">${awake ? 'Awakened tools break 2×2 blocks and double ore drops.' : 'Tools use the same refinement curve. At +9 they awaken and mine a 2×2 area.'}</span></div>
+      <div class="affix-row"><span class="affix-empty">${awake ? 'Awakened: 2×2 digs and double ore.' : 'Refinement adds break speed only (+6% per level); +9 awakens (2×2 digs, double ore).'}</span></div>
     </div>`;
 }
 
 function refineTab(game: Game, view: WorkshopViewState): string {
   const state = game.state;
-  const item = view.item === 'sword' ? state.sword : state.pickaxe;
-  const swordStats = computeSwordStats(state.sword, state.mastery, state.relics);
-  const pickStats = computePickaxeStats(state.pickaxe, state.relics);
+  const pickId: PickaxeId | null = view.item === 'sword' ? null : view.item;
+  const isSword = pickId === null;
+  const item = isSword ? state.sword : game.pickaxeItem(pickId!);
+  const swordStats = game.weaponStats();
+  const owned = isSword || game.ownsPickaxe(pickId!);
   const lvl = item.upgradeLevel;
   const maxed = lvl >= 9;
   const step: RefineStep | null = maxed ? null : REFINE_STEPS[lvl];
@@ -151,16 +168,51 @@ function refineTab(game: Game, view: WorkshopViewState): string {
       ? 'The anvil is singing again. The Bloom changed the forest — and Bloomlings now carry Refinement Stones. Bring them to me.'
       : 'You want +9? Bring me Refinement Stones and pray to whatever gods are left.';
 
-  const action = maxed
-    ? `
+  // Left column: the equipped weapon first, then one card for every pickaxe tier.
+  const pickCards = PICKAXE_IDS.map((id) => {
+    const def = PICKAXE_DEFS[id];
+    const p = game.pickaxeItem(id);
+    const ps = computePickaxeStats(p, state.relics);
+    const has = game.ownsPickaxe(id);
+    return `
+      <button class="pick-card compact ${view.item === id ? 'active' : ''} ${has ? '' : 'unowned'}" type="button" data-action="pick-item" data-item="${id}">
+        ${ICONS[def.icon] ?? ICONS.pickaxe}
+        <span><span class="pick-name">${def.name}</span><span class="pick-sub">Tier ${def.tier} · PWR ${ps.power}${has ? ` · +${p.upgradeLevel}` : ' · Not forged'}</span></span>
+        <span class="pick-lvl">${has ? `+${p.upgradeLevel}` : '—'}</span>
+      </button>`;
+  }).join('');
+
+  let action: string;
+  if (!owned && !isSword) {
+    const def = PICKAXE_DEFS[view.item as PickaxeId];
+    action = `
+      <div class="action-title">Not Forged Yet</div>
+      <div class="next-level">${def.name} <span class="arrow">Tier ${def.tier}</span></div>
+      ${banner(view.result)}
+      <div class="failure-note">This pickaxe is not in your inventory yet. Forge it at the <b>Crafting Table</b> in the sanctuary (press <b>E</b> at the table), then bring it here to refine.</div>
+      <button class="btn-refine" type="button" disabled>Not forged — visit the Crafting Table</button>
+      <div class="sub-action">Cost: ${formatNumber(def.gold)} gold and ${def.recipe.map(([k, n]) => `${n} ${ITEM_DEFS[k]?.name ?? k}`).join(', ')}.</div>`;
+  } else if (maxed) {
+    action = `
       <div class="action-title">Refinement Complete</div>
       <div class="next-level">Peak Form <span class="arrow">awakened</span></div>
       <div class="rate-header"><span>Awakened state</span><span class="rate-big safe">+9</span></div>
       ${banner(view.result)}
-      <div class="failure-note">This ${view.item === 'sword' ? 'blade' : 'pickaxe'} glows with awakened light. ${view.item === 'sword' ? 'Slashes leave a golden trail and hit harder than ever.' : 'Swings mine a 2×2 area and double ore drops.'}</div>
+      <div class="failure-note">This ${isSword ? 'blade' : 'pickaxe'} glows with awakened light. ${isSword ? 'Slashes leave a golden trail and hit harder than ever.' : 'Swings mine a 2×2 area and double ore drops.'}</div>
       <button class="btn-refine awake-btn" type="button" disabled>Awakened — Peak Refinement</button>
-      <div class="sub-action">Spend your gold on attunement at Elara's orb bench.</div>`
-    : `
+      <div class="sub-action">Spend your gold on attunement at Elara's orb bench.</div>`;
+  } else {
+    // Pickaxes gain mining speed every level, never break power; weapons gain the damage curve.
+    let nextText: string;
+    if (isSword) {
+      nextText = `Stat bonus: +${curBonus}% → <b style="color:#ffe1a3">+${nextBonus}%</b>${lvl + 1 === 9 ? ' and the weapon awakens.' : lvl + 1 === 6 ? ' (steep curve begins).' : '.'}`;
+    } else {
+      const def = PICKAXE_DEFS[pickId!];
+      const curPwr = def.power + Math.floor(lvl / 3);
+      const nextPwr = def.power + Math.floor((lvl + 1) / 3);
+      nextText = `Mining speed: +${lvl * 6}% → <b style="color:#ffe1a3">+${(lvl + 1) * 6}%</b>${nextPwr > curPwr ? ` · Power ${curPwr} → <b style="color:#ffe1a3">${nextPwr}</b>` : ''}${lvl + 1 === 9 ? ' and the pickaxe awakens (2×2 digs, ×2 ore).' : '.'}`;
+    }
+    action = `
       <div class="action-title">Next Refinement</div>
       <div class="next-level">+${lvl} <span class="arrow">→</span> +${lvl + 1} ${lvl + 1 === 9 ? '<span class="lvl-pill awake">AWAKENING</span>' : ''}</div>
       <div class="rate-header">
@@ -178,33 +230,31 @@ function refineTab(game: Game, view: WorkshopViewState): string {
           <span class="${res.gold >= step!.gold ? 'ok' : 'lack'}">${formatNumber(res.gold)} / ${formatNumber(step!.gold)}</span>
         </div>
       </div>
-      <div class="failure-note">${failureText}<br/><span style="color:#86a3ae">Stat bonus: +${curBonus}% → <b style="color:#ffe1a3">+${nextBonus}%</b>${lvl + 1 === 9 ? ' and the weapon awakens.' : lvl + 1 === 6 ? ' (steep curve begins).' : '.'}</span></div>
+      <div class="failure-note">${failureText}<br/><span style="color:#86a3ae">${nextText}</span></div>
       ${banner(view.result)}
       <button class="btn-refine ${lvl + 1 === 9 && canAfford ? 'awake-btn' : ''}" type="button" data-action="refine" ${canAfford ? '' : 'disabled'}>${canAfford ? `Refine to +${lvl + 1}` : 'Not enough materials'}</button>
       <div class="sub-action">
         <button class="link-btn" type="button" data-action="buy-stone" ${res.gold >= STONE_PRICE ? '' : 'disabled'}>Buy Refinement Stone — ${STONE_PRICE} gold</button>
         <br/>Bloomlings in the wilds drop Refinement Stones. Kaelen always keeps a few behind the anvil.
       </div>`;
+  }
 
   return `
     <div class="refine-grid">
       <div class="item-pick">
         <button class="pick-card ${view.item === 'sword' ? 'active' : ''}" type="button" data-action="pick-item" data-item="sword">
           ${ICONS.sword}
-          <span><span class="pick-name">Astral Greatsword</span><span class="pick-sub">DMG ${Math.round(swordStats.damage)} · ${swordStats.isAwakened ? 'Awakened' : `+${state.sword.upgradeLevel}`}</span></span>
+          <span><span class="pick-name">${state.sword.name}</span><span class="pick-sub">DMG ${Math.round(swordStats.damage)} · ${swordStats.isAwakened ? 'Awakened' : `+${state.sword.upgradeLevel}`}</span></span>
           <span class="pick-lvl">+${state.sword.upgradeLevel}</span>
         </button>
-        <button class="pick-card ${view.item === 'pickaxe' ? 'active' : ''}" type="button" data-action="pick-item" data-item="pickaxe">
-          ${ICONS.pickaxe}
-          <span><span class="pick-name">Astral Pickaxe</span><span class="pick-sub">PWR ${pickStats.power} · ${pickStats.isAwakened ? 'Awakened' : `+${state.pickaxe.upgradeLevel}`}</span></span>
-          <span class="pick-lvl">+${state.pickaxe.upgradeLevel}</span>
-        </button>
+        <div class="pick-group-title">Pickaxe Tiers</div>
+        ${pickCards}
         <div class="quote-card">
           <b>Kaelen, the Ashen Smith</b>
           &ldquo;${quote}&rdquo;
         </div>
       </div>
-      ${view.item === 'sword' ? swordShowcase(game) : pickShowcase(game)}
+      ${isSword ? swordShowcase(game) : pickShowcase(game, pickId!)}
       <div class="action-card">${action}</div>
     </div>`;
 }
@@ -253,6 +303,145 @@ function attuneTab(game: Game, view: WorkshopViewState): string {
     </div>`;
 }
 
+
+const CLASS_ICONS: Record<WeaponClass, string> = {
+  melee: ICONS.sword,
+  ranged: ICONS.arrow,
+  magic: ICONS.orb,
+  summoner: ICONS.herb,
+  rogue: ICONS.thruster,
+  tinkerer: ICONS.gear,
+};
+
+function tableTab(game: Game, view: WorkshopViewState): string {
+  const state = game.state;
+  const res = state.resources;
+  const activeCls = game.weaponClass();
+  const selCls: WeaponClass = view.skillClass ?? activeCls;
+  const classCards = WEAPON_CLASSES.map((c) => {
+    const defs = WEAPON_IDS.map((id) => WEAPON_DEFS[id]).filter((d) => d.class === c.id);
+    const cards = defs.map((def) => {
+      const equipped = state.sword.id === def.id;
+      const canAfford = res.gold >= def.gold && def.recipe.every(([k, n]) => res[k] >= n);
+      const chips = def.recipe.map(([k, n]) => {
+        const idef = ITEM_DEFS[k];
+        const have = res[k] ?? 0;
+        return `<span class="ing ${have >= n ? 'ok' : 'lack'}" title="${idef.desc}">${ICONS[idef.icon] ?? ICONS.orb}<span>${idef.name} <small>${have}/${n}</small></span></span>`;
+      }).join('');
+      const goldChip = `<span class="ing ${res.gold >= def.gold ? 'ok' : 'lack'}">${ICONS.gold}<span>Gold <small>${formatNumber(res.gold)}/${def.gold}</small></span></span>`;
+      const kindLabel = def.kind === 'shot' ? 'Shot' : def.kind === 'minion' ? 'Minion' : def.kind === 'turret' ? 'Turret' : 'Swing';
+      return `
+        <div class="wt-card ${equipped ? 'equipped' : ''}">
+          <div class="wt-card-head">
+            <span class="wt-sub">${def.subtype}</span>
+            <span class="wt-dmg">${kindLabel} ${Math.round(def.baseDamage)} · ${def.baseSpeed.toFixed(2)}s</span>
+          </div>
+          <div class="wt-name">${def.name}${equipped ? ' <span class="tag">Equipped</span>' : ''}</div>
+          <div class="wt-desc">${def.description}</div>
+          <div class="wt-mech">${def.mechanic}</div>
+          <div class="recipe-costs">${chips}${goldChip}</div>
+          <button class="btn ${equipped || !canAfford ? 'btn-ghost' : 'btn-gold'} btn-small wt-btn" type="button" data-action="craft-weapon" data-weapon="${def.id}" ${canAfford ? '' : 'disabled'}>${equipped ? 'Forge again' : 'Forge'}</button>
+        </div>`;
+    }).join('');
+    return `
+      <div class="wt-class">
+        <div class="wt-class-head">${CLASS_ICONS[c.id]}<b>${c.name}</b><small>${c.fantasy}</small></div>
+        <div class="wt-cards">${cards}</div>
+      </div>`;
+  }).join('');
+
+  // Pickaxe tiers: each forged pickaxe becomes a real tool item and keeps its own refinement.
+  const pickaxeCards = PICKAXE_IDS.map((id) => {
+    const def = PICKAXE_DEFS[id];
+    const owned = game.ownsPickaxe(id);
+    const canAfford = res.gold >= def.gold && def.recipe.every(([k, n]) => res[k] >= n);
+    const chips = def.recipe.map(([k, n]) => {
+      const idef = ITEM_DEFS[k];
+      const have = res[k] ?? 0;
+      return `<span class="ing ${have >= n ? 'ok' : 'lack'}" title="${idef.desc}">${ICONS[idef.icon] ?? ICONS.orb}<span>${idef.name} <small>${have}/${n}</small></span></span>`;
+    }).join('');
+    const goldChip = `<span class="ing ${res.gold >= def.gold ? 'ok' : 'lack'}">${ICONS.gold}<span>Gold <small>${formatNumber(res.gold)}/${def.gold}</small></span></span>`;
+    return `
+      <div class="tool-card ${owned ? 'owned' : ''}">
+        <div class="tool-head">
+          <span class="tool-icon">${ICONS[def.icon] ?? ICONS.pickaxe}</span>
+          <div class="tool-head-text">
+            <div class="tool-tier">Tier ${def.tier} Pickaxe</div>
+            <div class="tool-name">${def.name}${owned ? ' <span class="tag">Forged</span>' : ''}</div>
+          </div>
+        </div>
+        <div class="tool-stats">PWR ${def.power} · ${def.time.toFixed(2)}s per block</div>
+        <div class="tool-desc">Mines: ${def.mines}.</div>
+        ${owned ? '' : `<div class="recipe-costs">${chips}${goldChip}</div>`}
+        <button class="btn ${owned || !canAfford ? 'btn-ghost' : 'btn-gold'} btn-small wt-btn" type="button" data-action="craft-pickaxe" data-pickaxe="${def.id}" ${owned || !canAfford ? 'disabled' : ''}>${owned ? 'Forged' : 'Forge'}</button>
+      </div>`;
+  }).join('');
+
+  const m = game.getClassMastery(selCls);
+  const need = masteryXpForLevel(m.level);
+  const xpPct = Math.min(100, (m.xp / need) * 100);
+  const avail = availablePoints(m);
+  const tree = SKILL_TREES[selCls];
+  const clsDef = WEAPON_CLASS_BY_ID[selCls];
+  const classTabs = WEAPON_CLASSES.map((c) => {
+    const cm = game.getClassMastery(c.id);
+    const active = c.id === selCls;
+    return `<button class="skill-class-btn ${active ? 'active' : ''}" type="button" data-action="skill-class" data-class="${c.id}">${c.name}<small>Lv ${cm.level} · ${availablePoints(cm)} pts</small></button>`;
+  }).join('');
+  const nodes = tree.map((n) => {
+    const rank = rankOf(m, n.id);
+    const unlocked = isNodeUnlocked(selCls, m, n);
+    const maxed = rank >= n.maxRank;
+    const canBuy = unlocked && !maxed && avail > 0;
+    const stateCls = maxed ? 'maxed' : rank > 0 ? 'owned' : unlocked ? (avail > 0 ? 'ready' : 'open') : 'locked';
+    const reqName = tree.find((s) => s.id === n.req)?.name ?? 'earlier node';
+    const label = maxed ? 'Maxed' : !unlocked ? `Needs ${reqName}` : rank > 0 ? `Rank up · 1 pt` : 'Learn · 1 pt';
+    return `
+      <div class="skill-node ${stateCls} ${n.keystone ? 'keystone' : ''}" style="grid-row:${n.tier};grid-column:${n.col + 1}">
+        <div class="skill-node-top">
+          <span class="skill-tier">Tier ${n.tier}${n.keystone ? ' · Keystone' : ''}</span>
+          <span class="skill-rank">${rank}/${n.maxRank}</span>
+        </div>
+        <div class="skill-name">${n.name}</div>
+        <div class="skill-desc">${n.desc}</div>
+        <button class="btn ${canBuy ? 'btn-gold' : 'btn-ghost'} btn-small" type="button" data-action="allocate-skill" data-class="${selCls}" data-node="${n.id}" ${canBuy ? '' : 'disabled'}>${label}</button>
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="table-wrap">
+      ${banner(view.result)}
+      <div class="card-box">
+        <div class="box-title">${ICONS.anvil} Forge Weapons <span class="station-tag">Crafting Table</span></div>
+        <div class="box-sub">All 13 weapon types of the six GDD classes. Forging a weapon equips it as your active weapon (hotbar "sword" slot) at +0 with empty affix slots. Refine it at Kaelen's anvil and attune it at Elara's loom.</div>
+        <div class="wt-grid">${classCards}</div>
+      </div>
+      <div class="card-box" style="margin-top:11px">
+        <div class="box-title">${ICONS.pickaxe} Forge Pickaxes <span class="station-tag">Crafting Table</span></div>
+        <div class="box-sub">Five pickaxe tiers, from Copper to Ignis. You keep every pickaxe you forge, and each one keeps its own +0→+9 refinement at Kaelen's anvil. A pickaxe breaks blocks up to its Power: Copper (2) breaks surface ores, Iron (3) Deepstone, Obsidian and Corestone, Astral (4) Star Metal and Abyssal Ore, Star Metal (5) Ignis Ore, and Ignis (6) Demon Brick. Each new pickaxe goes to the first empty hotbar slot.</div>
+        <div class="tool-grid">${pickaxeCards}</div>
+      </div>
+      <div class="card-box" style="margin-top:11px">
+        <div class="box-title">${ICONS.mastery} Weapon Skill Trees <span class="station-tag">Passive · 6 classes</span></div>
+        <div class="box-sub">Every weapon class has its own mastery level and passive tree. You earn 1 skill point for each mastery level above 1. Equip a weapon of the class to earn XP for it.</div>
+        <div class="skill-class-row">${classTabs}</div>
+        <div class="skill-head">
+          <div>
+            <span class="mastery-level">${clsDef.name} Mastery · Lv ${m.level}</span>
+            <div class="box-sub" style="margin:2px 0 0">${clsDef.playstyle}</div>
+          </div>
+          <span class="skill-points">${avail} skill point${avail === 1 ? '' : 's'} available</span>
+        </div>
+        <div class="xp-bar"><i style="width:${xpPct}%"></i></div>
+        <div class="xp-meta">
+          <span>${m.xp} / ${need} XP</span>
+          <span>+${Math.round(masteryBonusFor(m.level) * 100)}% class damage</span>
+        </div>
+        <div class="skill-tree">${nodes}</div>
+      </div>
+    </div>`;
+}
+
 function craftTab(game: Game, view: WorkshopViewState): string {
   const state = game.state;
   const res = state.resources;
@@ -260,8 +449,8 @@ function craftTab(game: Game, view: WorkshopViewState): string {
   const haveGears = res.gears >= RECIPE.gears;
   const haveWood = res.wood >= RECIPE.wood;
   const haveStar = res.fallenStars >= RECIPE.fallenStars;
-  const canForge = haveGears && haveWood && haveStar && !state.hasAwakening && !flags.wardenDefeated;
-  const mastery = state.mastery;
+  const canForge = haveGears && haveWood && haveStar && res.awakening < 1 && !flags.wardenDefeated;
+  const mastery = game.weaponMastery();
   const need = masteryXpForLevel(mastery.level);
   const xpPct = Math.min(100, (mastery.xp / need) * 100);
   const minutes = Math.floor(state.playTime / 60);
@@ -269,10 +458,10 @@ function craftTab(game: Game, view: WorkshopViewState): string {
 
   const forgeLabel = flags.wardenDefeated
     ? 'The Warden has already fallen'
-    : state.hasAwakening
-      ? 'Forged — offer it at the Altar'
+    : res.awakening > 0
+      ? 'Forged — use it from the hotbar (LMB)'
       : canForge ? 'Forge Warden\'s Awakening' : 'Not enough materials';
-  const forgeDisabled = flags.wardenDefeated || state.hasAwakening || !canForge;
+  const forgeDisabled = flags.wardenDefeated || res.awakening > 0 || !canForge;
 
   // Forge Relics: permanent gear made from the new ores (one relic per material).
   const relicCards = RELICS.map((relic) => {
@@ -303,12 +492,12 @@ function craftTab(game: Game, view: WorkshopViewState): string {
       <div>
         <div class="card-box">
           <div class="box-title">${ICONS.awakening} Warden's Awakening</div>
-          <div class="box-sub">An ancient signal that wakes the machine beneath the roots. Offer it at the Warden's Altar in the eastern arena to begin the encounter.</div>
+          <div class="box-sub">An ancient signal that wakes the machine beneath the roots. Put it on the hotbar, select it and press LMB anywhere in the world to summon the Overgrown Warden.</div>
           <div class="recipe-result">
             ${ICONS.awakening}
             <div>
               <b>Warden's Awakening</b>
-              <span>${state.hasAwakening ? 'In your satchel — the altar in the east awaits.' : 'Summons the Overgrown Warden. The arena has three rows of platforms for a reason.'}</span>
+              <span>${res.awakening > 0 ? 'In your inventory — select it on the hotbar and press LMB to summon the Warden.' : 'Summons the Overgrown Warden anywhere in the world. Used up when it summons.'}</span>
             </div>
           </div>
           <div class="recipe-row">
@@ -323,7 +512,7 @@ function craftTab(game: Game, view: WorkshopViewState): string {
 
         <div class="card-box">
           <div class="box-title">${ICONS.plank} Field Supplies</div>
-          <div class="box-sub">Turn spare wood into arena platforms and campfires. Place with right-click; campfires heal you when you stand nearby and let you rest with <b>E</b>.</div>
+          <div class="box-sub">Turn spare wood into wooden platforms and campfires. Place with right-click; campfires heal you when you stand nearby and let you rest with <b>E</b>.</div>
           <div class="quick-craft-row">
             <button class="btn btn-ghost btn-small" type="button" data-action="craft-planks" ${res.wood >= 4 ? '' : 'disabled'}>${ICONS.plank} Planks +8 <span style="color:var(--muted)">· 4 wood</span></button>
             <button class="btn btn-ghost btn-small" type="button" data-action="craft-campfire" ${res.wood >= 3 ? '' : 'disabled'}>${ICONS.campfire} Campfire +1 <span style="color:var(--muted)">· 3 wood</span></button>
@@ -357,15 +546,15 @@ function craftTab(game: Game, view: WorkshopViewState): string {
 
         <div class="card-box">
           <div class="mastery-head">
-            <div class="box-title" style="margin-bottom:0">${ICONS.mastery} Melee Mastery</div>
+            <div class="box-title" style="margin-bottom:0">${ICONS.mastery} ${WEAPON_CLASS_BY_ID[game.weaponClass()].name} Mastery</div>
             <span class="mastery-level">Lv ${mastery.level}</span>
           </div>
           <div class="xp-bar"><i style="width:${xpPct}%"></i></div>
           <div class="xp-meta">
             <span>${mastery.xp} / ${need} XP</span>
-            <span>+${Math.round(masteryBonusFor(mastery.level) * 100)}% sword damage</span>
+            <span>+${Math.round(masteryBonusFor(mastery.level) * 100)}% class damage</span>
           </div>
-          <div class="box-sub" style="margin:9px 0 0">Melee kills grant Mastery XP; the Warden grants a +500 Epiphany and the Desert King +800. Each level adds +2% sword damage. ${state.enemiesKilled} creature${state.enemiesKilled === 1 ? '' : 's'} felled · ${minutes}m ${seconds.toString().padStart(2, '0')}s in the wilds.</div>
+          <div class="box-sub" style="margin:9px 0 0">Kills with the equipped weapon class grant its Mastery XP; the Warden grants +500 XP and the Desert King +800 XP to the equipped class. Each level adds +2% class damage and 1 skill point for the Crafting Table skill trees. ${state.enemiesKilled} creature${state.enemiesKilled === 1 ? '' : 's'} felled · ${minutes}m ${seconds.toString().padStart(2, '0')}s in the wilds.</div>
         </div>
 
         <div class="card-box">
@@ -375,7 +564,7 @@ function craftTab(game: Game, view: WorkshopViewState): string {
             ? 'Scorched Sands has turned to living glass. Prismatic Shards rise from the dunes, sandstone veins shine under the surface, and glass-touched creatures answer sword hits with a glass shard. Forge the Prismatic Crown from Living Glass and Prismatic Shards — the World Thread is complete.'
             : flags.bloom
               ? 'The Verdant Expanse has mutated. Blossoms glow on every hill, new Bloomling creatures roam the wilds, and the sky is warmer. Forge the four outer-biome relics, then wake the Desert King at the Sun Throne in Scorched Sands.'
-              : 'The Overgrown Warden sleeps above the eastern altar, sealing something old beneath the roots. Waking it will change the forest forever.'}</div>
+              : 'The Overgrown Warden sleeps in its ancient seal, waiting to be summoned by Warden\'s Awakening. Waking it will change the forest forever.'}</div>
         </div>
       </div>
     </div>
@@ -481,17 +670,22 @@ function provisionsTab(game: Game, view: WorkshopViewState): string {
 
 export function renderWorkshopHTML(game: Game, view: WorkshopViewState): string {
   const state = game.state;
-  const body = view.tab === 'refine' ? refineTab(game, view)
+  const body = view.tab === 'table' ? tableTab(game, view)
+    : view.tab === 'refine' ? refineTab(game, view)
     : view.tab === 'attune' ? attuneTab(game, view)
     : view.tab === 'craft' ? craftTab(game, view)
     : provisionsTab(game, view);
-  const title = view.tab === 'refine' ? 'The Ashen Anvil'
+  const title = view.tab === 'table' ? 'The Crafting Table'
+    : view.tab === 'refine' ? 'The Ashen Anvil'
     : view.tab === 'attune' ? 'The Void Loom'
     : view.tab === 'craft' ? 'Forge &amp; Reckoning'
     : 'Camp Provisions';
-  const kicker = view.tab === 'provisions' ? 'Sanctuary Forge · Hearth & Pack' : 'Sanctuary Forge · Kaelen &amp; Elara';
-  const sub = view.tab === 'refine'
-    ? 'Refine your gear from +0 to +9. Levels +1 to +5 are safe; the last four steps risk a downgrade to +5. At +9, a weapon awakens.'
+  const kicker = view.tab === 'provisions' ? 'Sanctuary Forge · Hearth & Pack'
+    : view.tab === 'table' ? 'Sanctuary · Workbench' : 'Sanctuary Forge · Kaelen &amp; Elara';
+  const sub = view.tab === 'table'
+    ? 'Forge any of the 13 weapon types or a pickaxe tier, and spend skill points in the six weapon-class skill trees. Forged weapons start at +0 and replace your active weapon; every pickaxe you forge stays in your pack.'
+    : view.tab === 'refine'
+    ? 'Refine your weapon or any pickaxe tier from +0 to +9. Levels +1 to +5 are safe; the last four steps risk a downgrade to +5. At +9, a weapon or pickaxe awakens.'
     : view.tab === 'attune'
       ? 'Rewrite your weapon\'s affixes with currency orbs. Prefixes are offensive; suffixes grant utility. Tiers are capped by item level.'
       : view.tab === 'craft'
@@ -508,6 +702,7 @@ export function renderWorkshopHTML(game: Game, view: WorkshopViewState): string 
         <button class="modal-close" type="button" data-action="close-workshop" aria-label="Close workshop">${ICONS.close}</button>
       </div>
       <div class="tabs">
+        ${view.fromTable ? `<button class="tab ${view.tab === 'table' ? 'active' : ''}" type="button" data-action="tab" data-tab="table">${ICONS.anvil} Crafting Table</button>` : ''}
         <button class="tab ${view.tab === 'refine' ? 'active' : ''}" type="button" data-action="tab" data-tab="refine">${ICONS.anvil} Refinement</button>
         <button class="tab ${view.tab === 'attune' ? 'active' : ''}" type="button" data-action="tab" data-tab="attune">${ICONS.orb} Attunement</button>
         <button class="tab ${view.tab === 'craft' ? 'active' : ''}" type="button" data-action="tab" data-tab="craft">${ICONS.awakening} Crafting &amp; Mastery</button>

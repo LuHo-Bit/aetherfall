@@ -1,8 +1,9 @@
 // Inventory item definitions, storage chests and pack upgrades.
 // Slot data lives in core/types.ts; inventory operations live in systems/inventory.ts.
 import type {
-  BagState, ChestSave, InvKey, InvStack, ItemKey, ToolKey,
+  BagState, ChestSave, InvKey, InvStack, ItemKey, PickaxeId, ToolKey,
 } from '../core/types';
+import { PICKAXE_DEFS, PICKAXE_IDS, isPickaxeId } from './tools';
 
 export const STACK_MAX = 99;
 export const BASE_BAG_SLOTS = 20;
@@ -19,20 +20,21 @@ export interface ItemDef {
 
 // Display/sort order for the pack grid (tools sort before materials).
 export const ITEM_ORDER: ItemKey[] = [
-  'wood', 'gears', 'fallenStars', 'ironOre', 'astralOre',
+  'wood', 'gears', 'fallenStars', 'copperOre', 'ironOre', 'astralOre',
   'fireOre', 'frostOre', 'jungleOre', 'corruptionShards', 'starMetal', 'abyssalOre', 'ignisOre',
   'glass', 'prismShards',
   'stoneBlocks', 'dirt', 'planks', 'campfires', 'chests',
   'glowherb', 'embercap', 'aetherDust',
   'soup', 'stew', 'flask', 'elixir',
-  'cores',
+  'cores', 'awakening',
 ];
 
 export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   wood: { name: 'Wood', icon: 'wood', desc: 'Felled from trees. Used for planks, campfires, chests and the Awakening.', color: '#e0b48a' },
   gears: { name: 'Ancient Gear', icon: 'gear', desc: "Gear nodes in the wilds carry these. Ten forge Warden's Awakening.", color: '#ffd36b' },
   fallenStars: { name: 'Fallen Star', icon: 'star', desc: "A glowing star on the surface. One is needed for Warden's Awakening.", color: '#ffe08a' },
-  ironOre: { name: 'Iron Ore', icon: 'iron', desc: 'Mined from iron veins in the hills. Used for storage chests.', color: '#ffd0bb' },
+  copperOre: { name: 'Copper Ore', icon: 'copper', desc: 'Warm reddish ore near the surface of the Verdant Expanse. Forges Copper Pickaxes and early gear.', color: '#f0a060' },
+  ironOre: { name: 'Iron Ore', icon: 'iron', desc: 'Mined from iron veins in the hills. Used for Iron Pickaxes, storage chests and weapons.', color: '#ffd0bb' },
   astralOre: { name: 'Astral Ore', icon: 'astral', desc: 'Glowing cyan ore deep in the hills. Used for the Aether-Weave Backpack.', color: '#8ff7ff' },
   fireOre: { name: 'Fire Ore', icon: 'fireOre', desc: 'Warm ore from the Scorched Sands. Forges the Cinder Band relic at the Forge.', color: '#ff9a4a' },
   frostOre: { name: 'Frost Ore', icon: 'frostOre', desc: 'Cold blue ore from the Frostbound Peaks. Forges the Rimeglass Charm relic at the Forge.', color: '#9fe8ff' },
@@ -54,19 +56,30 @@ export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   flask: { name: 'Aegis Flask', icon: 'flask', desc: 'Select it on the hotbar and press LMB: absorbs the next hit, then recharges every 30 seconds. Lasts 120 seconds.', color: '#ffd36b' },
   elixir: { name: 'Tesla Elixir', icon: 'elixir', desc: 'Select it on the hotbar and press LMB: melee hits chain lightning to 3 nearby foes for 60 seconds.', color: '#9fe9ff' },
   cores: { name: "Warden's Core", icon: 'core', desc: 'Trophy of the Overgrown Warden. Proof that the Bloom has begun.', color: '#7ff7ff' },
+  awakening: { name: "Warden's Awakening", icon: 'awakening', desc: 'Select it on the hotbar and press LMB anywhere in the world to summon the Overgrown Warden. Used up when it summons.', color: '#ff8ed8' },
   glass: { name: 'Living Glass', icon: 'glass', desc: 'A block of living glass from the Glassified dunes of Scorched Sands. Forges the Prismatic Crown relic at the Forge.', color: '#9fe9f4' },
   prismShards: { name: 'Prismatic Shard', icon: 'prism', desc: 'A rainbow crystal that rises from the Glassified Scorched Sands. Forges the Prismatic Crown relic at the Forge.', color: '#ffd9f2' },
 };
 
-export const TOOL_KEYS: ToolKey[] = ['pickaxe', 'sword'];
+export const TOOL_KEYS: ToolKey[] = [...PICKAXE_IDS, 'sword'];
+
+const PICKAXE_TOOL_DEFS = PICKAXE_IDS.reduce((acc, id) => {
+  const def = PICKAXE_DEFS[id];
+  acc[id] = { name: def.name, icon: def.icon, desc: def.desc, color: def.color };
+  return acc;
+}, {} as Record<PickaxeId, ItemDef>);
 
 export const TOOL_DEFS: Record<ToolKey, ItemDef> = {
-  pickaxe: { name: 'Astral Pickaxe', icon: 'pickaxe', desc: 'Select it on the hotbar and hold LMB to mine. Refine it at the Forge; +9 Awakened digs 2×2 and doubles ore.', color: '#8ff7ff' },
+  ...PICKAXE_TOOL_DEFS,
   sword: { name: 'Astral Greatsword', icon: 'sword', desc: 'Select it on the hotbar and hold LMB to attack. Refine and attune it at the Forge to raise its power.', color: '#8ff7ff' },
 };
 
+export function isPickaxeKey(key: unknown): key is PickaxeId {
+  return isPickaxeId(key);
+}
+
 export function isToolKey(key: unknown): key is ToolKey {
-  return key === 'pickaxe' || key === 'sword';
+  return isPickaxeId(key) || key === 'sword';
 }
 
 export function isItemKey(key: unknown): key is ItemKey {

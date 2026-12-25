@@ -3,10 +3,11 @@
 // (cursor-held stacks, right-click one, Shift-click quick transfer); this module only renders the view.
 import type { Game } from '../game';
 import type { InvKey, InvStack, SaveData } from '../core/types';
-import { formatNumber, HOTBAR_SIZE, hotbarKeyLabel } from '../core/types';
+import { formatNumber, HOTBAR_SIZE, hotbarKeyLabel, Tile, WORLD_W } from '../core/types';
 import { computePickaxeStats, computeSwordStats, ORB_INFO, ORB_ORDER } from '../systems/items';
+import { weaponClassOf } from '../systems/weapons';
 import {
-  CHEST_SLOTS, STACK_MAX, TOOL_DEFS, bagCapacity, chestUsed, findChest, invKeyDef, isToolKey, stackMaxFor,
+  CHEST_SLOTS, STACK_MAX, TOOL_DEFS, bagCapacity, chestUsed, findChest, invKeyDef, isPickaxeKey, isToolKey, stackMaxFor,
 } from '../systems/storage';
 import { PACK_MAX, inventoryUsed, packOverflow, packUsed } from '../systems/inventory';
 import { ICONS } from './icons';
@@ -46,16 +47,19 @@ export function slotMeta(state: SaveData, stack: InvStack): SlotMeta {
     awake: false,
     title: '',
   };
-  if (key === 'pickaxe') {
-    const st = computePickaxeStats(state.pickaxe, state.relics);
-    meta.name = state.pickaxe.name;
-    meta.icon = ICONS.pickaxe;
-    meta.desc = TOOL_DEFS.pickaxe.desc;
-    meta.badge = `+${state.pickaxe.upgradeLevel}`;
+  if (isPickaxeKey(key)) {
+    const pick = state.pickaxes[key];
+    const st = computePickaxeStats(pick, state.relics);
+    meta.name = pick.name;
+    meta.desc = TOOL_DEFS[key].desc;
+    meta.badge = `+${pick.upgradeLevel}`;
     meta.awake = st.isAwakened;
-    meta.title = `${meta.name} +${state.pickaxe.upgradeLevel}${st.isAwakened ? ' · Awakened' : ''}`;
+    meta.title = `${meta.name} +${pick.upgradeLevel}${st.isAwakened ? ' · Awakened' : ''}`;
   } else if (key === 'sword') {
-    const st = computeSwordStats(state.sword, state.mastery, state.relics);
+    // Effective stats of the active weapon with its class mastery (fallback to the melee mirror).
+    const mastery = state.classMastery?.[weaponClassOf(state.sword.id)]
+      ?? { xp: state.mastery.xp, level: state.mastery.level, ranks: {} };
+    const st = computeSwordStats(state.sword, mastery, state.relics);
     meta.name = state.sword.name;
     meta.icon = ICONS.sword;
     meta.desc = TOOL_DEFS.sword.desc;
@@ -136,6 +140,24 @@ function packGridHTML(game: Game): string {
   return `<div class="inv-grid pack-grid">${cells.join('')}</div>`;
 }
 
+// World treasure chests open in this same overlay; they can be picked up once empty.
+function isTreasureChest(game: Game, key: number): boolean {
+  if (key < 0) return false;
+  const col = key % WORLD_W;
+  const row = Math.floor(key / WORLD_W);
+  return game.world.getTile(col, row) === Tile.Treasure;
+}
+
+function chestHint(treasure: boolean, count: number): string {
+  if (!treasure) {
+    return `Click a stack to pick it up, then click a slot to place, swap or merge it. <b>Right-click</b> picks up half a stack or places one item. <b>Shift-click</b> quick-moves a whole stack between this chest and your inventory. Chests hold ${CHEST_SLOTS} slots and keep their contents when you close them. Press <span class="key">Esc</span> or <span class="key">E</span> to close the chest; any stack on the cursor returns safely first.`;
+  }
+  if (count === 0) {
+    return `This treasure chest is empty. Close it and break it with your pickaxe to take it as a Storage Chest you can place anywhere. Press <span class="key">Esc</span> or <span class="key">E</span> to close.`;
+  }
+  return `Take the items out of this treasure chest: click a stack to pick it up, then click a slot in your pack or hotbar to place it. <b>Right-click</b> picks up half a stack, and <b>Shift-click</b> quick-moves a whole stack to your inventory. When the chest is empty, break it with your pickaxe to take it as a Storage Chest.`;
+}
+
 function chestGridHTML(game: Game, slots: (InvStack | null)[]): string {
   const state = game.state;
   const cells: string[] = [];
@@ -187,6 +209,8 @@ function chestPanel(game: Game): string {
   const state = game.state;
   const chest = findChest(state.chests, game.openChestKey);
   if (!chest) return '<div class="result-banner fail show">This chest is no longer here.</div>';
+  const treasure = isTreasureChest(game, chest.key);
+  const chestName = treasure ? 'Treasure Chest' : 'Storage Chest';
   const chestCount = chestUsed(chest.slots);
   const cap = bagCapacity(state.bag);
   const used = packUsed(state.pack, cap);
@@ -197,7 +221,7 @@ function chestPanel(game: Game): string {
       <div class="chest-layout">
         <section class="storage-col chest-panel">
           <div class="storage-col-head">
-            <span>${ICONS.chest} Storage Chest <small class="head-sub">${chestCount} / ${CHEST_SLOTS} slots</small></span>
+            <span>${ICONS.chest} ${chestName} <small class="head-sub">${chestCount} / ${CHEST_SLOTS} slots</small></span>
             <div class="storage-actions inline">
               <button class="btn btn-ghost btn-small" type="button" data-action="sort-chest">Sort Chest</button>
               <button class="btn btn-ghost btn-small" type="button" data-action="deposit-all" title="Move every carried stack into this chest" ${carried > 0 ? '' : 'disabled'}>Deposit All</button>
@@ -217,20 +241,26 @@ function chestPanel(game: Game): string {
         </section>
       </div>
       ${walletHTML(game)}
-      <div class="storage-hint">Click a stack to pick it up, then click a slot to place, swap or merge it. <b>Right-click</b> picks up half a stack or places one item. <b>Shift-click</b> quick-moves a whole stack between this chest and your inventory. Chests hold ${CHEST_SLOTS} slots and keep their contents when you close them. Press <span class="key">Esc</span> or <span class="key">E</span> to close the chest; any stack on the cursor returns safely first.</div>`;
+      <div class="storage-hint">${chestHint(treasure, chestCount)}</div>`;
 }
 
 export function renderStorageHTML(game: Game, view: StorageView): string {
   const isChest = view.kind === 'chest';
+  const treasure = isChest && isTreasureChest(game, view.key);
+  const kicker = isChest ? (treasure ? 'World Treasure · Inventory' : 'Base Storage · Inventory') : 'Inventory & Wallet';
+  const title = isChest ? (treasure ? 'Treasure Chest' : 'Storage Chest') : "Wayfarer's Pack";
+  const sub = isChest
+    ? (treasure
+      ? 'Take items out of the chest into your hotbar and pack. When the chest is empty, break it with your pickaxe to keep it as a Storage Chest.'
+      : 'Move stacks between the chest and your hotbar and pack. Click to carry a stack, right-click for half or one, Shift-click to quick-transfer.')
+    : 'Click a slot to pick up its stack, click again to place, swap or merge it. Right-click takes half a stack (or places one item). Your hotbar slots are part of your inventory.';
   return `
     <div class="overlay-panel storage-panel">
       <div class="modal-head">
         <div>
-          <div class="modal-kicker">${isChest ? 'Base Storage · Inventory' : 'Inventory & Wallet'}</div>
-          <h2 class="modal-title">${isChest ? 'Storage Chest' : "Wayfarer's Pack"}</h2>
-          <div class="modal-sub">${isChest
-            ? 'Move stacks between the chest and your hotbar and pack. Click to carry a stack, right-click for half or one, Shift-click to quick-transfer.'
-            : 'Click a slot to pick up its stack, click again to place, swap or merge it. Right-click takes half a stack (or places one item). Your hotbar slots are part of your inventory.'}</div>
+          <div class="modal-kicker">${kicker}</div>
+          <h2 class="modal-title">${title}</h2>
+          <div class="modal-sub">${sub}</div>
         </div>
         <button class="modal-close" type="button" data-action="close-storage" aria-label="Close">${ICONS.close}</button>
       </div>
@@ -265,8 +295,9 @@ export function detailHTML(state: SaveData, kind: 'hotbar' | 'pack' | 'chest', i
   let hint = 'Left-click: pick up / place / swap / merge · Right-click: take half or place one';
   if (kind === 'chest') hint = 'Left-click: pick up / place · Right-click: take half or place one · Shift-click: quick-move to inventory';
   else if (kind === 'hotbar' || kind === 'pack') hint = 'Left-click: pick up / place / swap / merge · Right-click: take half or place one' + (kind === 'hotbar' ? ' · select with its number key to use it' : '');
-  const extra = meta.key === 'pickaxe' || meta.key === 'sword'
-    ? ` <span class="detail-badge ${meta.awake ? 'awake' : ''}">${meta.awake ? '✦ ' : ''}+${meta.key === 'pickaxe' ? state.pickaxe.upgradeLevel : state.sword.upgradeLevel}${meta.awake ? ' Awakened' : ''}</span>`
+  const toolLevel = meta.key === 'sword' ? state.sword.upgradeLevel : isPickaxeKey(meta.key) ? state.pickaxes[meta.key].upgradeLevel : 0;
+  const extra = meta.key === 'sword' || isPickaxeKey(meta.key)
+    ? ` <span class="detail-badge ${meta.awake ? 'awake' : ''}">${meta.awake ? '✦ ' : ''}+${toolLevel}${meta.awake ? ' Awakened' : ''}</span>`
     : '';
   return `<b>${meta.name}</b>${extra}${countText} <span class="detail-where">${where}</span><span class="detail-desc">${meta.desc}</span><span class="detail-hint">${hint}</span>`;
 }

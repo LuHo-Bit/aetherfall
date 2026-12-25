@@ -1,15 +1,17 @@
 import type {
-  Affix, BagState, ChestSave, InvStack, ItemInstance, ItemKey, MasteryState, OrbCounts, OrbType, PickaxeStats,
-  RelicId, Resources, SaveData, StatKey, SwordStats, WorldFlags, PlayerSave, TombstoneSave, ToolKey,
+  Affix, BagState, ChestSave, ClassMastery, InvStack, ItemInstance, ItemKey, MasteryState, OrbCounts, OrbType, PickaxeId, PickaxeStats,
+  RelicId, Resources, SaveData, StatKey, SwordStats, WeaponId, WorldFlags, PlayerSave, TombstoneSave, ToolKey,
 } from '../core/types';
 import {
   SAVE_VERSION, WORLD_H, PLAYER_MAX_Y, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR_SIZE,
-  LEGACY_WORLD_W, LEGACY_WORLD_H,
+  LEGACY_WORLD_W, LEGACY_WORLD_H, LEGACY3_WORLD_W, LEGACY3_WORLD_H, VERDANT_W, OUTER_BIOME_W,
 } from '../core/types';
 
-// Number of Fallen Stars in the world (one per starCols entry in world.ts).
-const MAX_STARS = 11;
-// Save version 2 (112 x 48 world) is migrated to the current 512 x 128 world on load.
+// Number of Fallen Stars in the world: ten in the Verdant wilds and ten in every outer biome,
+// with room to spare (one per starCols entry in mapgen.ts).
+const MAX_STARS = 60;
+// Save version 2 (112 x 48 world) and versions 3-4 (512 x 128 world) are migrated to the current
+// 5120 x 128 world on load.
 const LEGACY_WORLD_VERSION = 2;
 // Versions 2 and 3 stored the hotbar as shortcuts and backpack stacks as a key layout; both migrate to slots.
 const LEGACY_INVENTORY_VERSION = 3;
@@ -19,10 +21,14 @@ import {
   BACKPACK_SLOTS, BASE_BAG_SLOTS, CHEST_SLOTS, ITEM_ORDER, SATCHEL_SLOTS, STACK_MAX,
   isInvKey, isToolKey, stackMaxFor,
 } from './storage';
+import { PICKAXE_DEFS, PICKAXE_IDS, isPickaxeId } from './tools';
 import { PACK_MAX, emptySlots, invAdd, syncInventoryResources } from './inventory';
-import { sanitizeExplored } from './exploration';
+import { migrateCol512, migrateExplored512, sanitizeExplored } from './exploration';
 import { RELIC_IDS, relicBonuses } from './relics';
 import { DEFAULT_MAP_SEED, MAX_MAP_SEED } from '../world/mapgen';
+import {
+  WEAPON_IDS, WEAPON_CLASS_IDS, SKILL_TREES, computeSkillMods, createDefaultClassMasteries, weaponDef,
+} from './weapons';
 
 // Metin2-style refinement curve: cumulative bonus over +0.
 export const UPGRADE_BONUS = [0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.35, 0.45, 0.55, 0.80];
@@ -113,17 +119,37 @@ export function createDefaultSword(): ItemInstance {
   };
 }
 
-export function createDefaultPickaxe(): ItemInstance {
+export function createWeapon(id: WeaponId): ItemInstance {
+  const def = weaponDef(id);
   return {
-    id: 'pickaxe',
-    name: 'Astral Pickaxe',
-    baseDamage: 3,
-    baseSpeed: 0.42,
-    basePower: 2,
-    baseTime: 0.42,
+    id,
+    name: def.name,
+    baseDamage: def.baseDamage,
+    baseSpeed: def.baseSpeed,
     upgradeLevel: 0,
     affixes: { prefix: null, suffix: null },
   };
+}
+
+export function createDefaultPickaxe(id: PickaxeId = 'copperPickaxe'): ItemInstance {
+  const def = PICKAXE_DEFS[id];
+  return {
+    id,
+    name: def.name,
+    baseDamage: 3,
+    baseSpeed: def.time,
+    basePower: def.power,
+    baseTime: def.time,
+    upgradeLevel: 0,
+    affixes: { prefix: null, suffix: null },
+  };
+}
+
+// Every pickaxe tier keeps its own refinement record, so owning several tiers keeps each +level.
+export function createDefaultPickaxes(): Record<PickaxeId, ItemInstance> {
+  const out = {} as Record<PickaxeId, ItemInstance>;
+  for (const id of PICKAXE_IDS) out[id] = createDefaultPickaxe(id);
+  return out;
 }
 
 export function createDefaultOrbs(): OrbCounts {
@@ -141,6 +167,7 @@ export function createDefaultResources(): Resources {
   return {
     gold: 280,
     stones: 2,
+    awakening: 0,
     wood: 0,
     gears: 0,
     fallenStars: 0,
@@ -152,6 +179,7 @@ export function createDefaultResources(): Resources {
     stew: 0,
     flask: 0,
     elixir: 0,
+    copperOre: 0,
     ironOre: 0,
     astralOre: 0,
     stoneBlocks: 0,
@@ -176,7 +204,7 @@ export function createDefaultResources(): Resources {
 function createStarterInventory(): { hotbar: (InvStack | null)[]; pack: (InvStack | null)[] } {
   const hotbar = emptySlots(HOTBAR_SIZE);
   const pack = emptySlots(PACK_MAX);
-  hotbar[0] = { key: 'pickaxe', count: 1 };
+  hotbar[0] = { key: 'copperPickaxe', count: 1 };
   hotbar[1] = { key: 'sword', count: 1 };
   hotbar[2] = { key: 'dirt', count: 20 };
   hotbar[3] = { key: 'planks', count: 30 };
@@ -202,12 +230,13 @@ export function createDefaultSave(seed: number = DEFAULT_MAP_SEED): SaveData {
     version: SAVE_VERSION,
     seed,
     sword: createDefaultSword(),
-    pickaxe: createDefaultPickaxe(),
+    pickaxes: createDefaultPickaxes(),
     orbs: createDefaultOrbs(),
     relics: [],
     resources: createDefaultResources(),
     flags: createDefaultFlags(),
     mastery: { xp: 0, level: 1 },
+    classMastery: createDefaultClassMasteries(),
     player: { x: 12.5, y: WORLD_H - CAMP_SURFACE_ROW, hp: 100 },
     hasAwakening: false,
     hasThrusters: false,
@@ -244,7 +273,7 @@ export function masteryXpForLevel(level: number): number {
   return Math.round(100 * Math.pow(1.15, level - 1));
 }
 
-export function addMasteryXp(mastery: MasteryState, amount: number): number {
+export function addMasteryXp(mastery: { xp: number; level: number }, amount: number): number {
   const before = mastery.level;
   mastery.xp += amount;
   let guard = 0;
@@ -257,21 +286,28 @@ export function addMasteryXp(mastery: MasteryState, amount: number): number {
 }
 
 // Forge relics add their bonuses on top of the weapon's own stats (affixes, refinement, mastery).
-export function computeSwordStats(sword: ItemInstance, mastery: MasteryState, relics: readonly RelicId[] = []): SwordStats {
+export function computeSwordStats(sword: ItemInstance, mastery: ClassMastery, relics: readonly RelicId[] = []): SwordStats {
+  const def = weaponDef(sword.id);
+  const cls = def.class;
+  const { mods, keystones } = computeSkillMods(cls, mastery?.ranks ?? {});
   const level = sword.upgradeLevel;
   const upgradeMult = UPGRADE_BONUS[level] ?? 0;
   const relic = relicBonuses(relics);
   const affixDamagePct = sumAffix(sword, 'damagePct');
-  const damagePct = affixDamagePct + relic.damagePct;
-  const speedPct = sumAffix(sword, 'speedPct');
-  const critPct = sumAffix(sword, 'critPct') + relic.critPct;
-  const movePct = sumAffix(sword, 'movePct') + relic.movePct;
-  const lifeFlat = sumAffix(sword, 'lifeFlat') + relic.lifeFlat;
-  const masteryBonus = masteryBonusFor(mastery.level);
+  const skillDamagePct = mods.damagePct;
+  const damagePct = affixDamagePct + relic.damagePct + skillDamagePct;
+  const speedPct = sumAffix(sword, 'speedPct') + mods.attackSpeedPct;
+  const critPct = sumAffix(sword, 'critPct') + relic.critPct + mods.critPct;
+  const movePct = sumAffix(sword, 'movePct') + relic.movePct + mods.movePct;
+  const lifeFlat = sumAffix(sword, 'lifeFlat') + relic.lifeFlat + mods.lifeFlat;
+  const masteryBonus = masteryBonusFor(mastery?.level ?? 1);
   const damage = sword.baseDamage * (1 + upgradeMult) * (1 + damagePct / 100) * (1 + masteryBonus);
   const displaySpeed = sword.baseSpeed / (1 + speedPct / 100);
   // The real swing interval is compressed for snappy play; the sheet value stays close to the GDD.
   const interval = (sword.baseSpeed * 0.45) / (1 + speedPct / 100);
+  // Overclock's fire-rate and duration changes live in its skill-node mods (see systems/weapons.ts).
+  const turretRateMult = Math.max(0.1, 1 + mods.turretRatePct / 100);
+  const turretDuration = (def.turretDuration ?? 0) * Math.max(0.1, 1 + mods.turretDurationPct / 100);
   return {
     damage,
     interval,
@@ -285,14 +321,33 @@ export function computeSwordStats(sword: ItemInstance, mastery: MasteryState, re
     moveBonus: movePct / 100,
     lifeBonus: lifeFlat,
     isAwakened: level >= 9,
+    weaponClass: cls,
+    weaponKind: def.kind,
+    range: (def.range ?? 2.0) * (1 + mods.rangePct / 100),
+    manaCost: def.manaCost ?? 0,
+    manaMax: 100 + mods.manaMax,
+    manaRegen: 14 * (1 + mods.manaRegenPct / 100),
+    projectiles: Math.max(1, def.projectiles ?? 1) + mods.projectiles,
+    lifestealPct: mods.lifestealPct,
+    damageTakenMult: 1 + mods.damageTakenPct / 100,
+    maxHpMult: Math.max(0.1, 1 + mods.maxHpPct / 100),
+    summonDuration: (def.summonDuration ?? 0) * (1 + mods.summonDurationPct / 100),
+    summonInterval: def.summonInterval ?? 0.55,
+    summonDamage: damage * (1 + mods.summonDamagePct / 100),
+    turretDuration,
+    turretInterval: (def.turretInterval ?? 0.45) / turretRateMult,
+    turretDamage: damage * (1 + mods.turretDamagePct / 100),
+    keystones: keystones as unknown as Record<string, boolean>,
+    skillDamagePct,
   };
 }
 
 export function computePickaxeStats(pickaxe: ItemInstance, relics: readonly RelicId[] = []): PickaxeStats {
   const level = pickaxe.upgradeLevel;
   const relic = relicBonuses(relics);
+  // The tier alone sets the break power. Refinement (+0 to +9) only raises break speed.
   return {
-    power: (pickaxe.basePower ?? 2) + level,
+    power: pickaxe.basePower ?? 2,
     interval: (pickaxe.baseTime ?? 0.42) / (1 + level * 0.06 + relic.miningPct / 100),
     speedBonus: level * 6,
     isAwakened: level >= 9,
@@ -338,8 +393,8 @@ export interface OrbResult {
 
 // Applies an orb's effect to the item. The caller consumes the orb only when `ok` is true.
 export function applyOrb(item: ItemInstance, orb: OrbType): OrbResult {
-  if (item.id !== 'sword') {
-    return { ok: false, message: 'Only weapons can hold attuned affixes in this prototype.' };
+  if (isPickaxeId(item.id)) {
+    return { ok: false, message: 'Only weapons can hold attuned affixes.' };
   }
   switch (orb) {
     case 'transmutation': {
@@ -432,22 +487,24 @@ function cleanAffix(raw: unknown, kind: 'prefix' | 'suffix'): Affix | null {
   return affix;
 }
 
-function cleanTombstone(raw: unknown, legacy: boolean): TombstoneSave | null {
+function cleanTombstone(raw: unknown, legacy: boolean | 'v5'): TombstoneSave | null {
   if (!isRecord(raw)) return null;
   const gold = cleanInt(raw.gold, 0, 0, 1_000_000_000);
   const orbs = cleanOrbs(raw.orbs, ZERO_ORBS);
   if (gold <= 0 && !ORB_ORDER.some((k) => orbs[k] > 0)) return null;
   // Version 2 saves stored the world 80 rows lower: add the height difference.
-  const rawY = legacy ? cleanNum(raw.y, 24, 2, 44) + (WORLD_H - LEGACY_WORLD_H) : cleanNum(raw.y, 24, 2, WORLD_H - 4);
+  const rawY = legacy === true ? cleanNum(raw.y, 24, 2, 44) + (WORLD_H - LEGACY_WORLD_H) : cleanNum(raw.y, 24, 2, WORLD_H - 4);
+  // Versions 3-4 stored a 512-wide world: stretch the tombstone column into the new biomes.
+  const rawX = legacy === 'v5' ? migrateCol512(cleanNum(raw.x, 40, 1, LEGACY3_WORLD_W - 1)) : cleanNum(raw.x, 40, 1, WORLD_W - 1);
   return {
-    x: cleanNum(raw.x, 40, 1, WORLD_W - 1),
+    x: cleanNum(rawX, 40, 1, WORLD_W - 1),
     y: cleanNum(rawY, WORLD_H - 24, 2, WORLD_H - 4),
     gold,
     orbs,
   };
 }
 
-// Maps a version 2 cell key (112-wide grid) to the 512-wide grid. Bedrock rows 46-47 are dropped.
+// Maps a version 2 cell key (112-wide grid) to the current grid. Bedrock rows 46-47 are dropped.
 function migrateCellKey(key: number): number | null {
   const col = key % LEGACY_WORLD_W;
   const row = Math.floor(key / LEGACY_WORLD_W);
@@ -455,9 +512,24 @@ function migrateCellKey(key: number): number | null {
   return row * WORLD_W + col;
 }
 
+// Maps a version 3/4 cell key (512-wide grid) to the current grid.
+const HELPER_ROW_LIMIT = LEGACY3_WORLD_H - 1;
+function migrateCellKey512(key: number): number | null {
+  if (key < 0 || key >= LEGACY3_WORLD_W * LEGACY3_WORLD_H) return null;
+  const col = key % LEGACY3_WORLD_W;
+  const row = Math.floor(key / LEGACY3_WORLD_W);
+  if (row < 0 || row > HELPER_ROW_LIMIT || col >= LEGACY3_WORLD_W) return null;
+  return row * WORLD_W + migrateCol512(col);
+}
+
+// Version 6 and older saves stored every pickaxe under the single tool key 'pickaxe' (the Astral Pickaxe).
+function migrateToolKey(key: string): string {
+  return key === 'pickaxe' ? 'astralPickaxe' : key;
+}
+
 // Keeps only valid chest stores: in-bounds cell keys, unique chests, 24 slots, each a valid stack.
 // Chests may hold tools as well as materials now that tools are real inventory items.
-function cleanChests(raw: unknown, legacy: boolean): ChestSave[] {
+function cleanChests(raw: unknown, legacy: boolean | 'v5'): ChestSave[] {
   if (!Array.isArray(raw)) return [];
   const out: ChestSave[] = [];
   const seen = new Set<number>();
@@ -467,9 +539,13 @@ function cleanChests(raw: unknown, legacy: boolean): ChestSave[] {
     const key = entry.key;
     if (typeof key !== 'number' || !Number.isInteger(key)) continue;
     let newKey = key;
-    if (legacy) {
+    if (legacy === true) {
       if (key < 0 || key >= LEGACY_WORLD_W * LEGACY_WORLD_H) continue;
       const mapped = migrateCellKey(key);
+      if (mapped === null) continue;
+      newKey = mapped;
+    } else if (legacy === 'v5') {
+      const mapped = migrateCellKey512(key);
       if (mapped === null) continue;
       newKey = mapped;
     }
@@ -479,16 +555,17 @@ function cleanChests(raw: unknown, legacy: boolean): ChestSave[] {
     const slots: (InvStack | null)[] = [];
     for (let i = 0; i < CHEST_SLOTS; i++) {
       const s = rawSlots[i];
-      if (!isRecord(s) || typeof s.key !== 'string' || !isInvKey(s.key)) {
+      const key = isRecord(s) && typeof s.key === 'string' ? migrateToolKey(s.key) : '';
+      if (!isRecord(s) || !isInvKey(key)) {
         slots.push(null);
         continue;
       }
-      if (isToolKey(s.key)) {
-        slots.push({ key: s.key, count: 1 });
+      if (isToolKey(key)) {
+        slots.push({ key, count: 1 });
         continue;
       }
       const count = cleanInt(s.count, 0, 0, STACK_MAX);
-      slots.push(count > 0 ? { key: s.key, count } : null);
+      slots.push(count > 0 ? { key, count } : null);
     }
     out.push({ key: newKey, slots });
   }
@@ -506,8 +583,9 @@ const LEGACY_HOTBAR_RESOURCE: Record<string, ItemKey> = {
 type InventoryArrays = { hotbar: (InvStack | null)[]; pack: (InvStack | null)[] };
 
 function cleanInvStack(raw: unknown, seenTools: Set<string>): InvStack | null {
-  if (!isRecord(raw) || typeof raw.key !== 'string' || !isInvKey(raw.key)) return null;
-  const key = raw.key;
+  if (!isRecord(raw) || typeof raw.key !== 'string') return null;
+  const key = migrateToolKey(raw.key);
+  if (!isInvKey(key)) return null;
   if (isToolKey(key)) {
     if (seenTools.has(key)) return null;
     seenTools.add(key);
@@ -517,15 +595,26 @@ function cleanInvStack(raw: unknown, seenTools: Set<string>): InvStack | null {
   return count > 0 ? { key, count } : null;
 }
 
-// Both tools must always exist somewhere in the carried inventory so a damaged save cannot soft-lock mining.
-function ensureTools(hotbar: (InvStack | null)[], pack: (InvStack | null)[], cap: number, seenTools: Set<string>): void {
-  for (const tool of ['pickaxe', 'sword'] as ToolKey[]) {
-    if (seenTools.has(tool)) continue;
-    const free = hotbar.indexOf(null);
-    if (free >= 0) hotbar[free] = { key: tool, count: 1 };
-    else invAdd(hotbar, pack, cap, tool, 1, true);
-    seenTools.add(tool);
-  }
+function addTool(hotbar: (InvStack | null)[], pack: (InvStack | null)[], cap: number, tool: ToolKey): void {
+  const free = hotbar.indexOf(null);
+  if (free >= 0) hotbar[free] = { key: tool, count: 1 };
+  else invAdd(hotbar, pack, cap, tool, 1, true);
+}
+
+// The sword must always exist somewhere in the carried inventory so a damaged save cannot soft-lock combat.
+function ensureSword(hotbar: (InvStack | null)[], pack: (InvStack | null)[], cap: number, seenTools: Set<string>): void {
+  if (seenTools.has('sword')) return;
+  addTool(hotbar, pack, cap, 'sword');
+  seenTools.add('sword');
+}
+
+// At least one pickaxe must exist in the inventory or a chest so mining cannot soft-lock.
+export function ensurePickaxe(hotbar: (InvStack | null)[], pack: (InvStack | null)[], cap: number, chests: readonly ChestSave[]): void {
+  const carried = [...hotbar, ...pack].some((s) => s !== null && isPickaxeId(s.key));
+  if (carried) return;
+  const stored = chests.some((c) => c.slots.some((s) => s !== null && isPickaxeId(s.key)));
+  if (stored) return;
+  addTool(hotbar, pack, cap, 'copperPickaxe');
 }
 
 function cleanSlotInventory(rawHotbar: unknown, rawPack: unknown, cap: number): InventoryArrays {
@@ -542,7 +631,7 @@ function cleanSlotInventory(rawHotbar: unknown, rawPack: unknown, cap: number): 
     const stack = cleanInvStack(packList[i], seenTools);
     if (stack) pack[i] = stack;
   }
-  ensureTools(hotbar, pack, cap, seenTools);
+  ensureSword(hotbar, pack, cap, seenTools);
   return { hotbar, pack };
 }
 
@@ -568,9 +657,10 @@ function migrateLegacyInventory(rawHotbar: unknown, rawBagLayout: unknown, rem: 
     const value = order[i];
     if (typeof value !== 'string') continue;
     if (value === 'pickaxe' || value === 'sword') {
-      if (!seenTools.has(value)) {
-        hotbar[i] = { key: value, count: 1 };
-        seenTools.add(value);
+      const tool: ToolKey = value === 'pickaxe' ? 'astralPickaxe' : 'sword';
+      if (!seenTools.has(tool)) {
+        hotbar[i] = { key: tool, count: 1 };
+        seenTools.add(tool);
       }
       continue;
     }
@@ -593,7 +683,7 @@ function migrateLegacyInventory(rawHotbar: unknown, rawBagLayout: unknown, rem: 
       rem[key] = left - added;
     }
   }
-  ensureTools(hotbar, pack, cap, seenTools);
+  ensureSword(hotbar, pack, cap, seenTools);
   return { hotbar, pack };
 }
 
@@ -603,30 +693,41 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const base = createDefaultSave();
   if (!isRecord(raw)) return base;
   const legacyWorld = raw.version === LEGACY_WORLD_VERSION;
+  const legacy512World = raw.version === 3 || raw.version === 4;
   const legacyInventory = raw.version === LEGACY_WORLD_VERSION || raw.version === LEGACY_INVENTORY_VERSION;
-  if (raw.version !== SAVE_VERSION && !legacyInventory) return base;
+  const legacyV5 = raw.version === 5;
+  const legacyV6 = raw.version === 6;
+  if (raw.version !== SAVE_VERSION && !legacyInventory && !legacy512World && !legacyV5 && !legacyV6) return base;
+  const chestWorld: boolean | 'v5' = legacyWorld ? true : legacy512World ? 'v5' : false;
 
   const rawSword = isRecord(raw.sword) ? raw.sword : {};
   const rawAffixes = isRecord(rawSword.affixes) ? rawSword.affixes : {};
+  const swordId: WeaponId = typeof rawSword.id === 'string' && (WEAPON_IDS as string[]).includes(rawSword.id)
+    ? rawSword.id as WeaponId : 'sword';
   const sword: ItemInstance = {
-    ...base.sword,
+    ...createWeapon(swordId),
     upgradeLevel: cleanInt(rawSword.upgradeLevel, 0, 0, 9),
     affixes: {
       prefix: cleanAffix(rawAffixes.prefix, 'prefix'),
       suffix: cleanAffix(rawAffixes.suffix, 'suffix'),
     },
   };
-  const rawPickaxe = isRecord(raw.pickaxe) ? raw.pickaxe : {};
-  const pickaxe: ItemInstance = {
-    ...base.pickaxe,
-    upgradeLevel: cleanInt(rawPickaxe.upgradeLevel, 0, 0, 9),
-    affixes: { prefix: null, suffix: null },
-  };
+  // Version 6 and older kept one pickaxe: it becomes the Astral Pickaxe and keeps its +level.
+  const rawPickaxes = isRecord(raw.pickaxes) ? raw.pickaxes : null;
+  const oldPickaxe = !rawPickaxes && isRecord(raw.pickaxe) ? raw.pickaxe : null;
+  const pickaxes = createDefaultPickaxes();
+  for (const id of PICKAXE_IDS) {
+    const rawItem = rawPickaxes && isRecord(rawPickaxes[id]) ? rawPickaxes[id] : null;
+    const level = rawItem
+      ? cleanInt(rawItem.upgradeLevel, 0, 0, 9)
+      : id === 'astralPickaxe' && oldPickaxe ? cleanInt(oldPickaxe.upgradeLevel, 0, 0, 9) : 0;
+    pickaxes[id] = { ...createDefaultPickaxe(id), upgradeLevel: level };
+  }
 
   const rawRes = isRecord(raw.resources) ? raw.resources : null;
   const emptyRes: Resources = {
-    gold: 0, stones: 0, wood: 0, gears: 0, fallenStars: 0, dirt: 0, planks: 0,
-    campfires: 0, chests: 0, soup: 0, stew: 0, flask: 0, elixir: 0, ironOre: 0,
+    gold: 0, stones: 0, awakening: 0, wood: 0, gears: 0, fallenStars: 0, dirt: 0, planks: 0,
+    campfires: 0, chests: 0, soup: 0, stew: 0, flask: 0, elixir: 0, copperOre: 0, ironOre: 0,
     astralOre: 0, stoneBlocks: 0, cores: 0, glowherb: 0, embercap: 0, aetherDust: 0,
     fireOre: 0, frostOre: 0, jungleOre: 0, corruptionShards: 0, starMetal: 0, abyssalOre: 0, ignisOre: 0,
     glass: 0, prismShards: 0,
@@ -643,6 +744,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   };
   bag.backpack = bag.satchel && (rawBag ? cleanBool(rawBag.backpack, false) : false);
   const cap = BASE_BAG_SLOTS + (bag.satchel ? SATCHEL_SLOTS : 0) + (bag.backpack ? BACKPACK_SLOTS : 0);
+  const chests = cleanChests(raw.chests, chestWorld);
 
   let inventory: InventoryArrays;
   if (legacyInventory) {
@@ -655,6 +757,18 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   } else {
     inventory = cleanSlotInventory(raw.hotbar, raw.pack, cap);
   }
+  // Old saves kept one shared pickaxe: if it was carried, a migrated 'pickaxe' stack in a chest is a duplicate.
+  if (!rawPickaxes) {
+    const carriedAstral = [...inventory.hotbar, ...inventory.pack].some((s) => s !== null && s.key === 'astralPickaxe');
+    if (carriedAstral) {
+      for (const c of chests) {
+        for (let i = 0; i < c.slots.length; i++) {
+          if (c.slots[i]?.key === 'astralPickaxe') c.slots[i] = null;
+        }
+      }
+    }
+  }
+  ensurePickaxe(inventory.hotbar, inventory.pack, cap, chests);
 
   const rawFlags = isRecord(raw.flags) ? raw.flags : {};
   const flags: WorldFlags = {
@@ -666,6 +780,26 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   };
 
   const rawMastery = isRecord(raw.mastery) ? raw.mastery : {};
+  // Per-class mastery (v6). Version 5 and older saves carried a single melee mastery: keep it as the melee tree.
+  const rawClassMastery = isRecord(raw.classMastery) ? raw.classMastery : null;
+  const classMastery = createDefaultClassMasteries();
+  for (const cls of WEAPON_CLASS_IDS) {
+    const m = classMastery[cls];
+    if (rawClassMastery) {
+      const rm = isRecord(rawClassMastery[cls]) ? rawClassMastery[cls] as Record<string, unknown> : {};
+      m.level = cleanInt(rm.level, 1, 1, 999);
+      m.xp = cleanInt(rm.xp, 0);
+      const ranks = isRecord(rm.ranks) ? rm.ranks : {};
+      for (const n of SKILL_TREES[cls]) {
+        const r = cleanInt(ranks[n.id], 0, 0, n.maxRank);
+        if (r > 0) m.ranks[n.id] = r;
+      }
+    }
+  }
+  if (!rawClassMastery) {
+    classMastery.melee.level = cleanInt(rawMastery.level, base.mastery.level, 1, 999);
+    classMastery.melee.xp = cleanInt(rawMastery.xp, base.mastery.xp);
+  }
   const rawPlayer = isRecord(raw.player) ? raw.player : {};
   const collectedStars = Array.isArray(raw.collectedStars)
     ? Array.from(new Set(raw.collectedStars.filter((n): n is number =>
@@ -682,9 +816,17 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
       if (e[0] < 0 || e[0] >= legacyTileLimit) continue;
       const mapped = migrateCellKey(e[0]);
       if (mapped !== null) tileDiff.push([mapped, e[1]]);
+    } else if (legacy512World) {
+      const mapped = migrateCellKey512(e[0]);
+      if (mapped !== null) tileDiff.push([mapped, e[1]]);
     } else if (e[0] >= 0 && e[0] < tileLimit) {
       tileDiff.push([e[0], e[1]]);
     }
+  }
+  // Saves from the old altar days stored hasAwakening: hand the Awakening item to the inventory.
+  const hadAwakening = raw.hasAwakening === true && !flags.wardenDefeated;
+  if (hadAwakening) {
+    invAdd(inventory.hotbar, inventory.pack, cap, 'awakening', 1, true);
   }
 
   // Saves written before the 10-slot hotbar stored the Awakening at slot 5; point those at the sword.
@@ -705,7 +847,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     version: SAVE_VERSION,
     seed: cleanInt(raw.seed, base.seed, 0, MAX_MAP_SEED),
     sword,
-    pickaxe,
+    pickaxes,
     orbs: cleanOrbs(raw.orbs, base.orbs),
     // Older saves had no relics field: they start with none forged.
     relics: Array.isArray(raw.relics)
@@ -714,23 +856,24 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     resources,
     flags,
     mastery: {
-      level: cleanInt(rawMastery.level, base.mastery.level, 1, 999),
-      xp: cleanInt(rawMastery.xp, base.mastery.xp),
+      level: classMastery.melee.level,
+      xp: classMastery.melee.xp,
     },
+    classMastery,
     player,
     hasAwakening: cleanBool(raw.hasAwakening, base.hasAwakening) && !flags.wardenDefeated,
     hasThrusters: cleanBool(raw.hasThrusters, base.hasThrusters),
     collectedStars,
-    explored: sanitizeExplored(raw.explored),
+    explored: legacy512World ? migrateExplored512(raw.explored) : sanitizeExplored(raw.explored),
     tileDiff,
     enemiesKilled: cleanInt(raw.enemiesKilled, 0),
     playTime: cleanNum(raw.playTime, 0, 0, 1_000_000_000),
     selectedSlot,
     hotbar: inventory.hotbar,
     pack: inventory.pack,
-    tombstone: cleanTombstone(raw.tombstone, legacyWorld),
+    tombstone: cleanTombstone(raw.tombstone, chestWorld),
     bag,
-    chests: cleanChests(raw.chests, legacyWorld),
+    chests,
   };
   syncInventoryResources(save);
   return save;

@@ -1,50 +1,49 @@
 // Shared types, constants and lookup tables for Aetherfall.
-// The world keeps the original Verdant Expanse on the west (cols 0-111) and adds four surface biomes to the east.
+// The world is ten times wider than the original 512-column build: the Verdant Expanse keeps the
+// original 112-column home region and adds a wide seeded wild, then four 1000-column outer biomes.
 // Vertically it keeps the original surface rows and adds the Zenith sky above them and the Caverns and Core below.
-export const WORLD_W = 512;
+export const WORLD_W = 5120;
 export const WORLD_H = 128;
-// Sizes of the first (Verdant-only) world, used to migrate older saves and keep its generation identical.
+// Widths of the biomes. Verdant = 1120 columns, each outer biome = 1000 columns (10x the old 512 world).
+export const VERDANT_W = 1120;
+export const OUTER_BIOME_W = 1000;
+// Sizes of older worlds, used to migrate saves: v2 was 112 x 48 and v3/v4 were 512 x 128.
 export const LEGACY_WORLD_W = 112;
 export const LEGACY_WORLD_H = 48;
+export const LEGACY3_WORLD_W = 512;
+export const LEGACY3_WORLD_H = 128;
 // Zenith sky: rows 0..17. Surface islands float in rows 4..11.
 export const ZENITH_ROWS = 18;
 // Highest player y that a save keeps: the open sky above the Zenith lets a double jump rise this far.
 export const PLAYER_MAX_Y = WORLD_H + 16;
 export const ZENITH_LOW_GRAVITY_Y = WORLD_H - 12;
-export const ARENA_SKY_Y = 118; // top of the Verdant sky island floating above the boss arena (row 10)
 // Depth strata below the surface.
 export const CAVERN_TOP_ROW = 58;
 export const CORE_TOP_ROW = 92;
 
 export const CAMP_SURFACE_ROW = 22;
-export const ARENA_SURFACE_ROW = 23;
 export const SANCTUARY_X = 14.5;
 export const POT_X = 11.6;
 export const ALEMBIC_X = 24.3;
 export const SPAWN_X = 12.5;
 export const SPAWN_Y = WORLD_H - CAMP_SURFACE_ROW; // top surface of the camp ground
 
-export const ALTAR_X = 89.5;
-export const ARENA_GROUND_Y = WORLD_H - ARENA_SURFACE_ROW; // 25
-export const ARENA_LEFT = 69.5;
-export const ARENA_RIGHT = 109.5;
-
 export const BOSS_NAME = 'Overgrown Warden';
 export const BOSS_MAX_HP = 2500;
 
-// Scorched Sands: the Sunken Court, the arena of the Desert King (cols 143-183, flat surface row 23).
-export const DESERT_ARENA_COL0 = 143;
-export const DESERT_ARENA_COL1 = 183;
+// Scorched Sands: the Sunken Court, the arena of the Desert King (cols 1520-1599, flat surface row 23).
+export const DESERT_ARENA_COL0 = 1520;
+export const DESERT_ARENA_COL1 = 1599;
 export const DESERT_ARENA_ROW = 23;
 export const DESERT_ARENA_GROUND_Y = WORLD_H - DESERT_ARENA_ROW; // 105
-export const DESERT_ARENA_LEFT = DESERT_ARENA_COL0 + 0.5; // 143.5
-export const DESERT_ARENA_RIGHT = DESERT_ARENA_COL1 + 0.5; // 183.5
-export const DESERT_THRONE_X = 176.5;
+export const DESERT_ARENA_LEFT = DESERT_ARENA_COL0 + 0.5; // 1520.5
+export const DESERT_ARENA_RIGHT = DESERT_ARENA_COL1 + 0.5; // 1599.5
+export const DESERT_THRONE_X = DESERT_ARENA_COL0 + 63.5;
 export const DESERT_KING_NAME = 'Desert King';
 export const DESERT_KING_MAX_HP = 3600;
 
 export const SAVE_KEY = 'aetherfall-save-v2';
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 7;
 
 export const RECIPE = { gears: 10, wood: 50, fallenStars: 1 } as const;
 
@@ -95,9 +94,11 @@ export enum Tile {
   // The Glassification
   Glass = 37,
   PrismaticShard = 38,
+  // Verdant Expanse starter ore (appended so older tile ids in saves stay valid)
+  CopperOre = 39,
 }
 
-export const TILE_COUNT = 39;
+export const TILE_COUNT = 40;
 
 export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Air]: 'Air',
@@ -139,16 +140,19 @@ export const TILE_NAMES: Record<Tile, string> = {
   [Tile.Water]: 'Water',
   [Tile.Glass]: 'Living Glass',
   [Tile.PrismaticShard]: 'Prismatic Shard',
+  [Tile.CopperOre]: 'Copper Ore',
 };
 
-// Minimum pickaxe power needed to break a tile. Pickaxe power = 2 + upgrade level.
+// Minimum pickaxe power needed to break a tile. Each pickaxe tier sets its base power (2 to 6).
+// Refinement never raises power; it only makes the break faster.
 export const TILE_HARDNESS: Record<Tile, number> = {
   [Tile.Air]: 99,
   [Tile.Dirt]: 0,
   [Tile.Grass]: 0,
   [Tile.Stone]: 1,
   [Tile.Deepstone]: 3,
-  [Tile.IronOre]: 1,
+  [Tile.CopperOre]: 2,
+  [Tile.IronOre]: 2,
   [Tile.AstralOre]: 2,
   [Tile.GearOre]: 1,
   [Tile.Log]: 0,
@@ -156,7 +160,7 @@ export const TILE_HARDNESS: Record<Tile, number> = {
   [Tile.Plank]: 0,
   [Tile.Campfire]: 0,
   [Tile.Chest]: 0,
-  [Tile.Treasure]: 99,
+  [Tile.Treasure]: 0,
   [Tile.Sand]: 0,
   [Tile.Sandstone]: 1,
   [Tile.Obsidian]: 3,
@@ -173,11 +177,11 @@ export const TILE_HARDNESS: Record<Tile, number> = {
   [Tile.CorruptionShard]: 2,
   [Tile.SkyGrass]: 0,
   [Tile.SkyStone]: 1,
-  [Tile.StarMetal]: 3,
-  [Tile.AbyssalOre]: 3,
-  [Tile.Corestone]: 2,
-  [Tile.IgnisOre]: 4,
-  [Tile.DemonBrick]: 3,
+  [Tile.StarMetal]: 4,
+  [Tile.AbyssalOre]: 4,
+  [Tile.Corestone]: 3,
+  [Tile.IgnisOre]: 5,
+  [Tile.DemonBrick]: 6,
   [Tile.Magma]: 99,
   [Tile.Water]: 99,
   [Tile.Glass]: 1,
@@ -196,9 +200,10 @@ const NON_SOLID_TILES: Tile[] = [
 export const SOLID_TILES: boolean[] = Array.from({ length: TILE_COUNT }, (_, i) => !NON_SOLID_TILES.includes(i as Tile));
 export const PLATFORM_TILES: boolean[] = Array.from({ length: TILE_COUNT }, (_, i) => i === Tile.Plank);
 
-// Air, treasure chests and the two liquids can never be broken with the pickaxe.
+// Air and the two liquids can never be broken with the pickaxe. An empty world treasure chest can
+// be picked up like a placed chest; Game.breakTile checks that it holds no items.
 export function isUnbreakableTile(t: Tile): boolean {
-  return t === Tile.Air || t === Tile.Treasure || t === Tile.Magma || t === Tile.Water;
+  return t === Tile.Air || t === Tile.Magma || t === Tile.Water;
 }
 
 export type StatKey = 'damagePct' | 'speedPct' | 'critPct' | 'movePct' | 'lifeFlat' | 'miningPct';
@@ -212,8 +217,23 @@ export interface Affix {
   god?: boolean;
 }
 
+export type WeaponClass = 'melee' | 'ranged' | 'magic' | 'summoner' | 'rogue' | 'tinkerer';
+export type WeaponId = 'sword' | 'spear' | 'axe' | 'bow' | 'gun' | 'staff' | 'tome' | 'whip' | 'minionPod' | 'dagger' | 'throwing' | 'wrench' | 'turret';
+// Pickaxe tiers (GDD §6.5). Each tier is its own tool item with its own refinement level.
+export type PickaxeId = 'copperPickaxe' | 'ironPickaxe' | 'astralPickaxe' | 'starMetalPickaxe' | 'ignisPickaxe';
+// What the Ashen Anvil can refine: the equipped weapon or any pickaxe tier.
+export type RefineTarget = 'sword' | PickaxeId;
+export type WeaponKind = 'melee' | 'shot' | 'minion' | 'turret';
+
+// Per-class mastery: XP and level feed the class tree, and `ranks` stores allocated skill nodes.
+export interface ClassMastery {
+  xp: number;
+  level: number;
+  ranks: Record<string, number>;
+}
+
 export interface ItemInstance {
-  id: 'sword' | 'pickaxe';
+  id: WeaponId | PickaxeId;
   name: string;
   baseDamage: number;
   baseSpeed: number;
@@ -236,6 +256,7 @@ export type OrbCounts = Record<OrbType, number>;
 export interface Resources {
   gold: number;
   stones: number;
+  awakening: number;
   wood: number;
   gears: number;
   fallenStars: number;
@@ -247,6 +268,7 @@ export interface Resources {
   stew: number;
   flask: number;
   elixir: number;
+  copperOre: number;
   ironOre: number;
   astralOre: number;
   stoneBlocks: number;
@@ -269,7 +291,8 @@ export interface Resources {
 export type ItemKey = Exclude<keyof Resources, 'gold' | 'stones'>;
 
 // Tools live in the same slot inventory as every other item (Terraria-style), so they can be moved freely.
-export type ToolKey = 'pickaxe' | 'sword';
+// Every pickaxe tier is its own tool key, plus the single equipped weapon slot ('sword').
+export type ToolKey = PickaxeId | 'sword';
 export type InvKey = ItemKey | ToolKey;
 export interface InvStack {
   key: InvKey;
@@ -316,12 +339,15 @@ export interface SaveData {
   version: number;
   seed: number;
   sword: ItemInstance;
-  pickaxe: ItemInstance;
+  // One refinement record per pickaxe tier; the tier is owned while its tool key sits in a slot.
+  pickaxes: Record<PickaxeId, ItemInstance>;
   orbs: OrbCounts;
   relics: RelicId[];
   resources: Resources;
   flags: WorldFlags;
   mastery: MasteryState;
+  // Per-class weapon mastery (melee mirrors `mastery` for older code and saves).
+  classMastery: Record<WeaponClass, ClassMastery>;
   player: PlayerSave;
   hasAwakening: boolean;
   hasThrusters: boolean;
@@ -360,6 +386,25 @@ export interface SwordStats {
   moveBonus: number;
   lifeBonus: number;
   isAwakened: boolean;
+  // Weapon class, type and skill-tree effects (see systems/weapons.ts).
+  weaponClass: WeaponClass;
+  weaponKind: WeaponKind;
+  range: number;
+  manaCost: number;
+  manaMax: number;
+  manaRegen: number;
+  projectiles: number;
+  lifestealPct: number;
+  damageTakenMult: number;
+  maxHpMult: number;
+  summonDuration: number;
+  summonInterval: number;
+  summonDamage: number;
+  turretDuration: number;
+  turretInterval: number;
+  turretDamage: number;
+  keystones: Record<string, boolean>;
+  skillDamagePct: number;
 }
 
 export interface PickaxeStats {

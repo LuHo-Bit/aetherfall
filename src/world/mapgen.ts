@@ -1,11 +1,11 @@
 // Seeded world layout: turns a world seed into terrain heights, sky islands, biome landmarks,
-// stars, trees and gear nodes. The classic seed keeps the original hand-built world.
+// stars, trees and gear nodes. Every seed (including the classic seed) grows its own layout across
+// the wide world: a 1120-column Verdant Expanse and four 1000-column outer biomes.
 import {
-  WORLD_W, CAMP_SURFACE_ROW, ARENA_SURFACE_ROW, DESERT_ARENA_COL0, DESERT_ARENA_COL1, clamp,
+  WORLD_W, VERDANT_W, OUTER_BIOME_W, CAMP_SURFACE_ROW, DESERT_ARENA_COL0, DESERT_ARENA_COL1, DESERT_ARENA_ROW, clamp,
 } from '../core/types';
 import {
-  BIOMES, DEFAULT_SURFACE_ROWS, SKY_ISLANDS, SKY_GATES,
-  type BiomeDef, type BiomeId, type SkyGateDef, type SkyIsland,
+  BIOMES, type BiomeDef, type BiomeId, type SkyGateDef, type SkyIsland,
 } from './biomes';
 import { mulberry32 } from './noise';
 
@@ -43,23 +43,16 @@ export interface MapLayout {
   wildGearDefs: [number, number][];
   starCols: number[];
   skyVaults: SkyVaultSpot[];
-  // Two phase offsets used by the cavern lake surface (the classic layout keeps its old values).
+  // Two phase offsets used by the cavern lake surface.
   phases: number[];
 }
 
 const OFFSET_LO = 4;
-const OFFSET_HI = 95;
-const VERDANT_HERBS = [31, 40, 51, 57, 64];
-const VERDANT_CAPS = [35, 42, 53, 59, 66];
-const VERDANT_TREES = [2, 5, 25, 28, 33, 38, 44, 49, 55, 60, 65];
-const VERDANT_GEAR: [number, number][] = [[35, 1], [42, 2], [48, 1], [54, 2], [62, 1]];
+const OFFSET_HI = 995;
 // The shaft's top ledge (row 25) sits two rows below this lip, so the cave mouth always stays climbable.
 const CAVE_MOUTH_ROW = 23;
 // Glass spires that can rise on the desert surface when the Glassification is active.
-export const PRISM_SURFACE_OFFSETS = [3, 16, 25, 74, 76, 83, 90, 98];
-// Verdant wilds columns where creatures can respawn. The layout keeps trees off the initial spawn columns;
-// the respawn code skips any of these columns that hold a tree.
-export const VERDANT_WILD_SPAWN_COLS = [31, 34, 35, 40, 41, 47, 50, 51, 52, 53, 56, 57, 63, 67];
+export const PRISM_SURFACE_OFFSETS = [8, 60, 120, 250, 300, 340, 600, 700, 760, 860, 940, 980];
 export const VERDANT_BLOOM_SPAWN_COLS = [34, 40, 50, 56];
 export const VERDANT_INITIAL_SPAWNS: {
   kind: 'mossling' | 'bloomling' | 'thornspitter' | 'wisp' | 'brambleback';
@@ -71,6 +64,9 @@ export const VERDANT_INITIAL_SPAWNS: {
   { kind: 'brambleback', cols: [53] },
   { kind: 'bloomling', cols: VERDANT_BLOOM_SPAWN_COLS },
 ];
+
+// Number of free (non-gate) sky islands per biome.
+const FREE_SKY_ISLANDS: Record<BiomeId, number> = { verdant: 5, desert: 9, snow: 9, mire: 9, astral: 9 };
 
 export function hashSeedText(text: string): number {
   let h = 2166136261;
@@ -113,42 +109,6 @@ function emptyOffsets(): BiomeOffsets {
   };
 }
 
-function cloneOffsets(src: BiomeOffsets): BiomeOffsets {
-  return {
-    pillarOffsets: [...src.pillarOffsets],
-    pondRanges: src.pondRanges.map(([a, z]) => [a, z]),
-    rockOffsets: [...src.rockOffsets],
-    shroomOffsets: [...src.shroomOffsets],
-    crystalOffsets: [...src.crystalOffsets],
-    spawnCols: [...src.spawnCols],
-    glowherbCols: [...src.glowherbCols],
-    embercapCols: [...src.embercapCols],
-  };
-}
-
-function buildDefaultLayout(): MapLayout {
-  const biomes = {} as Record<BiomeId, BiomeOffsets>;
-  for (const b of BIOMES) biomes[b.id] = cloneOffsets(b);
-  return {
-    seed: DEFAULT_MAP_SEED,
-    isDefault: true,
-    surfaceRows: [...DEFAULT_SURFACE_ROWS],
-    skyIslands: SKY_ISLANDS.map((isl) => ({ ...isl })),
-    skyGates: SKY_GATES.map((gate) => ({ ...gate })),
-    biomes,
-    wildHerbCols: [...VERDANT_HERBS],
-    wildCapCols: [...VERDANT_CAPS],
-    wildTreeCols: [...VERDANT_TREES],
-    wildGearDefs: VERDANT_GEAR.map(([col, off]) => [col, off]),
-    starCols: [46, 68, 98, 151, 181, 251, 281, 351, 381, 451, 481],
-    skyVaults: [
-      { biome: 'desert', col: 154, row: 8 },
-      { biome: 'snow', col: 254, row: 8 },
-    ],
-    phases: [1.3, 0.4],
-  };
-}
-
 // ---------- Small deterministic pickers ----------
 
 function range(lo: number, hi: number): number[] {
@@ -185,14 +145,15 @@ function pickSpaced(
 ): number[] {
   const picked: number[] = [];
   if (count <= 0) return picked;
+  const pickedSet = new Set<number>();
   for (const c of shuffled(rng, range(lo, hi))) {
     if (picked.length >= count) break;
     if (avoid.has(c)) continue;
     let ok = true;
     for (let d = 1; d < gap; d++) {
-      if (picked.includes(c - d) || picked.includes(c + d)) { ok = false; break; }
+      if (pickedSet.has(c - d) || pickedSet.has(c + d)) { ok = false; break; }
     }
-    if (ok) picked.push(c);
+    if (ok) { picked.push(c); pickedSet.add(c); }
   }
   return picked.sort((a, b) => a - b);
 }
@@ -209,27 +170,6 @@ function pickPairs(
     picked.push(c);
   }
   return picked.sort((a, b) => a - b);
-}
-
-function placePonds(rng: () => number): [number, number][] {
-  const blocked = new Set<number>();
-  addRange(blocked, 0, 3);
-  addRange(blocked, 96, 99);
-  // Keep ponds and their banks well clear of the gate terrace and the seam ramps.
-  addRange(blocked, 13, 25);
-  const out: [number, number][] = [];
-  for (let tries = 0; tries < 500 && out.length < 3; tries++) {
-    const width = randInt(rng, 4, 6);
-    const start = randInt(rng, 5, 94 - width);
-    let ok = true;
-    for (let c = start - 1; c <= start + width; c++) {
-      if (blocked.has(c)) { ok = false; break; }
-    }
-    if (!ok) continue;
-    out.push([start, start + width - 1]);
-    addRange(blocked, start - 2, start + width + 1);
-  }
-  return out.sort((a, b) => a[0] - b[0]);
 }
 
 function pickRocks(
@@ -265,13 +205,13 @@ function pickSpawns(
 }
 
 function pickStars(
-  rng: () => number, lo: number, hi: number, hard: Set<number>, extraAvoid: Set<number>,
+  rng: () => number, count: number, lo: number, hi: number, hard: Set<number>, extraAvoid: Set<number>,
 ): number[] {
-  for (const gap of [10, 4, 1]) {
-    const picked = pickSpaced(rng, 2, lo, hi, union(hard, extraAvoid), gap);
-    if (picked.length === 2) return picked;
+  for (const gap of [18, 10, 4, 1]) {
+    const picked = pickSpaced(rng, count, lo, hi, union(hard, extraAvoid), gap);
+    if (picked.length >= count) return picked;
   }
-  return pickSpaced(rng, 2, lo, hi, hard, 1);
+  return pickSpaced(rng, count, lo, hi, hard, 1);
 }
 
 // ---------- Outer-biome landmarks ----------
@@ -283,12 +223,31 @@ interface BiomePlan {
   overhead: Set<number>; // floating rock footprints (Astral Scar): decor and stars avoid them
 }
 
+function placePonds(rng: () => number, avoid: Set<number>, count: number): [number, number][] {
+  const blocked = new Set<number>(avoid);
+  addRange(blocked, 0, 7);
+  addRange(blocked, OFFSET_HI - 3, OFFSET_HI + 10);
+  const out: [number, number][] = [];
+  for (let tries = 0; tries < 4000 && out.length < count; tries++) {
+    const width = randInt(rng, 4, 6);
+    const start = randInt(rng, 5, OFFSET_HI - width);
+    let ok = true;
+    for (let c = start - 2; c <= start + width + 1; c++) {
+      if (blocked.has(c)) { ok = false; break; }
+    }
+    if (!ok) continue;
+    out.push([start, start + width - 1]);
+    addRange(blocked, start - 3, start + width + 2);
+  }
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
 function planBiome(rng: () => number, b: BiomeDef): BiomePlan {
   const hard = new Set<number>();
   addRange(hard, 0, OFFSET_LO - 1);
-  addRange(hard, OFFSET_HI + 1, 99);
+  addRange(hard, OFFSET_HI + 1, OUTER_BIOME_W + 10);
   const gateOff = b.gateCol - b.c0;
-  addRange(hard, gateOff - 2, gateOff + 2);
+  addRange(hard, gateOff - 3, gateOff + 3);
   const offsets = emptyOffsets();
   const decor = new Set<number>();
   const overhead = new Set<number>();
@@ -301,40 +260,42 @@ function planBiome(rng: () => number, b: BiomeDef): BiomePlan {
 
   if (b.id === 'desert') {
     // The Sunken Court, its frame pillars and the Glassification spire columns stay clear;
-    // six two-column dune pillars dot the remaining dunes.
-    addRange(hard, 28, 74);
+    // paired dune pillars dot the remaining dunes.
+    const courtLo = DESERT_ARENA_COL0 - b.c0;
+    const courtHi = DESERT_ARENA_COL1 - b.c0;
+    addRange(hard, courtLo - 8, courtHi + 8);
     for (const off of PRISM_SURFACE_OFFSETS) hard.add(off);
-    const dune = pickPairs(rng, 6, OFFSET_LO, 94, hard, 3);
+    const dune = pickPairs(rng, 34, OFFSET_LO, 990, hard, 3);
     for (const c of dune) { hard.add(c); hard.add(c + 1); }
-    offsets.pillarOffsets = [...dune, 29, 72].sort((x, y) => x - y);
-    offsets.crystalOffsets = pickDecor(4, 3);
-    offsets.glowherbCols = pickDecor(2, 2);
-    offsets.embercapCols = pickDecor(2, 2);
-    offsets.spawnCols = pickSpawns(rng, 8, OFFSET_LO, OFFSET_HI, hard, decor, 2);
+    offsets.pillarOffsets = [...dune, courtLo - 2, courtHi + 2].filter((c) => c > OFFSET_LO && c < OFFSET_HI).sort((x, y) => x - y);
+    offsets.crystalOffsets = pickDecor(24, 6);
+    offsets.glowherbCols = pickDecor(14, 3);
+    offsets.embercapCols = pickDecor(14, 3);
+    offsets.spawnCols = pickSpawns(rng, 34, OFFSET_LO, OFFSET_HI, hard, decor, 2);
   } else if (b.id === 'snow') {
-    offsets.pillarOffsets = pickSpaced(rng, 6, OFFSET_LO, OFFSET_HI, hard, 3);
+    offsets.pillarOffsets = pickSpaced(rng, 34, OFFSET_LO, OFFSET_HI, hard, 5);
     for (const c of offsets.pillarOffsets) hard.add(c);
-    offsets.crystalOffsets = pickDecor(4, 3);
-    offsets.glowherbCols = pickDecor(2, 2);
-    offsets.embercapCols = pickDecor(2, 2);
-    offsets.spawnCols = pickSpawns(rng, 11, OFFSET_LO, OFFSET_HI, hard, decor, 2);
+    offsets.crystalOffsets = pickDecor(24, 6);
+    offsets.glowherbCols = pickDecor(14, 3);
+    offsets.embercapCols = pickDecor(14, 3);
+    offsets.spawnCols = pickSpawns(rng, 34, OFFSET_LO, OFFSET_HI, hard, decor, 2);
   } else if (b.id === 'mire') {
-    offsets.pondRanges = placePonds(rng);
+    offsets.pondRanges = placePonds(rng, hard, 16);
     for (const [a, z] of offsets.pondRanges) addRange(hard, a - 1, z + 1);
-    offsets.shroomOffsets = pickDecor(14, 3);
-    offsets.crystalOffsets = pickDecor(4, 3);
-    offsets.glowherbCols = pickDecor(2, 2);
-    offsets.embercapCols = pickDecor(2, 2);
-    offsets.spawnCols = pickSpawns(rng, 11, OFFSET_LO, OFFSET_HI, hard, decor, 2);
+    offsets.shroomOffsets = pickDecor(56, 5);
+    offsets.crystalOffsets = pickDecor(24, 6);
+    offsets.glowherbCols = pickDecor(14, 3);
+    offsets.embercapCols = pickDecor(14, 3);
+    offsets.spawnCols = pickSpawns(rng, 34, OFFSET_LO, OFFSET_HI, hard, decor, 2);
   } else {
     // Astral Scar: floating rocks sit seven rows above the ground.
-    offsets.rockOffsets = pickRocks(rng, 8, OFFSET_LO, OFFSET_HI, hard, 6);
+    offsets.rockOffsets = pickRocks(rng, 42, OFFSET_LO, OFFSET_HI, hard, 8);
     for (const c of offsets.rockOffsets) addRange(overhead, c, c + 3 + (c % 3));
     const decorBase = union(hard, overhead);
-    offsets.crystalOffsets = pickDecor(4, 3, decorBase);
-    offsets.glowherbCols = pickDecor(2, 2, decorBase);
-    offsets.embercapCols = pickDecor(2, 2, decorBase);
-    offsets.spawnCols = pickSpawns(rng, 11, OFFSET_LO, OFFSET_HI, hard, decor, 2);
+    offsets.crystalOffsets = pickDecor(24, 6, decorBase);
+    offsets.glowherbCols = pickDecor(14, 3, decorBase);
+    offsets.embercapCols = pickDecor(14, 3, decorBase);
+    offsets.spawnCols = pickSpawns(rng, 34, OFFSET_LO, OFFSET_HI, hard, decor, 2);
   }
 
   return { offsets, hard, decor, overhead };
@@ -351,39 +312,35 @@ interface VerdantPlan {
 }
 
 function pickVerdant(rng: () => number): VerdantPlan {
-  // The cave mouth (cols 34-41) and the fixed crystal clusters (cols 43, 47, 58) stay clear of
+  const wildLo = 30;
+  const wildHi = VERDANT_W - 12;
+  // The home cave mouth (cols 34-41) and the fixed crystal clusters (cols 43, 47, 58) stay clear of
   // trees, herbs, caps and stars.
   const cave = new Set(range(34, 41));
   const fixedDecor = new Set([43, 47, 58]);
   const gatherAvoid = union(cave, fixedDecor);
-  const herbs = pickSpaced(rng, 5, 30, 67, gatherAvoid, 2);
+  const herbs = pickSpaced(rng, 70, wildLo, wildHi, gatherAvoid, 5);
   const afterHerbs = union(gatherAvoid, new Set(herbs));
-  let caps = pickSpaced(rng, 5, 30, 67, afterHerbs, 2);
-  if (caps.length < 5) {
-    caps = [...caps, ...pickSpaced(rng, 5 - caps.length, 30, 67, union(afterHerbs, new Set(caps)), 1)].sort((a, b) => a - b);
+  let caps = pickSpaced(rng, 70, wildLo, wildHi, afterHerbs, 5);
+  if (caps.length < 70) {
+    caps = [...caps, ...pickSpaced(rng, 70 - caps.length, wildLo, wildHi, union(afterHerbs, new Set(caps)), 2)].sort((a, b) => a - b);
   }
   const gathers = union(gatherAvoid, new Set([...herbs, ...caps]));
 
-  let gearCols = pickSpaced(rng, 5, 30, 67, gathers, 3);
-  if (gearCols.length < 5) {
-    gearCols = [...gearCols, ...pickSpaced(rng, 5 - gearCols.length, 30, 67, union(gathers, new Set(gearCols)), 1)].sort((a, b) => a - b);
+  let gearCols = pickSpaced(rng, 42, wildLo, wildHi, gathers, 8);
+  if (gearCols.length < 42) {
+    gearCols = [...gearCols, ...pickSpaced(rng, 42 - gearCols.length, wildLo, wildHi, union(gathers, new Set(gearCols)), 3)].sort((a, b) => a - b);
   }
   const gearDefs = gearCols.map((col) => [col, randInt(rng, 1, 2)] as [number, number]);
 
-  // One star in the wilds and two in the Warden's Arena airspace.
-  let wildStar = pickSpaced(rng, 1, 42, 67, gathers, 2);
-  if (wildStar.length === 0) wildStar = pickSpaced(rng, 1, 42, 67, gathers, 1);
-  const altarClear = new Set([87, 88, 89, 90, 91, 92]);
-  let arenaStars = pickSpaced(rng, 2, 68, 108, altarClear, 10);
-  if (arenaStars.length < 2) arenaStars = pickSpaced(rng, 2, 68, 108, altarClear, 2);
-  if (arenaStars.length < 2) arenaStars = pickSpaced(rng, 2, 68, 108, new Set(), 1);
-  const stars = [...wildStar, ...arenaStars].sort((a, b) => a - b);
+  // Fallen Stars along the Verdant surface: ten per seed.
+  const stars = pickStars(rng, 10, 42, wildHi, gathers, new Set());
   const starSet = new Set(stars);
 
   const pickTrees = (count: number, lo: number, hi: number, avoid: Set<number>, gap: number): number[] => {
     let picked = pickSpaced(rng, count, lo, hi, avoid, gap);
-    for (const g of [gap - 1, 1]) {
-      if (picked.length >= count || g < 1) continue;
+    for (const g of [Math.max(2, gap - 1), 2, 1]) {
+      if (picked.length >= count) continue;
       picked = [...picked, ...pickSpaced(rng, count - picked.length, lo, hi, union(avoid, new Set(picked)), g)];
     }
     return picked.sort((a, b) => a - b);
@@ -396,7 +353,7 @@ function pickVerdant(rng: () => number): VerdantPlan {
   const treeAvoid = union(gathers, starSet, spawnClear);
   const west = pickTrees(2, 2, 6, new Set(), 3);
   const east = pickTrees(2, 25, 29, new Set(), 2);
-  const wild = pickTrees(6, 30, 67, treeAvoid, 3);
+  const wild = pickTrees(110, 30, wildHi, treeAvoid, 5);
   const treeCols = [...west, ...east, ...wild].sort((a, b) => a - b);
 
   return { herbs, caps, treeCols, gearDefs, stars };
@@ -417,52 +374,57 @@ function generateSurfaceRows(rng: () => number, mirePonds: [number, number][]): 
   };
   const rr = (a: number, z: number): number => a + (z - a) * rng();
 
-  // Verdant Expanse: flat sanctuary and arena; rolling wilds; a flat lip over the cave mouth.
+  // Verdant Expanse: flat sanctuary; rolling wilds kept clear of the cave mouth (cols 35-40).
   setFixed(0, 29, CAMP_SURFACE_ROW);
-  for (let c = 30; c <= 67; c++) { lo[c] = 19; hi[c] = 24; }
-  for (let c = 68; c <= 111; c++) { lo[c] = 19; hi[c] = 25; }
-  const wildP1 = rng() * Math.PI * 2;
-  const wildP2 = rng() * Math.PI * 2;
-  for (let c = 30; c <= 67; c++) {
-    const raw = 21.8 + 1.5 * Math.sin((c - 30) * 0.21 + wildP1) + 1.0 * Math.sin(c * 0.11 + wildP2);
+  const vp1 = rng() * Math.PI * 2;
+  const vp2 = rng() * Math.PI * 2;
+  const vp3 = rng() * Math.PI * 2;
+  const vp4 = rng() * Math.PI * 2;
+  const vBase = rr(21.0, 23.2);
+  for (let c = 30; c < VERDANT_W; c++) { lo[c] = 17; hi[c] = 26; }
+  for (let c = 30; c < VERDANT_W; c++) {
+    const raw = vBase
+      + 1.3 * Math.sin((c - 30) * 0.26 + vp1)
+      + 0.9 * Math.sin(c * 0.12 + vp2)
+      + 2.1 * Math.sin(c * 0.031 + vp3)
+      + 1.2 * Math.sin(c * 0.011 + vp4);
     rows[c] = clamp(Math.round(raw), lo[c], hi[c]);
   }
+  // The home cave rooms sit under cols 35-68; keep the cave-mouth lip flat and climbable.
   setFixed(35, 40, CAVE_MOUTH_ROW);
-  setFixed(68, 111, ARENA_SURFACE_ROW);
 
-  // Outer biomes: seeded rolling hills inside each biome's height band.
+  // Outer biomes: seeded rolling hills with wide, seed-dependent swells inside each biome's height band.
   for (const b of BIOMES) {
     if (b.id === 'verdant') continue;
     const pa = rng() * Math.PI * 2;
     const pb = rng() * Math.PI * 2;
     const pc = rng() * Math.PI * 2;
-    let a1: number, a2: number, a3 = 0, f1: number, f2: number, f3 = 0;
+    const pd = rng() * Math.PI * 2;
+    let base: number, a1: number, a2: number, a3: number, f1: number, f2: number, f3: number, swell: number;
     if (b.id === 'desert') {
-      a1 = rr(1.2, 2.0); a2 = rr(0.6, 1.2); f1 = rr(0.045, 0.085); f2 = rr(0.14, 0.22);
+      base = rr(21.4, 23.0); a1 = rr(1.8, 3.2); a2 = rr(1.0, 2.2); a3 = rr(0.6, 1.4);
+      f1 = rr(0.012, 0.022); f2 = rr(0.045, 0.08); f3 = rr(0.11, 0.18); swell = rr(1.2, 2.6);
+      addRangeLoTerrace(lo, hi, b.c0, b.c1, 18, 26);
     } else if (b.id === 'snow') {
-      a1 = rr(1.8, 2.8); a2 = rr(1.1, 1.8); a3 = rr(0.5, 0.9);
-      f1 = rr(0.04, 0.07); f2 = rr(0.11, 0.16); f3 = rr(0.24, 0.32);
+      base = rr(19.4, 21.4); a1 = rr(2.2, 3.8); a2 = rr(1.2, 2.4); a3 = rr(0.6, 1.2);
+      f1 = rr(0.011, 0.02); f2 = rr(0.04, 0.07); f3 = rr(0.09, 0.15); swell = rr(1.4, 3.0);
+      addRangeLoTerrace(lo, hi, b.c0, b.c1, 15, 25);
     } else if (b.id === 'mire') {
-      a1 = rr(0.6, 1.2); a2 = rr(0.4, 0.8); f1 = rr(0.045, 0.08); f2 = rr(0.14, 0.21);
+      base = rr(23.4, 25.0); a1 = rr(1.2, 2.4); a2 = rr(0.8, 1.6); a3 = rr(0.3, 0.7);
+      f1 = rr(0.012, 0.022); f2 = rr(0.045, 0.08); f3 = rr(0.11, 0.18); swell = rr(0.8, 1.8);
+      addRangeLoTerrace(lo, hi, b.c0, b.c1, 20, 27);
     } else {
-      a1 = rr(1.3, 2.1); a2 = rr(0.8, 1.3); f1 = rr(0.055, 0.09); f2 = rr(0.16, 0.24);
+      base = rr(20.4, 22.4); a1 = rr(1.8, 3.4); a2 = rr(1.0, 2.0); a3 = rr(0.5, 1.0);
+      f1 = rr(0.012, 0.022); f2 = rr(0.045, 0.08); f3 = rr(0.11, 0.18); swell = rr(1.2, 2.8);
+      addRangeLoTerrace(lo, hi, b.c0, b.c1, 16, 26);
     }
-    for (let off = 0; off < 100; off++) {
+    for (let off = 0; off < OUTER_BIOME_W; off++) {
       const c = b.c0 + off;
-      let raw: number;
-      if (b.id === 'desert') {
-        lo[c] = 20; hi[c] = 24;
-        raw = 22.0 + a1 * Math.sin(off * f1 + pa) + a2 * Math.sin(off * f2 + pb);
-      } else if (b.id === 'snow') {
-        lo[c] = 17; hi[c] = 24;
-        raw = 20.4 + a1 * Math.sin(off * f1 + pa) + a2 * Math.sin(off * f2 + pb) + a3 * Math.sin(off * f3 + pc);
-      } else if (b.id === 'mire') {
-        lo[c] = 22; hi[c] = 26;
-        raw = 24.1 + a1 * Math.sin(off * f1 + pa) + a2 * Math.sin(off * f2 + pb);
-      } else {
-        lo[c] = 18; hi[c] = 24;
-        raw = 21.4 + a1 * Math.sin(off * f1 + pa) + a2 * Math.sin(off * f2 + pb);
-      }
+      const raw = base
+        + a1 * Math.sin(off * f1 + pa)
+        + a2 * Math.sin(off * f2 + pb)
+        + a3 * Math.sin(off * f3 + pc)
+        + swell * Math.sin(off * 0.006 + pd);
       rows[c] = clamp(Math.round(raw), lo[c], hi[c]);
     }
   }
@@ -472,7 +434,7 @@ function generateSurfaceRows(rng: () => number, mirePonds: [number, number][]): 
     const gc = b.gateCol;
     setFixed(gc - 2, gc + 2, clamp(rows[gc], lo[gc], hi[gc]));
   }
-  setFixed(DESERT_ARENA_COL0, DESERT_ARENA_COL1, 23);
+  setFixed(DESERT_ARENA_COL0, DESERT_ARENA_COL1, DESERT_ARENA_ROW);
 
   // Flatten each Mire pond to the average height of its bed.
   const mire = BIOMES.find((b) => b.id === 'mire');
@@ -482,13 +444,13 @@ function generateSurfaceRows(rng: () => number, mirePonds: [number, number][]): 
       const ce = mire.c0 + z;
       let sum = 0;
       for (let c = cs; c <= ce; c++) sum += rows[c];
-      setFixed(cs, ce, clamp(Math.round(sum / (ce - cs + 1)), 22, 26));
+      setFixed(cs, ce, clamp(Math.round(sum / (ce - cs + 1)), 20, 27));
     }
   }
 
   // Relax the free columns so every step is at most one row and walking never hits a wall.
   // Forward and backward sweeps spread each fixed terrace out into a ramp without oscillating.
-  for (let pass = 0; pass < WORLD_W * 2; pass++) {
+  for (let pass = 0; pass < 400; pass++) {
     let changed = false;
     for (let c = 1; c < WORLD_W; c++) {
       if (fixed[c]) continue;
@@ -509,6 +471,10 @@ function generateSurfaceRows(rng: () => number, mirePonds: [number, number][]): 
   return rows;
 }
 
+function addRangeLoTerrace(lo: number[], hi: number[], c0: number, c1: number, low: number, high: number): void {
+  for (let c = c0; c <= c1; c++) { lo[c] = low; hi[c] = high; }
+}
+
 // ---------- Zenith sky islands ----------
 
 function buildRandomSky(rng: () => number): {
@@ -517,37 +483,35 @@ function buildRandomSky(rng: () => number): {
   const islands: SkyIsland[] = [];
   const vaults: SkyVaultSpot[] = [];
   for (const b of BIOMES) {
-    // Gate island stays above its Sky Gate; the other three islands move within the biome.
-    // Spacing 15-22 keeps the three centers inside offsets 34-91 on every roll.
-    const c1 = 34 + Math.floor(rng() * 14);
-    const c2 = c1 + 15 + Math.floor(rng() * 8);
-    const c3 = c2 + 15 + Math.floor(rng() * 8);
-    const rest = [c1, c2, c3];
+    const width = b.c1 - b.c0 + 1;
+    // The gate island sits above its Sky Gate; the free islands scatter across the whole biome.
     const gate: SkyIsland = {
-      biome: b.id, center: b.c0 + 19, col0: b.c0 + 13, col1: b.c0 + 25, topRow: b.skyTopRow, gate: true,
+      biome: b.id, center: b.gateCol, col0: b.gateCol - 6, col1: b.gateCol + 6, topRow: b.skyTopRow, gate: true,
     };
-    const free: SkyIsland[] = [];
-    for (const off of rest) {
+    const gateAvoid = new Set<number>();
+    addRange(gateAvoid, b.gateCol - b.c0 - 17, b.gateCol - b.c0 + 17);
+    const offs = pickSpaced(rng, FREE_SKY_ISLANDS[b.id], 22, width - 23, gateAvoid, 17);
+    const free: SkyIsland[] = offs.map((off) => {
       const center = b.c0 + off;
-      free.push({ biome: b.id, center, col0: center - 6, col1: center + 6, topRow: randInt(rng, 4, 9), gate: false });
-    }
+      return { biome: b.id, center, col0: center - 6, col1: center + 6, topRow: randInt(rng, 4, 9), gate: false };
+    });
     free.sort((x, y) => x.center - y.center);
     const list = [gate, ...free];
     islands.push(...list);
-    if (b.id === 'desert' || b.id === 'snow') {
-      const isl = list[1 + Math.floor(rng() * 3)];
+    if ((b.id === 'desert' || b.id === 'snow') && free.length > 0) {
+      const isl = free[Math.floor(rng() * free.length)];
       vaults.push({ biome: b.id, col: isl.center, row: isl.topRow - 1 });
     }
   }
   const gates: SkyGateDef[] = BIOMES.map((b) => ({
-    biome: b.id, col: b.gateCol, landingCol: b.c0 + 19, landingRow: b.skyTopRow,
+    biome: b.id, col: b.gateCol, landingCol: b.gateCol, landingRow: b.skyTopRow,
   }));
   return { islands, gates, vaults };
 }
 
 // ---------- Entry point ----------
 
-function generateRandomLayout(seed: number): MapLayout {
+function generateLayout(seed: number): MapLayout {
   const rng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
   const phases = [rng() * Math.PI * 2, rng() * Math.PI * 2];
 
@@ -566,7 +530,7 @@ function generateRandomLayout(seed: number): MapLayout {
   for (const b of BIOMES) {
     if (b.id === 'verdant') continue;
     const plan = plans.get(b.id)!;
-    const offs = pickStars(rng, OFFSET_LO, OFFSET_HI, plan.hard, union(plan.decor, plan.overhead));
+    const offs = pickStars(rng, 10, OFFSET_LO, OFFSET_HI, plan.hard, union(plan.decor, plan.overhead));
     for (const off of offs) starCols.push(b.c0 + off);
   }
 
@@ -575,7 +539,7 @@ function generateRandomLayout(seed: number): MapLayout {
 
   return {
     seed,
-    isDefault: false,
+    isDefault: seed === DEFAULT_MAP_SEED,
     surfaceRows,
     skyIslands: sky.islands,
     skyGates: sky.gates,
@@ -596,7 +560,7 @@ export function getMapLayout(seed: number): MapLayout {
   const safe = Number.isFinite(seed) ? clamp(Math.trunc(seed), 0, MAX_MAP_SEED) : DEFAULT_MAP_SEED;
   const cached = layoutCache.get(safe);
   if (cached) return cached;
-  const layout = safe === DEFAULT_MAP_SEED ? buildDefaultLayout() : generateRandomLayout(safe);
+  const layout = generateLayout(safe);
   if (layoutCache.size >= 8) {
     const oldest = layoutCache.keys().next().value;
     if (oldest !== undefined) layoutCache.delete(oldest);
