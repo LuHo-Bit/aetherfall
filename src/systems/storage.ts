@@ -22,7 +22,7 @@ export interface ItemDef {
 
 // Display/sort order for the pack grid (tools sort before materials).
 export const ITEM_ORDER: ItemKey[] = [
-  'wood', 'gears', 'fallenStars', 'copperOre', 'ironOre', 'astralOre',
+  'wood', 'gears', 'fallenStars', 'wardenSeal', 'copperOre', 'ironOre', 'astralOre',
   'fireOre', 'frostOre', 'jungleOre', 'corruptionShards', 'starMetal', 'abyssalOre', 'ignisOre',
   'glass', 'prismShards',
   'stoneBlocks', 'dirt', 'planks', 'campfires', 'chests', 'ropes', 'vines',
@@ -35,6 +35,7 @@ export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   wood: { name: 'Wood', icon: 'wood', desc: 'Felled from trees. Used for planks, campfires, chests and the Awakening.', color: '#e0b48a' },
   gears: { name: 'Ancient Gear', icon: 'gear', desc: "Gear nodes in the wilds carry these. Ten forge Warden's Awakening.", color: '#ffd36b' },
   fallenStars: { name: 'Fallen Star', icon: 'star', desc: "A glowing star on the surface. One is needed for Warden's Awakening.", color: '#ffe08a' },
+  wardenSeal: { name: "Warden's Seal", icon: 'seal', desc: "Taken from the Deepstone Vault chest after the Deepstone Golem falls. One is needed for Warden's Awakening.", color: '#ffcf6b' },
   copperOre: { name: 'Copper Ore', icon: 'copper', desc: 'Warm reddish ore near the surface of the Verdant Expanse. Forges Copper Pickaxes and early gear.', color: '#f0a060' },
   ironOre: { name: 'Iron Ore', icon: 'iron', desc: 'Mined from iron veins in the hills. Used for Iron Pickaxes, storage chests and weapons.', color: '#ffd0bb' },
   astralOre: { name: 'Astral Ore', icon: 'astral', desc: 'Glowing cyan ore deep in the hills. Used for the Aether-Weave Backpack.', color: '#8ff7ff' },

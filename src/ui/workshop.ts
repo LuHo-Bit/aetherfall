@@ -566,7 +566,8 @@ function craftTab(game: Game, view: WorkshopViewState): string {
   const haveGears = res.gears >= RECIPE.gears;
   const haveWood = res.wood >= RECIPE.wood;
   const haveStar = res.fallenStars >= RECIPE.fallenStars;
-  const canForge = (free || (haveGears && haveWood && haveStar)) && res.awakening < 1 && !flags.wardenDefeated;
+  const haveSeal = res.wardenSeal >= RECIPE.wardenSeal;
+  const canForge = (free || (haveGears && haveWood && haveStar && haveSeal)) && res.awakening < 1 && !flags.wardenDefeated;
   const mastery = game.weaponMastery();
   const need = masteryXpForLevel(mastery.level);
   const xpPct = Math.min(100, (mastery.xp / need) * 100);
@@ -658,10 +659,11 @@ function craftTab(game: Game, view: WorkshopViewState): string {
             <span class="ing ${haveGears ? 'ok' : 'lack'}">${ICONS.gear}<span>Ancient Gears <small>${res.gears}/${RECIPE.gears}</small></span></span>
             <span class="ing ${haveWood ? 'ok' : 'lack'}">${ICONS.wood}<span>Wood <small>${res.wood}/${RECIPE.wood}</small></span></span>
             <span class="ing ${haveStar ? 'ok' : 'lack'}">${ICONS.star}<span>Fallen Star <small>${res.fallenStars}/${RECIPE.fallenStars}</small></span></span>
+            <span class="ing ${haveSeal ? 'ok' : 'lack'}">${ICONS.seal}<span>Warden's Seal <small>${res.wardenSeal}/${RECIPE.wardenSeal}</small></span></span>
           </div>
           ${banner(view.result)}
           <button class="btn-refine ${canForge ? 'awake-btn' : ''}" type="button" data-action="craft-awakening" ${forgeDisabled ? 'disabled' : ''}>${forgeLabel}</button>
-          <div class="sub-action" style="margin-top:10px">Fell trees for wood, dig out gold-veined gear nodes, and pick up fallen stars on the surface.</div>
+          <div class="sub-action" style="margin-top:10px">Fell trees for wood and dig out gold-veined gear nodes. Fallen Stars lie far out in the Verdant wilds. The Warden's Seal waits in the Deepstone Vault chest, which opens when the Deepstone Golem falls.</div>
         </div>
 
         ${engineCard}

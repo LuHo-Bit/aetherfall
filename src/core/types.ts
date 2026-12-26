@@ -95,7 +95,7 @@ export const LEGACY_BIOME_SIDES_SAVE_VERSION = 11;
 export const BIOME_LAYOUT_FIXED = 1;
 export const BIOME_LAYOUT_SHUFFLED = 2;
 
-export const RECIPE = { gears: 10, wood: 50, fallenStars: 1 } as const;
+export const RECIPE = { gears: 10, wood: 50, fallenStars: 1, wardenSeal: 1 } as const;
 
 export enum Tile {
   Air = 0,
@@ -328,6 +328,7 @@ export interface Resources {
   wood: number;
   gears: number;
   fallenStars: number;
+  wardenSeal: number;
   dirt: number;
   planks: number;
   campfires: number;

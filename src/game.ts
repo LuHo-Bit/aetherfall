@@ -27,7 +27,7 @@ import {
   createExploredMask, decodeExplored, encodeExplored, exploredBoundsInRect as maskExploredBoundsInRect,
   isMapCellRevealed, REVEAL_RADIUS, revealCircle as revealMaskCircle, type ExploredBounds,
 } from './systems/exploration';
-import { World, CAVE_BOSS_SPAWN, CAVE_SHAFT_COLS, MUSHROOM_REGROW, type TreasureDef, type MushroomNode } from './world/world';
+import { World, CAVE_BOSS_SPAWN, CAVE_SHAFT_COLS, DEEPSTONE_VAULT_CHEST, MUSHROOM_REGROW, type TreasureDef, type MushroomNode } from './world/world';
 import {
   DEFAULT_MAP_SEED, parseSeedInput, randomSeed, VERDANT_INITIAL_SPAWNS, VERDANT_BLOOM_SPAWN_COLS,
 } from './world/mapgen';
@@ -1986,7 +1986,12 @@ export class Game {
     }
     const treasure = this.world.nearestTile(p.x, p.y + 0.4, 2.0, Tile.Treasure);
     if (treasure) {
-      out.push({ d: Math.hypot(p.x - treasure.x, p.y + 0.4 - treasure.y), prompt: { key: 'E', text: 'Open Treasure Chest' }, run: () => this.openChest(treasure.key) });
+      const d = Math.hypot(p.x - treasure.x, p.y + 0.4 - treasure.y);
+      if (this.vaultChestLocked(treasure.key)) {
+        out.push({ d, prompt: { text: 'The Deepstone Golem guards this chest', locked: true }, run: () => {} });
+      } else {
+        out.push({ d, prompt: { key: 'E', text: 'Open Treasure Chest' }, run: () => this.openChest(treasure.key) });
+      }
     }
     // Sun Throne: wakes the Desert King once the Bloom has begun and the outer-biome relics are forged.
     if (this.atSunThrone() && !this.king.isFightActive()) {
@@ -3393,7 +3398,7 @@ export class Game {
       this.fx.number(x, y + 2.38, aug.name, aug.color, 0.38);
       this.audio.sfx('star');
       this.addShake(0.5);
-      this.ui.toast('The Deepstone Golem crumbles! Its vault lies open — claim the treasure chest.', 'gold', 4600);
+      this.ui.toast('The Deepstone Golem crumbles! Its vault lies open — claim the Warden\'s Seal from the treasure chest.', 'gold', 4600);
       this.saveGame(false);
     }
   }
@@ -4226,9 +4231,24 @@ export class Game {
     this.input.reset();
   }
 
+  // The Deepstone Vault chest stays shut while its Golem lives, so the Warden's Seal cannot be
+  // taken early. A chest that was already opened (an older save) keeps working.
+  private vaultChestLocked(key: number): boolean {
+    if (this.state.flags.caveBossDefeated) return false;
+    const col = key % WORLD_W;
+    const row = Math.floor(key / WORLD_W);
+    if (col !== DEEPSTONE_VAULT_CHEST.col || row !== DEEPSTONE_VAULT_CHEST.row) return false;
+    return findChest(this.state.chests, key) === undefined;
+  }
+
   openChest(key: number): void {
     if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
     if (this.bossFightActive) return;
+    if (this.vaultChestLocked(key)) {
+      this.audio.sfx('click');
+      this.ui.toast('The Deepstone Golem guards this chest. Fell it first.', 'danger', 2800);
+      return;
+    }
     const opened = this.openChestStore(key);
     if (!opened) return;
     this.mode = 'chest';
@@ -4930,11 +4950,12 @@ export class Game {
     if (res.gears < RECIPE.gears) lack.push(`${RECIPE.gears - res.gears} more Ancient Gear${RECIPE.gears - res.gears === 1 ? '' : 's'}`);
     if (res.wood < RECIPE.wood) lack.push(`${RECIPE.wood - res.wood} more Wood`);
     if (res.fallenStars < RECIPE.fallenStars) lack.push(`${RECIPE.fallenStars - res.fallenStars} more Fallen Star`);
+    if (res.wardenSeal < RECIPE.wardenSeal) lack.push("1 Warden's Seal (from the Deepstone Vault chest)");
     if (!this.cheats.freeCraft && lack.length > 0) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you still need ${lack.join(', ')}.` };
     }
-    if (!this.inventoryTx([['gears', RECIPE.gears], ['wood', RECIPE.wood], ['fallenStars', RECIPE.fallenStars]], [['awakening', 1]])) {
+    if (!this.inventoryTx([['gears', RECIPE.gears], ['wood', RECIPE.wood], ['fallenStars', RECIPE.fallenStars], ['wardenSeal', RECIPE.wardenSeal]], [['awakening', 1]])) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'Inventory full — make room before forging the Awakening.' };
     }

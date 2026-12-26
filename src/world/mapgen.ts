@@ -218,7 +218,7 @@ function pickStars(
     const picked = pickSpaced(rng, count, lo, hi, union(hard, extraAvoid), gap);
     if (picked.length >= count) return picked;
   }
-  return pickSpaced(rng, count, lo, hi, hard, 1);
+  return pickSpaced(rng, count, lo, hi, union(hard, extraAvoid), 1);
 }
 
 // ---------- Outer-biome landmarks ----------
@@ -319,12 +319,16 @@ interface VerdantPlan {
 }
 
 // Picks wild Verdant columns in Verdant-local coordinates, then returns world columns.
+// No gear node or Fallen Star lies this close to the sanctuary: the first boss materials wait out in the wilds.
+const SANCTUARY_CLEAR_COLS = 300;
 function pickVerdant(rng: () => number): VerdantPlan {
   const wildLo = 30;
   const wildHi = VERDANT_W - 12;
   // The old home columns (0-29) sit at HOME_SHIFT now: the sanctuary camp, the cave mouth (old cols 34-41)
   // and the fixed crystal clusters (old cols 43, 47, 58) stay clear of trees, herbs, caps and stars.
   const homeZone = new Set(range(HOME_SHIFT - 6, HOME_SHIFT + 76));
+  // First boss materials (gears and stars) keep their distance from the spawn column (verdant-local 12).
+  const bossClear = new Set(range(HOME_SHIFT + 12 - SANCTUARY_CLEAR_COLS, HOME_SHIFT + 12 + SANCTUARY_CLEAR_COLS));
   const cave = new Set(range(HOME_SHIFT + 34, HOME_SHIFT + 41));
   const fixedDecor = new Set([HOME_SHIFT + 43, HOME_SHIFT + 47, HOME_SHIFT + 58]);
   const gatherAvoid = union(homeZone, cave, fixedDecor);
@@ -336,14 +340,15 @@ function pickVerdant(rng: () => number): VerdantPlan {
   }
   const gathers = union(afterHerbs, new Set(caps));
 
-  let gearCols = pickSpaced(rng, 84, wildLo, wildHi, gathers, 8);
+  const gearAvoid = union(gathers, bossClear);
+  let gearCols = pickSpaced(rng, 84, wildLo, wildHi, gearAvoid, 8);
   if (gearCols.length < 84) {
-    gearCols = [...gearCols, ...pickSpaced(rng, 84 - gearCols.length, wildLo, wildHi, union(gathers, new Set(gearCols)), 3)].sort((a, b) => a - b);
+    gearCols = [...gearCols, ...pickSpaced(rng, 84 - gearCols.length, wildLo, wildHi, union(gearAvoid, new Set(gearCols)), 3)].sort((a, b) => a - b);
   }
   const gearDefs = gearCols.map((col) => [VERDANT_X0 + col, randInt(rng, 1, 2)] as [number, number]);
 
   // Fallen Stars along the Verdant surface: twenty per seed.
-  const stars = pickStars(rng, 20, 42, wildHi, gathers, new Set());
+  const stars = pickStars(rng, 20, 42, wildHi, union(gathers, bossClear), new Set());
   const starSet = new Set(stars);
 
   const pickTrees = (count: number, lo: number, hi: number, avoid: Set<number>, gap: number): number[] => {

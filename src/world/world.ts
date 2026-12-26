@@ -46,7 +46,7 @@ export const DEEPSTONE_VAULT_CHEST = { col: VX(68), row: CAVE_FLOOR_B - 1 };
 const VERDANT_TREASURE_SPOTS: TreasureDef[] = [
   { col: VX(40), row: CAVE_FLOOR_A - 1, gold: 140, stones: 1, orbs: { augmentation: 1 }, items: [['glowherb', 2], ['aetherDust', 2]] },
   { col: VX(51), row: CAVE_FLOOR_C - 1, gold: 260, stones: 2, orbs: { transmutation: 1, scouring: 1 }, items: [['astralOre', 4], ['aetherDust', 3], ['flask', 1]] },
-  { col: DEEPSTONE_VAULT_CHEST.col, row: DEEPSTONE_VAULT_CHEST.row, gold: 420, stones: 3, orbs: { augmentation: 1, exalted: 1 }, items: [['astralOre', 6], ['aetherDust', 4], ['stew', 1], ['fallenStars', 1]] },
+  { col: DEEPSTONE_VAULT_CHEST.col, row: DEEPSTONE_VAULT_CHEST.row, gold: 420, stones: 3, orbs: { augmentation: 1, exalted: 1 }, items: [['astralOre', 6], ['aetherDust', 4], ['stew', 1], ['fallenStars', 1], ['wardenSeal', 1]] },
 ];
 // A sky vault sits on one free island in the desert and one in the snow; the layout picks the island.
 const SKY_VAULT_LOOT: Record<'desert' | 'snow', Omit<TreasureDef, 'col' | 'row'>> = {

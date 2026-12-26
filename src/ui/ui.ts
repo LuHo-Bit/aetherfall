@@ -78,7 +78,7 @@ const HELP_HTML = `
         <h4>The Loop</h4>
         <p><b>1. Gear up.</b> Mine copper, iron and astral ore, fell whole trees by breaking any log or leaf block, and collect the golden <b>Gear Nodes</b> in the wilds. Each Gear Node gives two Ancient Gears.</p>
         <p><b>2. Forge.</b> Forging and refining happen only at the sanctuary. Press <b>E</b> at <b>Kaelen, the Ashen Smith</b> to refine gear from +0 to +9: +1→+5 are safe, +6→+9 can downgrade to +5, and +9 awakens the item. Press <b>E</b> at the <b>Crafting Table</b> to craft weapons and pickaxes, at <b>Elara</b> to rewrite weapon affixes with orbs, and at <b>The Nameless Medium</b> to move Mastery levels between weapon classes (Soul Transference, 25% XP toll).</p>
-        <p><b>3. Awaken the Warden.</b> Forge <b>Warden's Awakening</b> (10 gears, 50 wood, 1 Fallen Star), put it on the hotbar, select it and press <b>LMB</b> anywhere in the world to summon the Overgrown Warden.</p>
+        <p><b>3. Awaken the Warden.</b> Forge <b>Warden's Awakening</b> (10 gears, 50 wood, 1 Fallen Star, 1 Warden's Seal), put it on the hotbar, select it and press <b>LMB</b> anywhere in the world to summon the Overgrown Warden. The Seal lies in the Deepstone Vault chest, and the chest opens only after you fell the Deepstone Golem. Gear nodes and Fallen Stars stay well away from the sanctuary, out in the Verdant wilds.</p>
         <p><b>4. Read the fight.</b> Every attack is telegraphed: red pillar = Root Slam, red lane = dash, red sightline = laser lock. <b>Shift-dash through bullets and beams</b> — you are invulnerable for 0.24s. Hit the glowing eye for double damage.</p>
         <p><b>5. The Bloom.</b> Victory reshapes the Verdant Expanse and grants the Overgrown Thrusters (double jump). Bloomlings now drop Refinement Stones for the optional +9 chase. The World Thread card then points to the Deepstone Golem, the outer-biome relics and the Desert King.</p>
         <p><b>6. The Desert King.</b> Forge all four outer-biome relics, then wake the King at the <b>Sun Throne</b> in the Sunken Court of Scorched Sands (press <b>E</b>). Jump to strike the <b>sun disc</b> on his chest for double damage. Victory brings <b>the Glassification</b>: the desert sand turns to living glass, Prismatic Shards rise from the dunes, and glass-touched creatures answer sword hits with a glass shard. Mine the Living Glass and Prismatic Shards to forge the <b>Prismatic Crown</b> at the Forge, a relic that halves glass shard damage.</p>
@@ -92,7 +92,7 @@ const HELP_HTML = `
           <li>When your inventory is full (pack and hotbar), pickups stay in the world and a warning appears. Store items in a chest or upgrade your pack.</li>
           <li>Right-click places the chosen block. Wooden platforms are one-way: jump up through them, hold <b>S + Space</b> to drop.</li>
           <li><b>Ropes:</b> cut the green vines that hang from cave ceilings to gather <b>Vines</b>, then craft <b>Rope</b> at the Crafting Table (1 vine = 1 rope). A rope hangs from a block face or from another rope. Stand on it and hold <b>W</b> or <b>↑</b> to climb, hold <b>S</b> to slide down, and press <b>Space</b> to hop off. Right-click a rope you already placed to add the next piece below it. Cut vines grow back on cave ceilings over time, so rope farming never runs dry.</li>
-          <li><b>Caves under the valley:</b> a glowing cave mouth in the western wilds drops into the Valley Caverns. Climb the zig-zag ledges inside the mouth (or build steps) to get back out. Inside are cave patches of Glowherb and Ember Cap, extra Astral Ore, three treasure chests and the Deepstone Golem. Press <b>E</b> at a chest to open it and take the items inside; when a chest is empty, break it with your pickaxe to keep it as a Storage Chest.</li>
+          <li><b>Caves under the valley:</b> a glowing cave mouth in the western wilds drops into the Valley Caverns. Climb the zig-zag ledges inside the mouth (or build steps) to get back out. Inside are cave patches of Glowherb and Ember Cap, extra Astral Ore, three treasure chests and the Deepstone Golem. The Deepstone Vault chest holds the <b>Warden's Seal</b> and stays shut while the Golem lives. Press <b>E</b> at a chest to open it and take the items inside; when a chest is empty, break it with your pickaxe to keep it as a Storage Chest.</li>
           <li><b>Pickaxe tiers:</b> you start with a <b>Copper Pickaxe</b>. Mine <b>Copper Ore</b> in the hills east of camp and forge better pickaxes at the <b>Crafting Table</b>: Copper → Iron → Astral → Star Metal → Ignis. Each tier mines faster and breaks harder blocks: Iron breaks Deepstone, Obsidian and Corestone; Astral breaks Star Metal and Abyssal Ore; Star Metal breaks Ignis Ore; Ignis breaks Demon Brick. Every pickaxe you forge stays in your inventory and keeps its own +0→+9 refinement. Refinement adds break speed only, never break power. Hold LMB on a block until the cracks fill; harder blocks take longer.</li>
           <li><b>Five surface biomes:</b> leave the Verdant Expanse on either side to reach the <b>Scorched Sands</b>, <b>Frostbound Peaks</b>, <b>Fungal Mire</b> and <b>Astral Scar</b>. The four outer biomes swap sides with every new world seed. Each has its own blocks, ore (Fire Ore, Frost Ore, Jungle Ore, Corruption Shards) and biome-coloured creatures that drop bonus materials. Ice is slick; mire ponds and deep cavern lakes float you at the surface (hold jump to swim up, hold <b>S</b> to dive, and press jump at the surface to leap out). The biome ores forge permanent relics at the Forge. Defeating the <b>Desert King</b> turns the Scorched Sands to living glass.</li>
           <li><b>Weather:</b> the outer biomes raise hazards on the surface: Glass Storm, Blizzard (shoves you sideways), Toxic Spores and Gravity Wells. Storms and spores do no harm under a solid roof — dig into a hill, stand under a floating rock, or build cover.</li>
@@ -127,7 +127,7 @@ const HELP_HTML = `
           <li><b>Skeleton</b> — keeps its distance and lobs bones in an arc. Spawns in caves and on the surface at night. Sunlight burns surface skeletons until they die; cave skeletons do not burn.</li>
           <li><b>Day and night</b> — 15 minutes of day and 10 minutes of night (25 minutes in total); the clock beside the region name shows the time. At night the open sky darkens, more creatures spawn and zombies and skeletons join the surface. No creature spawns within 72 tiles of the sanctuary camp.</li>
           <li>After the <b>Bloom</b>, Bloomlings join the wilds and drop Refinement Stones.</li>
-          <li><b>Deepstone Golem</b> — the cave mini-boss that guards the Deepstone Vault and never leaves it. It raises both arms before a quake slam and lobs crystal shards in an arc. Dash through the shards, punish the slam recovery, and take the treasure chest it guards.</li>
+          <li><b>Deepstone Golem</b> — the cave mini-boss that guards the Deepstone Vault and never leaves it. It raises both arms before a quake slam and lobs crystal shards in an arc. Dash through the shards, punish the slam recovery, and open the treasure chest it guards to claim the Warden's Seal.</li>
           <li><b>Glass-touched creatures</b> — after the Glassification, desert creatures in the Scorched Sands reflect a glass shard back at you when your sword hits them (about once every two seconds). Watch for the REFLECT flash and dash aside. The Prismatic Crown relic halves the damage of every glass shard.</li>
         </ul>
       </div>
@@ -841,17 +841,21 @@ export class UI {
         const gOk = r.gears >= 10;
         const wOk = r.wood >= 50;
         const sOk = r.fallenStars >= 1;
-        const all = gOk && wOk && sOk;
+        const sealOk = r.wardenSeal >= 1;
+        const all = gOk && wOk && sOk && sealOk;
         step = stepLabel(1);
         title = 'Awaken the Warden';
         items = [
-          { text: `<span class="q-count">${r.gears}/10</span> Ancient Gears — strike the gold-veined nodes`, done: gOk },
+          { text: `<span class="q-count">${r.gears}/10</span> Ancient Gears — strike the gold-veined nodes out in the wilds`, done: gOk },
           { text: `<span class="q-count">${r.wood}/50</span> Wood — fell trees in the wilds`, done: wOk },
-          { text: `<span class="q-count">${r.fallenStars}/1</span> Fallen Star — collect a golden star on the surface`, done: sOk },
+          { text: `<span class="q-count">${r.fallenStars}/1</span> Fallen Star — collect a golden star far out on the Verdant surface`, done: sOk },
+          { text: `<span class="q-count">${r.wardenSeal}/1</span> Warden's Seal — fell the Deepstone Golem and open the Deepstone Vault chest`, done: sealOk },
         ];
         footer = all
           ? 'Everything is ready. The Crafting Table in the sanctuary makes the Warden\'s Awakening.'
-          : 'Kaelen, the Ashen Smith, waits in the sanctuary — press E at him to refine gear.';
+          : !sealOk
+            ? 'Go down the glowing cave mouth in the western wilds to reach the Deepstone Vault. The Golem, its chest and a Warden\'s Seal are inside.'
+            : 'Kaelen, the Ashen Smith, waits in the sanctuary — press E at him to refine gear.';
         btn = all ? 'Go to the Crafting Table' : 'Find Kaelen';
         tab = all ? 'craft' : 'refine';
       } else {
@@ -875,7 +879,7 @@ export class UI {
         optionalAwakened(false),
         { text: 'Overgrown Thrusters unlocked — press Space in mid-air to double jump', done: state.hasThrusters },
       ];
-      footer = 'After the Bloom, the Deepstone Golem waits in the vault below the valley.';
+      footer = 'The Deepstone Golem waits in the vault below the valley — fell it if you have not yet.';
       btn = 'Find Kaelen';
       tab = 'refine';
     } else if (flags.desertKingDefeated) {
