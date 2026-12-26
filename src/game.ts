@@ -95,9 +95,17 @@ const SOUP_DURATION = 60;
 const TESLA_DURATION = 60;
 const WILD_KINDS: EnemyKind[] = ['mossling', 'bloomling', 'thornspitter', 'wisp', 'brambleback'];
 const UNDEAD_KINDS: EnemyKind[] = ['zombie', 'skeleton'];
-// Day/night cycle: one full cycle lasts 6 minutes. The day takes 62% of it, the night the rest.
-const DAY_LENGTH = 360;
-const NIGHT_START = 0.62;
+// Day/night cycle: 15 minutes of day and 10 minutes of night (25 minutes in total).
+// dayClock 0 is dawn; NIGHT_START (0.6 of the cycle) is sunset.
+const DAY_LENGTH = 1500;
+const NIGHT_START = 0.6;
+// The open surface is darker and safer by day: at night two extra rolls join the spawn table.
+const NIGHT_EXTRA_SPAWNS = 120;
+const WILD_RESPAWN_TICK = 3.2;
+const NIGHT_RESPAWN_TICK = 1.6;
+// Sunlight burns surface undead slowly, so they die a few seconds after dawn.
+const SUN_BURN_DPS = 18;
+const SUN_BURN_FX_TICK = 0.22;
 // No creature spawns within this many tiles of the sanctuary camp, so home stays safe.
 const SANCTUARY_SAFE_RADIUS = 72;
 // Cave undead: how many may stalk the player below ground, and how far away they appear.
@@ -240,6 +248,7 @@ export class Game {
   private nightAmount = 0;
   private wasNight = false;
   private caveSpawnTimer = 2;
+  private burnFxTimer = 0;
   private arsenal: Arsenal;
   // Runtime mana for Magic weapons (refills at the start of every journey).
   private mana = 100;
@@ -459,13 +468,17 @@ export class Game {
   }
 
   getDayInfo(): { label: string; night: boolean } {
-    // dayClock 0 is 06:00. Sunset sits at NIGHT_START of the cycle.
-    const totalMin = Math.floor(((this.dayClock * 24 + 6) % 24) * 60);
+    // The day part runs 06:00 to 18:00, the night part 18:00 to 06:00.
+    const night = this.isNightTime();
+    const hours = night
+      ? 18 + ((this.dayClock - NIGHT_START) / (1 - NIGHT_START)) * 12
+      : 6 + (this.dayClock / NIGHT_START) * 12;
+    const totalMin = Math.floor((hours % 24) * 60);
     const hh = Math.floor(totalMin / 60);
     const mm = totalMin % 60;
     return {
       label: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
-      night: this.isNightTime(),
+      night,
     };
   }
 
@@ -682,6 +695,7 @@ export class Game {
     this.nightAmount = 0;
     this.wasNight = false;
     this.caveSpawnTimer = 2;
+    this.burnFxTimer = 0;
     this.vineGrowTimer = 2;
     this.vineCursor = 0;
     this.resetHazards();
@@ -1089,25 +1103,30 @@ export class Game {
 
   // Wild creatures trickle back over time so gold, stones, ingredients and orbs can be farmed.
   private updateWildRespawns(dt: number): void {
-    const wild = this.enemies.filter((e) => e.alive && WILD_KINDS.includes(e.kind));
+    const night = this.isNightTime();
+    // At night the surface undead count toward the population and the cap rises, so the night
+    // holds more creatures than the day. Respawns also come faster after dark.
+    const wild = this.enemies.filter((e) => e.alive
+      && (WILD_KINDS.includes(e.kind) || (night && UNDEAD_KINDS.includes(e.kind))));
     const bloom = this.state.flags.bloom;
     // The wide world holds many more creatures: the Verdant wilds plus the four outer biomes.
     // The four outer biomes start with 68 creatures each (272), so the cap must sit above that
     // or no wild creature ever respawns.
-    const target = bloom ? 304 : 300;
+    const target = (bloom ? 304 : 300) + (night ? NIGHT_EXTRA_SPAWNS : 0);
+    const tick = night ? NIGHT_RESPAWN_TICK : WILD_RESPAWN_TICK;
     if (wild.length >= target) {
-      this.wildRespawnTimer = 5;
+      this.wildRespawnTimer = night ? 1.2 : 5;
       return;
     }
     this.wildRespawnTimer -= dt;
     if (this.wildRespawnTimer > 0) return;
-    this.wildRespawnTimer = 3.2;
+    this.wildRespawnTimer = tick;
 
     // Respawns appear in the biome the player is standing in, wearing that biome's colours.
     // No land creatures respawn while the player swims in an end ocean.
     const biome = biomeAtCol(this.player.x);
     if (biome.id === 'ocean') {
-      this.wildRespawnTimer = 3.2;
+      this.wildRespawnTimer = tick;
       return;
     }
     const variant: EnemyVariantId | null = biome.id === 'verdant' ? null : (biome.id as EnemyVariantId);
@@ -1135,7 +1154,6 @@ export class Game {
     const y = rowTopY(row);
     const roll = Math.random();
     let kind: EnemyKind;
-    const night = this.isNightTime();
     if (night) {
       // Night surface: undead join the wild creatures.
       kind = roll < 0.32 ? 'zombie' : roll < 0.56 ? 'skeleton' : roll < 0.70 ? 'mossling'
@@ -1173,10 +1191,9 @@ export class Game {
     if (night !== this.wasNight) {
       this.wasNight = night;
       if (night) {
-        this.ui.toast('Night falls. Zombies and skeletons roam the surface.', 'info', 3600);
+        this.ui.toast('Night falls. More creatures roam the surface, and zombies and skeletons rise.', 'info', 3600);
       } else {
         this.ui.toast('Dawn breaks. Sunlight burns the surface undead.', 'info', 3600);
-        this.burnSurfaceUndead();
       }
     }
     const openSky = this.areaBand === 'surface' || this.areaBand === 'zenith';
@@ -1189,17 +1206,30 @@ export class Game {
     this.sunLight.intensity = 1.35 * (1 - 0.78 * n);
   }
 
-  // At dawn, undead caught on the open surface burn away. Undead in caves stay.
-  private burnSurfaceUndead(): void {
-    for (let i = this.enemies.length - 1; i >= 0; i--) {
-      const e = this.enemies[i];
-      if (!e.alive || !UNDEAD_KINDS.includes(e.kind)) continue;
-      const area = this.computeArea(e.x, e.y);
-      if (area.band !== 'surface' && area.band !== 'zenith') continue;
-      this.fx.burst(e.x, e.y + 0.5, { count: 16, colors: ['#ffd27a', '#ff8a3c', '#ffffff'], speed: 4, life: 0.5, size: 0.2, gravity: -2 });
-      this.fx.ring(e.x, e.y + 0.5, '#ffb14a', 1.5, 0.4, 0.8);
-      e.destroy(this.scene);
-      this.enemies.splice(i, 1);
+  // By day, undead caught in the open surface burn over a few seconds and die.
+  // Undead in caves and the Core are out of the sun and do not burn.
+  private updateSunBurn(dt: number): void {
+    const daytime = !this.isNightTime();
+    this.burnFxTimer -= dt;
+    const fxNow = this.burnFxTimer <= 0;
+    if (fxNow) this.burnFxTimer = SUN_BURN_FX_TICK;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      if (!UNDEAD_KINDS.includes(e.kind)) continue;
+      let exposed = false;
+      if (daytime) {
+        const area = this.computeArea(e.x, e.y);
+        exposed = area.band === 'surface' || area.band === 'zenith';
+      }
+      if (exposed && !e.burning) {
+        this.fx.ring(e.x, e.y + 0.5, '#ffb14a', 1.3, 0.4, 0.8);
+      }
+      e.burning = exposed;
+      if (!exposed) continue;
+      if (fxNow) {
+        this.fx.burst(e.x, e.y + 0.5, { count: 4, colors: ['#ffd27a', '#ff8a3c', '#ff5a2a'], speed: 2.4, life: 0.38, size: 0.16, gravity: -3 });
+      }
+      e.burn(SUN_BURN_DPS * dt, this.enemyCtx);
     }
   }
 
@@ -1846,6 +1876,7 @@ export class Game {
     }
 
     this.updateDayNight(dt);
+    this.updateSunBurn(dt);
     if (!p.dead && !this.bossFightActive && !this.pendingVictory) this.updateWildRespawns(dt);
     if (!p.dead && !this.pendingVictory) this.updateCaveSpawns(dt);
 

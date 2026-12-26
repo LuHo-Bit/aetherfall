@@ -123,9 +123,9 @@ const HELP_HTML = `
           <li><b>Thornspitter</b> — spits thorns in an arc. Close the gap or dash through them.</li>
           <li><b>Wisp</b> — floats out of reach and fires slow bolts. Keeps its distance, so dash in and strike.</li>
           <li><b>Brambleback</b> — winds up, then charges. Jump over it or dash aside; it hits hard and always drops Aether Dust.</li>
-          <li><b>Zombie</b> — shambles after you and hops over steps. Spawns in caves and on the surface at night, and burns in sunlight at dawn.</li>
-          <li><b>Skeleton</b> — keeps its distance and lobs bones in an arc. Spawns in caves and on the surface at night, and burns in sunlight at dawn.</li>
-          <li><b>Day and night</b> — one day-night cycle lasts 6 minutes; the clock beside the region name shows the time. At night the open sky darkens and zombies and skeletons join the surface. No creature spawns within 72 tiles of the sanctuary camp.</li>
+          <li><b>Zombie</b> — shambles after you and hops over steps. Spawns in caves and on the surface at night. Sunlight burns surface zombies until they die; cave zombies do not burn.</li>
+          <li><b>Skeleton</b> — keeps its distance and lobs bones in an arc. Spawns in caves and on the surface at night. Sunlight burns surface skeletons until they die; cave skeletons do not burn.</li>
+          <li><b>Day and night</b> — 15 minutes of day and 10 minutes of night (25 minutes in total); the clock beside the region name shows the time. At night the open sky darkens, more creatures spawn and zombies and skeletons join the surface. No creature spawns within 72 tiles of the sanctuary camp.</li>
           <li>After the <b>Bloom</b>, Bloomlings join the wilds and drop Refinement Stones.</li>
           <li><b>Deepstone Golem</b> — the cave mini-boss that guards the Deepstone Vault and never leaves it. It raises both arms before a quake slam and lobs crystal shards in an arc. Dash through the shards, punish the slam recovery, and take the treasure chest it guards.</li>
           <li><b>Glass-touched creatures</b> — after the Glassification, desert creatures in the Scorched Sands reflect a glass shard back at you when your sword hits them (about once every two seconds). Watch for the REFLECT flash and dash aside. The Prismatic Crown relic halves the damage of every glass shard.</li>

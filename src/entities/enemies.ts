@@ -88,6 +88,8 @@ export class Enemy {
   grounded = false;
   onPlatform = false;
   alive = true;
+  // Set by Game while sunlight burns this undead on the open surface.
+  burning = false;
   hp: number;
   maxHp: number;
   contactDamage: number;
@@ -749,22 +751,33 @@ export class Enemy {
       ctx.fx.number(ox, this.y + this.h + 0.98, 'REFLECT', '#9ff4ff', 0.34);
       ctx.audio.sfx('shield');
     }
-    if (this.hp <= 0) {
-      this.alive = false;
-      this.group.visible = false;
-      const death = DEATH[this.kind];
-      const floating = this.kind === 'drone' || this.kind === 'wisp';
-      const big = this.kind === 'golem';
-      const fy = floating ? 0 : big ? 0.75 : this.kind === 'brambleback' ? 0.42 : 0.45;
-      ctx.fx.burst(this.x, this.y + fy, {
-        count: big ? 48 : this.kind === 'brambleback' ? 28 : 20, colors: death.colors, speed: big ? 8 : 6, life: big ? 0.75 : 0.55, size: big ? 0.26 : 0.2,
-        gravity: this.kind === 'wisp' ? 1.5 : big ? 6 : 7,
-      });
-      ctx.fx.ring(this.x, this.y + fy, death.ring, big ? 3.8 : this.kind === 'brambleback' ? 2.6 : 2.0, big ? 0.6 : 0.4, 0.8);
-      this.onEnemyKilledLoot(ctx, crit);
-      return true;
-    }
+    if (this.hp <= 0) return this.kill(ctx, crit);
     return false;
+  }
+
+  // Sunlight burn: drains health over time with no knockback. Returns true when it dies.
+  burn(amount: number, ctx: EnemyContext): boolean {
+    if (!this.alive) return false;
+    this.hp -= amount;
+    if (this.hp <= 0) return this.kill(ctx, false);
+    return false;
+  }
+
+  private kill(ctx: EnemyContext, crit: boolean): boolean {
+    this.alive = false;
+    this.burning = false;
+    this.group.visible = false;
+    const death = DEATH[this.kind];
+    const floating = this.kind === 'drone' || this.kind === 'wisp';
+    const big = this.kind === 'golem';
+    const fy = floating ? 0 : big ? 0.75 : this.kind === 'brambleback' ? 0.42 : 0.45;
+    ctx.fx.burst(this.x, this.y + fy, {
+      count: big ? 48 : this.kind === 'brambleback' ? 28 : 20, colors: death.colors, speed: big ? 8 : 6, life: big ? 0.75 : 0.55, size: big ? 0.26 : 0.2,
+      gravity: this.kind === 'wisp' ? 1.5 : big ? 6 : 7,
+    });
+    ctx.fx.ring(this.x, this.y + fy, death.ring, big ? 3.8 : this.kind === 'brambleback' ? 2.6 : 2.0, big ? 0.6 : 0.4, 0.8);
+    this.onEnemyKilledLoot(ctx, crit);
+    return true;
   }
 
   private onEnemyKilledLoot(ctx: EnemyContext, crit: boolean): void {
@@ -785,6 +798,11 @@ export class Enemy {
       this.bodyMat.emissive.set('#ffffff');
       this.bodyMat.emissiveIntensity = 1.9;
       this.accentMat.emissiveIntensity = 1.7;
+    } else if (this.burning) {
+      // Orange glow that flickers while sunlight burns the creature.
+      this.bodyMat.emissive.set('#ff7a2a');
+      this.bodyMat.emissiveIntensity = 1.0 + Math.sin(this.visualTime * 24) * 0.45;
+      this.accentMat.emissiveIntensity = 1.2;
     } else {
       this.bodyMat.emissive.copy(this.baseEmissive);
       this.bodyMat.emissiveIntensity = this.baseIntensity;
