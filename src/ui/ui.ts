@@ -9,7 +9,7 @@ import {
   computeSwordStats, computePickaxeStats, sumAffix,
 } from '../systems/items';
 import type { ConsumableKey, HomeRecipeId } from '../systems/provisions';
-import { OUTER_RELICS, hasRelic } from '../systems/relics';
+import { OUTER_RELICS, equippedRelics, hasRelic } from '../systems/relics';
 import { DEEPSTONE_VAULT_CHEST } from '../world/world';
 import { randomSeed } from '../world/mapgen';
 import { ICONS } from './icons';
@@ -93,7 +93,7 @@ const HELP_HTML = `
           <li><b>Weather:</b> the outer biomes raise hazards on the surface: Glass Storm, Blizzard (shoves you sideways), Toxic Spores and Gravity Wells. Storms and spores do no harm under a solid roof — dig into a hill, stand under a floating rock, or build cover.</li>
           <li><b>Strata:</b> every biome has five layers: the <b>Zenith</b> sky islands, the Surface, the Underground, the <b>Caverns</b> (lakes, Abyssal Ore and hidden vaults) and the <b>Core</b> (magma pools, Ignis Ore and five Demon Brick halls).</li>
           <li><b>Sky Gates:</b> each biome has one Sky Gate on the surface; press <b>E</b> to rise to its island in the Zenith (low gravity, Star Metal, and a treasure chest on two islands that you can loot and then take). Stand on the Descent Rune and press <b>E</b> to come back down.</li>
-          <li><b>Forge Relics:</b> Forge → Crafting has eight permanent relics made from the new ores, Living Glass and Prismatic Shards. <b>Cinder Band</b> (Fire Ore): Glass Storms and magma deal half damage, +8% sword damage. <b>Rimeglass Charm</b> (Frost Ore): ice never slips and Blizzards shove 70% less. <b>Sporeward Crown</b> (Jungle Ore): Toxic Spores do no harm, +10 max HP and +1 HP/s regeneration. <b>Voidpulse Lens</b> (Corruption Shards): Gravity Wells pull 70% less, +8% crit. <b>Star-Forged Signet</b> (Star Metal): +12% sword damage, +10% crit. <b>Abyssal Lodestone</b> (Abyssal Ore): +25% mining speed and +1 ore from every ore or shard block. <b>Emberheart</b> (Ignis Ore): +25% sword damage, +30 max HP and +10% move speed. <b>Prismatic Crown</b> (Living Glass and Prismatic Shards from the Glassified desert): +20% sword damage, +12% crit, +25 max HP, and living glass shards deal half damage to you. A relic is always active and takes no slot.</li>
+          <li><b>Forge Relics:</b> Forge → Crafting has nine relics made from the new ores, Living Glass and Prismatic Shards. A forged relic goes into an accessory slot on the right of your inventory. A relic is active only while it sits in a slot; you have three slots, so pick the three that suit you. <b>Cinder Band</b> (Fire Ore): Glass Storms and magma deal half damage, +8% sword damage. <b>Rimeglass Charm</b> (Frost Ore): ice never slips and Blizzards shove 70% less. <b>Sporeward Crown</b> (Jungle Ore): Toxic Spores do no harm, +10 max HP and +1 HP/s regeneration. <b>Voidpulse Lens</b> (Corruption Shards): Gravity Wells pull 70% less, +8% crit. <b>Star-Forged Signet</b> (Star Metal): +12% sword damage, +10% crit. <b>Abyssal Lodestone</b> (Abyssal Ore): +25% mining speed and +1 ore from every ore or shard block. <b>Emberheart</b> (Ignis Ore): +25% sword damage, +30 max HP and +10% move speed. <b>Prismatic Crown</b> (Living Glass and Prismatic Shards from the Glassified desert): +20% sword damage, +12% crit, +25 max HP, and living glass shards deal half damage to you.</li>
           <li><b>Magma:</b> magma in the Core is thick — you move and sink slowly in it, and it burns for 10 damage (5 with the Cinder Band). Holding jump claws slowly upward; press jump again for a heavy leap (a little over one tile above the surface). Magma cannot be mined: bridge it with Dirt, or dig or build your way out of a Core vault.</li>
           <li>Death is forgiving: respawn at camp and recover your dropped gold and orbs from a tombstone where you fell. If you die again first, that pile is lost.</li>
           <li>Progress auto-saves after key moments. <b>Esc</b> opens the menu to save or return to title.</li>
@@ -485,7 +485,7 @@ export class UI {
     const affixSig = `${sword.affixes.prefix?.id ?? ''}${sword.affixes.prefix?.value ?? ''}${sword.affixes.suffix?.id ?? ''}${sword.affixes.suffix?.value ?? ''}`;
     const hotSig = [
       state.selectedSlot, state.hotbar.map((s) => (s ? `${s.key}:${s.count}` : '-')).join(','),
-      sword.id, sword.upgradeLevel, pickSig, g.weaponMastery().level, affixSig, state.relics.join(','),
+      sword.id, sword.upgradeLevel, pickSig, g.weaponMastery().level, affixSig, state.accessories.map((s) => (s ? s.key : '-')).join(','),
       g.bossFightActive ? 1 : 0,
     ].join('|');
     if (this.cache.get('hotbar') !== hotSig) {
@@ -619,7 +619,7 @@ export class UI {
     let html = '';
     if (isPickaxeKey(stack.key)) {
       const pick = state.pickaxes[stack.key];
-      const s = computePickaxeStats(pick, state.relics);
+      const s = computePickaxeStats(pick, equippedRelics(state.accessories));
       const mineInterval = breakSeconds(s, 1) / (1 + sumAffix(state.sword, 'miningPct') / 100);
       const def = PICKAXE_DEFS[stack.key];
       html = `<span class="tip-name">${pick.name}</span><span class="tip-level ${s.isAwakened ? 'awake' : ''}">+${pick.upgradeLevel}${s.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">Tier ${def.tier} · Power ${s.power} · ${mineInterval.toFixed(2)}s/stone${s.isAwakened ? ' · 2×2 digs, ×2 ore' : ''}</span>`;

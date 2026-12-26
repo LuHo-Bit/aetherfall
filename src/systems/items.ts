@@ -24,7 +24,7 @@ import {
 import { PICKAXE_DEFS, PICKAXE_IDS, isPickaxeId } from './tools';
 import { PACK_MAX, emptySlots, invAdd, syncInventoryResources } from './inventory';
 import { migrateCol512, migrateExplored512, migrateExploredSky, sanitizeExplored } from './exploration';
-import { RELIC_IDS, relicBonuses } from './relics';
+import { ACCESSORY_SLOTS, RELIC_IDS, createDefaultAccessories, isRelicKey, relicBonuses } from './relics';
 import { DEFAULT_MAP_SEED, MAX_MAP_SEED } from '../world/mapgen';
 import {
   WEAPON_IDS, WEAPON_CLASS_IDS, SKILL_TREES, computeSkillMods, createDefaultClassMasteries, weaponDef,
@@ -285,6 +285,7 @@ export function createDefaultSave(seed: number = DEFAULT_MAP_SEED): SaveData {
     pickaxes: createDefaultPickaxes(),
     orbs: createDefaultOrbs(),
     relics: [],
+    accessories: createDefaultAccessories(),
     resources: createDefaultResources(),
     flags: createDefaultFlags(),
     mastery: { xp: 0, level: 1 },
@@ -991,6 +992,31 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     hp: rawHp > 0 ? rawHp : base.player.hp,
   };
 
+  // Older saves had no relics field: they start with none forged.
+  const ownedRelics: RelicId[] = Array.isArray(raw.relics)
+    ? Array.from(new Set(raw.relics.filter((r): r is RelicId => typeof r === 'string' && RELIC_IDS.includes(r as RelicId))))
+    : [];
+  // Accessory slots: relics only. Saves from before the slots had every forged relic always active;
+  // seat up to three of them in the slots and hand the rest out as relic items in the pack.
+  const accessories = createDefaultAccessories();
+  if (Array.isArray(raw.accessories)) {
+    for (let i = 0; i < ACCESSORY_SLOTS; i++) {
+      const s = raw.accessories[i];
+      if (isRecord(s) && isRelicKey(s.key)) accessories[i] = { key: s.key, count: 1 };
+    }
+  } else {
+    const leftover: RelicId[] = [];
+    for (const id of ownedRelics) {
+      const free = accessories.indexOf(null);
+      if (free >= 0) accessories[free] = { key: id, count: 1 };
+      else leftover.push(id);
+    }
+    for (const id of leftover) {
+      const alreadyCarried = [...inventory.hotbar, ...inventory.pack].some((s) => s?.key === id);
+      if (!alreadyCarried) invAdd(inventory.hotbar, inventory.pack, cap, id, 1, true);
+    }
+  }
+
   const save: SaveData = {
     version: SAVE_VERSION,
     seed: cleanInt(raw.seed, base.seed, 0, MAX_MAP_SEED),
@@ -998,10 +1024,8 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     weapons,
     pickaxes,
     orbs: cleanOrbs(raw.orbs, base.orbs),
-    // Older saves had no relics field: they start with none forged.
-    relics: Array.isArray(raw.relics)
-      ? Array.from(new Set(raw.relics.filter((r): r is RelicId => typeof r === 'string' && RELIC_IDS.includes(r as RelicId))))
-      : [],
+    relics: ownedRelics,
+    accessories,
     resources,
     flags,
     mastery: {

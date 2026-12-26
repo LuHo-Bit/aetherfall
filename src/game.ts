@@ -55,7 +55,7 @@ import type { StorageNote } from './ui/storage';
 import type { SwordStats, PickaxeStats, OrbType, WeaponId, WeaponClass, ClassMastery, PickaxeId, RefineTarget, ItemInstance } from './core/types';
 import {
   ITEM_DEFS, ITEM_ORDER, STACK_MAX, CHEST_SLOTS, createChestSlots, findChest, chestAdd, chestTotals, chestUsed,
-  bagCapacity as computeBagCapacity, invKeyName, isToolKey, isPickaxeKey, stackMaxFor,
+  bagCapacity as computeBagCapacity, invKeyName, isPickaxeKey, stackMaxFor,
 } from './systems/storage';
 import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, isPickaxeId, pickaxeForHardness } from './systems/tools';
 import {
@@ -66,7 +66,7 @@ import {
 import {
   PROVISION_BY_ID, HOME_BY_ID, CONSUMABLE_META, type ConsumableKey, type HomeRecipeId,
 } from './systems/provisions';
-import { RELIC_BY_ID, hasRelic, OUTER_RELICS } from './systems/relics';
+import { ACCESSORY_SLOTS, RELIC_BY_ID, equippedRelics, hasRelic, isRelicKey, OUTER_RELICS } from './systems/relics';
 import {
   WEAPON_DEFS, WEAPON_IDS, SKILL_TREES, WEAPON_CLASS_BY_ID, weaponDef, weaponClassOf, isWeaponId,
   allocateSkillNode, rankOf, isNodeUnlocked, trimSkillRanks, createDefaultClassMastery, createDefaultClassMasteries,
@@ -343,7 +343,7 @@ export class Game {
       onDespairExplode: () => this.addShake(0.32),
       shake: (amount) => this.addShake(amount),
       hitstop: (sec) => this.addHitstop(sec),
-      glassWard: () => hasRelic(this.state.relics, 'prismaticCrown'),
+      glassWard: () => hasRelic(equippedRelics(this.state.accessories), 'prismaticCrown'),
     };
 
     this.ui = new UI(this);
@@ -1297,7 +1297,7 @@ export class Game {
 
   // Stats of the equipped weapon, including its class mastery and allocated skill nodes.
   weaponStats(): SwordStats {
-    return computeSwordStats(this.state.sword, this.weaponMastery(), this.state.relics);
+    return computeSwordStats(this.state.sword, this.weaponMastery(), equippedRelics(this.state.accessories));
   }
 
   // The saved refinement record for one weapon type (rebuilt fresh if a save is missing it).
@@ -1318,7 +1318,7 @@ export class Game {
 
   // Stats of any owned weapon, used by the Forge cards.
   weaponStatsFor(id: WeaponId): SwordStats {
-    return computeSwordStats(this.weaponItem(id), this.getClassMastery(weaponClassOf(id)), this.state.relics);
+    return computeSwordStats(this.weaponItem(id), this.getClassMastery(weaponClassOf(id)), equippedRelics(this.state.accessories));
   }
 
   getManaInfo(): { mana: number; max: number; regen: number; active: boolean; color: string } {
@@ -1374,7 +1374,7 @@ export class Game {
   }
 
   pickaxeStats(id: PickaxeId): PickaxeStats {
-    return computePickaxeStats(this.pickaxeItem(id), this.state.relics);
+    return computePickaxeStats(this.pickaxeItem(id), equippedRelics(this.state.accessories));
   }
 
   // True while the pickaxe tier is carried or stored in any chest.
@@ -1564,7 +1564,7 @@ export class Game {
       if (this.warmthActive) regen += 4;
       if (this.wellFedTimer > 0) regen += 1.5;
       if (this.stewTimer > 0) regen += 1.5;
-      if (hasRelic(state.relics, 'sporewardCrown')) regen += 1;
+      if (hasRelic(equippedRelics(state.accessories), 'sporewardCrown')) regen += 1;
       if (regen > 0 && p.hp < p.maxHp) p.heal(regen * dt);
     }
 
@@ -1572,7 +1572,7 @@ export class Game {
     const speedMult = 1 + swordStats.moveBonus + (this.swiftTimer > 0 ? 0.15 : 0) + (this.wellFedTimer > 0 ? 0.10 : 0);
 
     // Relics ride along with the physics step: Rimeglass stops ice slipping, Thrusters allow a second jump.
-    p.update(dt, this.input, this.world, control, speedMult, state.hasThrusters, hasRelic(state.relics, 'rimeglassCharm'));
+    p.update(dt, this.input, this.world, control, speedMult, state.hasThrusters, hasRelic(equippedRelics(state.accessories), 'rimeglassCharm'));
 
     // The Sunken Court seals the same way while the Desert King is awake.
     if (this.king.isFightActive()) {
@@ -1587,7 +1587,7 @@ export class Game {
 
     // Magma burns on contact (i-frames set the rate); surface hazards run on their own timers.
     if (!p.dead && control && (this.world.isMagmaAt(p.x, p.y + 0.12) || this.world.isMagmaAt(p.x, p.centerY))) {
-      const res = p.takeDamage(hasRelic(state.relics, 'cinderBand') ? 5 : 10, p.x);
+      const res = p.takeDamage(hasRelic(equippedRelics(state.accessories), 'cinderBand') ? 5 : 10, p.x);
       if (res === 'hit' || res === 'dead') {
         this.fx.burst(p.x, p.y + 0.4, { count: 10, colors: ['#ffb14a', '#ff6a2a', '#ffffff'], speed: 5, life: 0.5, size: 0.18, gravity: -2 });
         this.ui.toast('The magma sears you! Get out of the pool.', 'danger', 1700);
@@ -1989,7 +1989,7 @@ export class Game {
           this.audio.sfx('hit');
         }
         // Relics that soften a hazard say so when it starts.
-        const relic = this.state.relics;
+        const relic = equippedRelics(this.state.accessories);
         let toastText = b.hazardToast;
         let toastTone: 'danger' | 'good' = 'danger';
         if (kind === 'sandstorm' && hasRelic(relic, 'cinderBand')) toastText = 'Glass Storm! The Cinder Band halves the shards. Solid cover blocks them fully.';
@@ -2018,7 +2018,7 @@ export class Game {
       if (this.hazardDamageTimer <= 0 && !sheltered) {
         this.hazardDamageTimer = 0.6;
         // The Cinder Band relic halves Glass Storm damage.
-        const res = p.takeDamage(hasRelic(this.state.relics, 'cinderBand') ? 1.5 : 3, p.x + this.hazardWindDir);
+        const res = p.takeDamage(hasRelic(equippedRelics(this.state.accessories), 'cinderBand') ? 1.5 : 3, p.x + this.hazardWindDir);
         if (res === 'hit') this.fx.number(p.x, p.y + 1.3, 'Glass Storm', '#ffc46b', 0.32);
       }
     } else if (kind === 'spores') {
@@ -2027,7 +2027,7 @@ export class Game {
       if (this.hazardDamageTimer <= 0 && !sheltered) {
         this.hazardDamageTimer = 0.6;
         // The Sporeward Crown relic makes the player immune to Toxic Spores.
-        if (!hasRelic(this.state.relics, 'sporewardCrown')) {
+        if (!hasRelic(equippedRelics(this.state.accessories), 'sporewardCrown')) {
           const res = p.takeDamage(3, p.x);
           if (res === 'hit') this.fx.number(p.x, p.y + 1.3, 'Toxic Spores', '#9fe85a', 0.32);
         }
@@ -2036,7 +2036,7 @@ export class Game {
       // The gale slides the player sideways: a light drift on rock, a strong shove on slick ice.
       // A direct slide (not a velocity push) keeps it steady against ground friction; solid walls stop it.
       // The Rimeglass Charm relic removes the ice grip and cuts the shove to 30%.
-      const rime = hasRelic(this.state.relics, 'rimeglassCharm');
+      const rime = hasRelic(equippedRelics(this.state.accessories), 'rimeglassCharm');
       const ice = !rime && this.world.isSlipperyAt(p.x, p.y);
       const push = (sheltered ? 0.3 : 1) * (rime ? 0.3 : 1);
       const slide = this.hazardWindDir * (ice ? 5.5 : 1.6) * push * dt;
@@ -2054,7 +2054,7 @@ export class Game {
       if (d > 0.6 && d < 9.5) {
         // Strong enough to overcome ground friction near the well, so it visibly drags and lifts the player.
         // The Voidpulse Lens relic cuts the pull to 30%.
-        const pull = (1 - d / 9.5) * (hasRelic(this.state.relics, 'voidpulseLens') ? 0.3 : 1);
+        const pull = (1 - d / 9.5) * (hasRelic(equippedRelics(this.state.accessories), 'voidpulseLens') ? 0.3 : 1);
         p.vx = clamp(p.vx + (dx / d) * 190 * pull * dt, -13, 13);
         p.vy = clamp(p.vy + (dy / d) * 110 * pull * dt, -14, 11);
       }
@@ -2639,7 +2639,7 @@ export class Game {
     const res = this.state.resources;
     const mult = stats.isAwakened ? 2 : 1;
     // The Abyssal Lodestone relic adds +1 to every ore and shard block.
-    const oreBonus = hasRelic(this.state.relics, 'abyssalLodestone') ? 1 : 0;
+    const oreBonus = hasRelic(equippedRelics(this.state.accessories), 'abyssalLodestone') ? 1 : 0;
 
     const treeId = this.world.treeIdAt(col, row);
     if (treeId !== undefined && BG_TILES[tile]) {
@@ -3776,6 +3776,15 @@ export class Game {
       }
       this.markStorageDirty();
     };
+    if (origin && origin.kind === 'accessory') {
+      const at = this.state.accessories[origin.index] ?? null;
+      if (!at) {
+        this.state.accessories[origin.index] = { key: cur.key, count: cur.count };
+        cur.count = 0;
+        finish();
+        return;
+      }
+    }
     if (origin && origin.kind !== 'chest') {
       const target = origin.kind === 'hotbar' ? this.state.hotbar : this.state.pack;
       const at = target[origin.index] ?? null;
@@ -3824,7 +3833,7 @@ export class Game {
   // Moves a whole stack from the open chest into the carried inventory. Tools go to the first empty
   // hotbar slot when possible so the pickaxe and sword return to their quick-access places.
   private addFromChest(key: InvKey, count: number): number {
-    if (isToolKey(key)) {
+    if (isPickaxeKey(key) || isWeaponId(key)) {
       const free = this.state.hotbar.indexOf(null);
       if (free >= 0) {
         const take = Math.min(stackMaxFor(key), count);
@@ -3838,6 +3847,7 @@ export class Game {
   private slotStackAt(kind: SlotKind, index: number): InvStack | null {
     if (kind === 'hotbar') return this.state.hotbar[index] ?? null;
     if (kind === 'pack') return this.state.pack[index] ?? null;
+    if (kind === 'accessory') return this.state.accessories[index] ?? null;
     return this.openStorageChest()?.slots[index] ?? null;
   }
 
@@ -3852,13 +3862,15 @@ export class Game {
       if (idx < 0 || idx >= HOTBAR_SIZE) return { text: '', tone: '' };
     } else if (kind === 'pack') {
       if (idx < 0 || idx >= PACK_MAX) return { text: '', tone: '' };
+    } else if (kind === 'accessory') {
+      if (idx < 0 || idx >= ACCESSORY_SLOTS) return { text: '', tone: '' };
     } else {
       if (this.mode !== 'chest') return { text: 'Open a chest first.', tone: 'fail' };
       if (idx < 0 || idx >= CHEST_SLOTS) return { text: '', tone: '' };
     }
     const chest = this.openStorageChest();
     if (kind === 'chest' && !chest) return { text: 'This chest is no longer open.', tone: 'fail' };
-    const slots = kind === 'hotbar' ? this.state.hotbar : kind === 'pack' ? this.state.pack : chest!.slots;
+    const slots = kind === 'hotbar' ? this.state.hotbar : kind === 'pack' ? this.state.pack : kind === 'accessory' ? this.state.accessories : chest!.slots;
     const slot = slots[idx] ?? null;
     const cur = this.cursor;
     const cap = this.bagCapacity();
@@ -3869,10 +3881,33 @@ export class Game {
       return { text: `Pack slot locked (${idx + 1} of ${PACK_MAX}). Craft a Leather Satchel (+10) and an Aether-Weave Backpack (+20) at the Forge → Provisions.`, tone: 'fail' };
     }
 
-    // Shift-click quick transfer with an open chest.
+    // Shift-click quick transfer: accessory slots take relics on and off, and an open chest trades stacks.
     if (opts.shift && !cur) {
       if (!slot) return { text: '', tone: '' };
       const name = invKeyName(slot.key);
+      if (kind === 'accessory') {
+        const added = invAdd(this.state.hotbar, this.state.pack, this.bagCapacity(), slot.key, slot.count, false);
+        if (added <= 0) {
+          this.audio.sfx('click');
+          return { text: `No room in your pack for ${name}.`, tone: 'fail' };
+        }
+        slots[idx] = null;
+        this.markStorageDirty();
+        this.audio.sfx('pickup');
+        return { text: `Took off ${name}. Its bonus is off until you wear it again.`, tone: 'ok' };
+      }
+      if (kind !== 'chest' && isRelicKey(slot.key)) {
+        const free = this.state.accessories.indexOf(null);
+        if (free < 0) {
+          this.audio.sfx('click');
+          return { text: `All ${ACCESSORY_SLOTS} accessory slots are full. Take one off first.`, tone: 'fail' };
+        }
+        this.state.accessories[free] = { key: slot.key, count: 1 };
+        slots[idx] = null;
+        this.markStorageDirty();
+        this.audio.sfx('place');
+        return { text: `Wore ${name}. Its bonus is active.`, tone: 'ok' };
+      }
       if (kind === 'chest') {
         const added = this.addFromChest(slot.key, slot.count);
         if (added <= 0) {
@@ -3910,6 +3945,12 @@ export class Game {
       this.markStorageDirty();
       this.audio.sfx('click');
       return { text: '', tone: '' };
+    }
+
+    // Only relic items fit in the accessory slots.
+    if (kind === 'accessory' && !isRelicKey(cur.key)) {
+      this.audio.sfx('click');
+      return { text: 'Only relics fit in accessory slots. Forge a relic, then put it here.', tone: 'fail' };
     }
 
     // Cursor holds a stack, right-click: place exactly one item.
@@ -4613,7 +4654,8 @@ export class Game {
     return { tone: 'success', text: 'Crafted a Campfire. Put it on the hotbar, right-click to place it, then press E to rest.' };
   }
 
-  // Forges a permanent relic from the new ores. Each relic is owned once; its bonus is always active.
+  // Forges a relic accessory from the new ores, once each. It goes into a free accessory slot or the pack;
+  // its bonus is active only while the relic item is worn in an accessory slot.
   forgeRelic(id: RelicId): WorkshopResult {
     const def = RELIC_BY_ID[id];
     if (!def) return { tone: 'info', text: 'Unknown relic.' };
@@ -4621,7 +4663,7 @@ export class Game {
     const res = state.resources;
     if (hasRelic(state.relics, id)) {
       this.audio.sfx('click');
-      return { tone: 'info', text: `You already carry the ${def.name}. Its power is always active.` };
+      return { tone: 'info', text: `You already forged the ${def.name}. Wear it in an accessory slot in your inventory to use its power.` };
     }
     const lack: string[] = [];
     if (res.gold < def.gold) lack.push(`${formatNumber(def.gold - res.gold)} more gold`);
@@ -4632,18 +4674,27 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you need ${lack.join(', ')}.` };
     }
+    // A forged relic goes straight into a free accessory slot; otherwise it needs a pack slot.
+    const freeAcc = state.accessories.indexOf(null);
+    if (freeAcc < 0 && !invCanFit(state.hotbar, state.pack, this.bagCapacity(), [[id, 1]])) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `No room for the ${def.name}. Free a pack slot or an accessory slot first.` };
+    }
     if (!this.inventoryTx(def.cost)) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'Not enough materials to forge this relic.' };
     }
     res.gold -= def.gold;
     state.relics.push(id);
+    if (freeAcc >= 0) state.accessories[freeAcc] = { key: id, count: 1 };
+    else invAdd(state.hotbar, state.pack, this.bagCapacity(), id, 1, false);
     this.audio.sfx('craft');
     window.setTimeout(() => { if (this.audio.ready) this.audio.sfx('upgradeSuccess'); }, 180);
     this.afterWorkshopChange();
     this.saveGame(false);
     this.workshopDirty = false;
-    return { tone: 'gold', text: `<b>${def.name} forged!</b> ${def.effect}` };
+    const where = freeAcc >= 0 ? ' It sits in an accessory slot and is active now.' : ' It is in your pack — put it in an accessory slot in your inventory to wear it.';
+    return { tone: 'gold', text: `<b>${def.name} forged!</b> ${def.effect}${where}` };
   }
 
   // ---------- Provisions & home crafting ----------

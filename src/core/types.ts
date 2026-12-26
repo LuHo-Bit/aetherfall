@@ -329,7 +329,8 @@ export type ItemKey = Exclude<keyof Resources, 'gold' | 'stones'>;
 
 // Tools live in the same slot inventory as every other item (Terraria-style), so they can be moved freely.
 // Every pickaxe tier and every weapon is its own tool key, so a player can own many weapons at once.
-export type ToolKey = PickaxeId | WeaponId;
+// Forged relics are single items too: they can be carried in the pack or worn in an accessory slot.
+export type ToolKey = PickaxeId | WeaponId | RelicId;
 export type InvKey = ItemKey | ToolKey;
 export interface InvStack {
   key: InvKey;
@@ -384,7 +385,10 @@ export interface SaveData {
   // One refinement record per pickaxe tier; the tier is owned while its tool key sits in a slot.
   pickaxes: Record<PickaxeId, ItemInstance>;
   orbs: OrbCounts;
+  // Every relic ever forged (tracks ownership and quest progress).
   relics: RelicId[];
+  // Worn accessory slots. A relic is only active while its item sits in one of these slots.
+  accessories: (InvStack | null)[];
   resources: Resources;
   flags: WorldFlags;
   mastery: MasteryState;

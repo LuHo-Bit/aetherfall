@@ -10,7 +10,7 @@ import {
   CHEST_SLOTS, STACK_MAX, TOOL_DEFS, bagCapacity, chestUsed, findChest, invKeyDef, isPickaxeKey, isToolKey, stackMaxFor,
 } from '../systems/storage';
 import { PACK_MAX, inventoryUsed, packOverflow, packUsed } from '../systems/inventory';
-import { RELICS, hasRelic } from '../systems/relics';
+import { ACCESSORY_SLOTS, RELICS, equippedRelics } from '../systems/relics';
 import { ICONS } from './icons';
 
 export interface StorageNote { text: string; tone: 'ok' | 'fail' | 'info' | ''; }
@@ -50,7 +50,7 @@ export function slotMeta(state: SaveData, stack: InvStack): SlotMeta {
   };
   if (isPickaxeKey(key)) {
     const pick = state.pickaxes[key];
-    const st = computePickaxeStats(pick, state.relics);
+    const st = computePickaxeStats(pick, equippedRelics(state.accessories));
     meta.name = pick.name;
     meta.desc = TOOL_DEFS[key].desc;
     meta.badge = `+${pick.upgradeLevel}`;
@@ -61,7 +61,7 @@ export function slotMeta(state: SaveData, stack: InvStack): SlotMeta {
     const weapon = state.weapons?.[key] ?? state.sword;
     const mastery = state.classMastery?.[weaponClassOf(weapon.id)]
       ?? { xp: state.mastery.xp, level: state.mastery.level, ranks: {} };
-    const st = computeSwordStats(weapon, mastery, state.relics);
+    const st = computeSwordStats(weapon, mastery, equippedRelics(state.accessories));
     const wdef = WEAPON_DEFS[key];
     meta.name = weapon.name;
     meta.icon = ICONS[WEAPON_ICONS[key]] ?? ICONS.sword;
@@ -98,7 +98,7 @@ function noteHTML(view: StorageView): string {
   return `<div class="result-banner ${cls} show storage-note" role="status">${view.note}</div>`;
 }
 
-function slotButtonHTML(state: SaveData, stack: InvStack | null, kind: 'hotbar' | 'pack' | 'chest', index: number, opts: { keyLabel?: string; selected?: boolean; over?: boolean; label?: string } = {}): string {
+function slotButtonHTML(state: SaveData, stack: InvStack | null, kind: 'hotbar' | 'pack' | 'chest' | 'accessory', index: number, opts: { keyLabel?: string; selected?: boolean; over?: boolean; label?: string } = {}): string {
   const keyText = opts.keyLabel ? `<span class="slot-key">${opts.keyLabel}</span>` : '';
   if (!stack) {
     const label = opts.label ?? 'Empty slot';
@@ -172,31 +172,31 @@ function chestGridHTML(game: Game, slots: (InvStack | null)[]): string {
   return `<div class="inv-grid chest-grid">${cells.join('')}</div>`;
 }
 
-// Small side sector: passive gear the player wears. Relics are the game's accessories (always active,
-// no pack slot); Hermes Boots and the Overgrown Thrusters are the built-in mobility gear.
+// Small side sector: worn accessory slots plus the built-in mobility gear. Only relic items fit
+// in the slots, and a relic is active only while it sits in a slot. Hermes Boots and the Overgrown
+// Thrusters are permanent gear, so they are listed below the slots.
 function gearPanel(state: SaveData): string {
-  const owned = RELICS.filter((relic) => hasRelic(state.relics, relic.id)).length;
-  const relicTiles = RELICS.map((relic) => {
-    const worn = hasRelic(state.relics, relic.id);
-    const tip = worn
-      ? `${relic.name} (${relic.source}) — ${relic.effect} Always active; uses no inventory slot.`
-      : `${relic.name} (${relic.source}) — not forged yet. ${relic.effect} Forge it at the Forge → Crafting.`;
-    return `<span class="gear-slot ${worn ? 'owned' : 'locked'}" title="${tip}">${ICONS[relic.icon] ?? ICONS.orb}<small>${relic.name}</small></span>`;
-  }).join('');
+  const worn = equippedRelics(state.accessories);
+  const cells: string[] = [];
+  for (let i = 0; i < ACCESSORY_SLOTS; i++) {
+    cells.push(slotButtonHTML(state, state.accessories[i] ?? null, 'accessory', i, {
+      label: `Accessory slot ${i + 1} — empty · put a relic here`,
+    }));
+  }
   const thrusters = state.hasThrusters
     ? `<div class="gear-mini" title="Overgrown Thrusters — press Space in mid-air to double jump.">${ICONS.thruster}<div><b>Overgrown Thrusters</b><span class="gear-desc">Space in mid-air: double jump.</span></div><span class="tag">Worn</span></div>`
     : `<div class="gear-mini locked" title="Overgrown Thrusters — Warden reward. Adds a second jump in mid-air.">${ICONS.thruster}<div><b>Overgrown Thrusters</b><span class="gear-desc">Warden reward: double jump.</span></div><span class="tag locked">Locked</span></div>`;
   return `
       <aside class="storage-col gear-col" aria-label="Armor and accessories">
         <div class="storage-col-head">
-          <span>${ICONS.crest} Armor &amp; Accessories <small class="head-sub">${owned} / ${RELICS.length} relics</small></span>
+          <span>${ICONS.crest} Armor &amp; Accessories <small class="head-sub">${worn.length} / ${ACCESSORY_SLOTS} worn</small></span>
         </div>
-        <div class="gear-grid">${relicTiles}</div>
+        <div class="gear-slots">${cells.join('')}</div>
         <div class="gear-mini-list">
           <div class="gear-mini" title="Hermes Boots — Shift to dash with 0.24s of invulnerability.">${ICONS.boots}<div><b>Hermes Boots</b><span class="gear-desc">Shift: dash through danger.</span></div><span class="tag">Worn</span></div>
           ${thrusters}
         </div>
-        <div class="gear-note">Relics are your accessories: always worn, no pack slot. Forge more at the Forge → Crafting. Armor is not in the game yet.</div>
+        <div class="gear-note">Click a relic in your pack, then click an empty slot to wear it. Shift-click a relic to wear it fast. Only worn relics give their bonus. Forge more relics at the Forge → Crafting. Armor is not in the game yet.</div>
       </aside>`;
 }
 
@@ -318,20 +318,23 @@ export function cursorHTML(state: SaveData, stack: InvStack | null): string {
   return `${meta.icon}${meta.count ? `<span class="inv-count">${meta.count}</span>` : ''}`;
 }
 
-export function detailHTML(state: SaveData, kind: 'hotbar' | 'pack' | 'chest', index: number, stack: InvStack | null, locked: boolean): string {
+export function detailHTML(state: SaveData, kind: 'hotbar' | 'pack' | 'chest' | 'accessory', index: number, stack: InvStack | null, locked: boolean): string {
   if (locked) {
     return '<b>Locked pack slot</b> — craft a Leather Satchel (+10 slots) and an Aether-Weave Backpack (+20 slots) at the Forge → Provisions.';
   }
   if (!stack) {
     return kind === 'hotbar'
       ? `<b>Hotbar slot ${hotbarKeyLabel(index)}</b> — empty. Click a stack, then click here to put it on the hotbar.`
-      : '<b>Empty slot</b> — click a stack you are carrying to place it here.';
+      : kind === 'accessory'
+        ? `<b>Accessory slot ${index + 1}</b> — empty. Click a relic in your pack, then click here to wear it.`
+        : '<b>Empty slot</b> — click a stack you are carrying to place it here.';
   }
   const meta = slotMeta(state, stack);
   const countText = meta.count ? ` ×${stack.count} / ${meta.max}` : '';
-  const where = kind === 'hotbar' ? `Hotbar ${hotbarKeyLabel(index)}` : kind === 'chest' ? `Chest slot ${index + 1}` : `Pack slot ${index + 1}`;
+  const where = kind === 'hotbar' ? `Hotbar ${hotbarKeyLabel(index)}` : kind === 'chest' ? `Chest slot ${index + 1}` : kind === 'accessory' ? `Accessory slot ${index + 1}` : `Pack slot ${index + 1}`;
   let hint = 'Left-click: pick up / place / swap / merge · Right-click: take half or place one';
   if (kind === 'chest') hint = 'Left-click: pick up / place · Right-click: take half or place one · Shift-click: quick-move to inventory';
+  else if (kind === 'accessory') hint = 'Worn here: the relic bonus is active · Click to take it off · Shift-click to move it to your pack';
   else if (kind === 'hotbar' || kind === 'pack') hint = 'Left-click: pick up / place / swap / merge · Right-click: take half or place one' + (kind === 'hotbar' ? ' · select with its number key to use it' : '');
   const toolLevel = isWeaponId(meta.key) ? (state.weapons?.[meta.key] ?? state.sword).upgradeLevel : isPickaxeKey(meta.key) ? state.pickaxes[meta.key].upgradeLevel : 0;
   const extra = isWeaponId(meta.key) || isPickaxeKey(meta.key)

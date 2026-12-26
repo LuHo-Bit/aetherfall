@@ -14,7 +14,7 @@ import {
 } from '../systems/provisions';
 import { ITEM_DEFS, bagCapacity, CHEST_SLOTS } from '../systems/storage';
 import { packUsed, packOverflow } from '../systems/inventory';
-import { RELICS, hasRelic } from '../systems/relics';
+import { RELICS, equippedRelics, hasRelic } from '../systems/relics';
 import { ICONS } from './icons';
 import {
   WEAPON_CLASSES, WEAPON_CLASS_BY_ID, WEAPON_DEFS, WEAPON_ICONS, WEAPON_IDS, SKILL_TREES,
@@ -111,11 +111,11 @@ function pickShowcase(game: Game, pickId: PickaxeId): string {
   const state = game.state;
   const def = PICKAXE_DEFS[pickId];
   const pick = game.pickaxeItem(pickId);
-  const stats = computePickaxeStats(pick, state.relics);
+  const stats = computePickaxeStats(pick, equippedRelics(state.accessories));
   const lvl = pick.upgradeLevel;
   const awake = stats.isAwakened;
   const owned = game.ownsPickaxe(pickId);
-  const lodestone = hasRelic(state.relics, 'abyssalLodestone');
+  const lodestone = hasRelic(equippedRelics(state.accessories), 'abyssalLodestone');
   const gate = hardnessGateLabel(stats.power);
   const next = nextHardnessGate(stats.power);
   return `
@@ -196,7 +196,7 @@ function refineTab(game: Game, view: WorkshopViewState): string {
   const pickCards = PICKAXE_IDS.map((id) => {
     const def = PICKAXE_DEFS[id];
     const p = game.pickaxeItem(id);
-    const ps = computePickaxeStats(p, state.relics);
+    const ps = computePickaxeStats(p, equippedRelics(state.accessories));
     const has = game.ownsPickaxe(id);
     return `
       <button class="pick-card compact ${view.item === id ? 'active' : ''} ${has ? '' : 'unowned'}" type="button" data-action="pick-item" data-item="${id}">
@@ -634,7 +634,7 @@ function craftTab(game: Game, view: WorkshopViewState): string {
           <div class="relic-flavor">${relic.flavor}</div>
           ${owned ? '' : `<div class="recipe-costs">${chips}${goldChip}</div>`}
         </div>
-        <button class="btn ${owned || disabled ? 'btn-ghost' : 'btn-gold'} btn-small" type="button" data-action="forge-relic" data-relic="${relic.id}" ${disabled ? 'disabled' : ''}>${owned ? 'Equipped' : 'Forge'}</button>
+        <button class="btn ${owned || disabled ? 'btn-ghost' : 'btn-gold'} btn-small" type="button" data-action="forge-relic" data-relic="${relic.id}" ${disabled ? 'disabled' : ''}>${owned ? 'Forged' : 'Forge'}</button>
       </div>`;
   }).join('');
 
@@ -725,7 +725,7 @@ function craftTab(game: Game, view: WorkshopViewState): string {
 
     <div class="card-box relic-box">
       <div class="box-title">${ICONS.starMetal} Forge Relics <span class="station-tag">${state.relics.length}/${RELICS.length} forged</span></div>
-      <div class="box-sub">Permanent gear forged from the ores of the four outer biomes, the Zenith, the Caverns, the Core and the Glassified Scorched Sands. A forged relic is always active and uses no hotbar or backpack slot.</div>
+      <div class="box-sub">Relic accessories forged from the ores of the four outer biomes, the Zenith, the Caverns, the Core and the Glassified Scorched Sands. A new relic goes into a free accessory slot on the right of your inventory; a relic gives its bonus only while it sits in a slot. Click a relic in your pack, then click a slot to wear it.</div>
       ${banner(view.relicResult ?? null)}
       <div class="relic-list">${relicCards}</div>
     </div>`;

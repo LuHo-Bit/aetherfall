@@ -1,6 +1,10 @@
-// Forge relics: permanent gear forged from the ores of the outer biomes, the Zenith, the Caverns, the Core and the Glassified Scorched Sands.
-// A relic is owned once (SaveData.relics) and its bonus is always active. No backpack slot is used.
-import type { ItemKey, RelicId } from '../core/types';
+// Forge relics: accessory items forged from the ores of the outer biomes, the Zenith, the Caverns, the Core and the Glassified Scorched Sands.
+// A relic is forged once (SaveData.relics tracks ownership). Its item sits in an accessory slot (SaveData.accessories) or in the pack,
+// and its bonus is active only while it is worn in an accessory slot.
+import type { InvStack, ItemKey, RelicId } from '../core/types';
+
+// Number of worn accessory slots in the inventory (GDD: start with 3).
+export const ACCESSORY_SLOTS = 3;
 
 export interface RelicBonuses {
   damagePct: number;
@@ -140,6 +144,24 @@ export const OUTER_RELICS: RelicDef[] = RELICS.filter((r) => r.outer);
 
 export function hasRelic(owned: readonly RelicId[], id: RelicId): boolean {
   return owned.includes(id);
+}
+
+export function isRelicKey(key: unknown): key is RelicId {
+  return typeof key === 'string' && (RELIC_IDS as string[]).includes(key);
+}
+
+export function createDefaultAccessories(): (InvStack | null)[] {
+  return new Array<InvStack | null>(ACCESSORY_SLOTS).fill(null);
+}
+
+// Relics worn in the accessory slots. Only these relics give their bonuses.
+export function equippedRelics(accessories: readonly (InvStack | null)[] | undefined): RelicId[] {
+  const out: RelicId[] = [];
+  if (!Array.isArray(accessories)) return out;
+  for (const s of accessories) {
+    if (s && isRelicKey(s.key) && !out.includes(s.key)) out.push(s.key);
+  }
+  return out;
 }
 
 // Total stat bonus of the owned relics; unknown ids are ignored.

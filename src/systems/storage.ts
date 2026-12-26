@@ -1,10 +1,11 @@
 // Inventory item definitions, storage chests and pack upgrades.
 // Slot data lives in core/types.ts; inventory operations live in systems/inventory.ts.
 import type {
-  BagState, ChestSave, InvKey, InvStack, ItemKey, PickaxeId, ToolKey, WeaponId,
+  BagState, ChestSave, InvKey, InvStack, ItemKey, PickaxeId, RelicId, ToolKey, WeaponId,
 } from '../core/types';
 import { PICKAXE_DEFS, PICKAXE_IDS, isPickaxeId } from './tools';
 import { WEAPON_DEFS, WEAPON_ICONS, WEAPON_IDS, isWeaponId } from './weapons';
+import { RELICS, RELIC_IDS, isRelicKey } from './relics';
 
 export const STACK_MAX = 99;
 export const BASE_BAG_SLOTS = 20;
@@ -67,7 +68,7 @@ export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   starMetalHard: { name: 'Star-Metal', icon: 'starHard', desc: 'Hardmode ore. It grows in the Core after The Shattering. Needs the Ignis pickaxe. Forges the Shatterheart at the Forge.', color: '#ffe6a0' },
 };
 
-export const TOOL_KEYS: ToolKey[] = [...PICKAXE_IDS, ...WEAPON_IDS];
+export const TOOL_KEYS: ToolKey[] = [...PICKAXE_IDS, ...WEAPON_IDS, ...RELIC_IDS];
 
 const PICKAXE_TOOL_DEFS = PICKAXE_IDS.reduce((acc, id) => {
   const def = PICKAXE_DEFS[id];
@@ -82,9 +83,16 @@ const WEAPON_TOOL_DEFS = WEAPON_IDS.reduce((acc, id) => {
   return acc;
 }, {} as Record<WeaponId, ItemDef>);
 
+// Forged relics are single accessory items: carry them in the pack or wear them in an accessory slot.
+const RELIC_TOOL_DEFS = RELICS.reduce((acc, relic) => {
+  acc[relic.id] = { name: relic.name, icon: relic.icon, desc: `${relic.effect} Wear it in an accessory slot in your inventory.`, color: '#ffe2a0' };
+  return acc;
+}, {} as Record<RelicId, ItemDef>);
+
 export const TOOL_DEFS: Record<ToolKey, ItemDef> = {
   ...PICKAXE_TOOL_DEFS,
   ...WEAPON_TOOL_DEFS,
+  ...RELIC_TOOL_DEFS,
 };
 
 export function isPickaxeKey(key: unknown): key is PickaxeId {
@@ -96,7 +104,7 @@ export function isWeaponKey(key: unknown): key is WeaponId {
 }
 
 export function isToolKey(key: unknown): key is ToolKey {
-  return isPickaxeId(key) || isWeaponId(key);
+  return isPickaxeId(key) || isWeaponId(key) || isRelicKey(key);
 }
 
 export function isItemKey(key: unknown): key is ItemKey {

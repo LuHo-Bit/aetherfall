@@ -8,7 +8,7 @@ import {
 
 export const PACK_MAX = 50;
 export type InvSlots = (InvStack | null)[];
-export type SlotKind = 'hotbar' | 'pack' | 'chest';
+export type SlotKind = 'hotbar' | 'pack' | 'chest' | 'accessory';
 export interface SlotRef { kind: SlotKind; index: number; }
 
 export function emptySlots(count: number): InvSlots {
