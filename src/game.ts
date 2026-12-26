@@ -134,7 +134,7 @@ export class Game {
   state: SaveData = createDefaultSave();
   mode: GameMode = 'title';
   // Cheat menu state (Sturfmode). Only `unlocked` is persisted, in localStorage.
-  cheats: CheatState = { unlocked: false, god: false, fly: false, freeCraft: false, oneHit: false, alwaysRefine: false };
+  cheats: CheatState = { unlocked: false, god: false, fly: false, noclip: false, flySpeed: 11, freeCraft: false, oneHit: false, alwaysRefine: false };
   loadedSave: SaveData | null = null;
   hasSave = false;
   hasStarted = false;
@@ -3617,6 +3617,8 @@ export class Game {
   private applyCheats(): void {
     this.player.godMode = this.cheats.god;
     this.player.flyMode = this.cheats.fly;
+    this.player.noclip = this.cheats.noclip;
+    this.player.flySpeed = this.cheats.flySpeed;
     this.refreshPlayerStats();
   }
 
@@ -3624,9 +3626,18 @@ export class Game {
     this.cheats[key] = !this.cheats[key];
     this.applyCheats();
     const names: Record<CheatKey, string> = {
-      god: 'God Mode', fly: 'Flight', freeCraft: 'No Crafting Cost', oneHit: 'One-Hit Kill', alwaysRefine: 'Refine Never Fails',
+      god: 'God Mode', fly: 'Flight', noclip: 'Noclip', freeCraft: 'No Crafting Cost', oneHit: 'One-Hit Kill', alwaysRefine: 'Refine Never Fails',
     };
-    return `${names[key]}: ${this.cheats[key] ? 'ON' : 'OFF'}${key === 'fly' && this.cheats.fly ? '. Close the menu, then use Space/W and S to fly.' : '.'}`;
+    const flyHint = (key === 'fly' && this.cheats.fly) || (key === 'noclip' && this.cheats.noclip)
+      ? '. Close the menu, then use Space/W and S to move up and down.' : '.';
+    return `${names[key]}: ${this.cheats[key] ? 'ON' : 'OFF'}${flyHint}`;
+  }
+
+  cheatSetFlySpeed(value: number): string {
+    const v = clamp(Math.round(Number(value) || 11), 2, 80);
+    this.cheats.flySpeed = v;
+    this.applyCheats();
+    return `Flight speed: ${v} tiles/s.`;
   }
 
   cheatSpawnMob(kind: string, variant: string): string {

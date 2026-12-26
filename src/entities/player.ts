@@ -4,7 +4,7 @@ import type { AudioEngine } from '../core/audio';
 import type { Effects } from '../fx/effects';
 import type { LiquidInfo, World } from '../world/world';
 import {
-  WORLD_W, clamp, lerp, easeOutCubic, easeInOutQuad, type WeaponId,
+  WORLD_W, PLAYER_MAX_Y, clamp, lerp, easeOutCubic, easeInOutQuad, type WeaponId,
 } from '../core/types';
 import { isZenithPosition } from '../world/biomes';
 import { stepBody } from '../world/physics';
@@ -80,9 +80,12 @@ export class Player {
   // Multiplier on incoming damage (Blood Oath keystone raises it). Set by the Game on stat refresh.
   damageTakenMult = 1;
   dead = false;
-  // Cheat toggles (Sturfmode): god mode ignores damage; fly mode replaces gravity with direct vertical control.
+  // Cheat toggles (Sturfmode): god mode ignores damage; fly mode replaces gravity with direct vertical control;
+  // noclip flies through solid tiles. flySpeed is the cheat flight speed in tiles/s (default 11).
   godMode = false;
   flyMode = false;
+  noclip = false;
+  flySpeed = 11;
 
   // Timers
   invuln = 0;
@@ -893,7 +896,8 @@ export class Player {
 
     const wasGrounded = this.grounded;
     const fallSpeed = this.vy;
-    const speed = RUN_SPEED * speedMult;
+    const flying = this.flyMode || this.noclip;
+    const speed = RUN_SPEED * speedMult * (flying ? this.flySpeed / 11 : 1);
     // Environmental movement: water floats and slows the player, magma is thick, ice is slick and the
     // Zenith has low gravity. Both liquids are sampled at the feet, then at the body centre. Once wet,
     // the feet may rise a little above the surface and still count as inside (no surface chatter).
@@ -980,7 +984,7 @@ export class Player {
     if (jumpPressed) this.jumpBuffer = 0.12;
     else this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
 
-    if (canControl && this.jumpBuffer > 0 && this.dashTimer <= 0 && !this.flyMode) {
+    if (canControl && this.jumpBuffer > 0 && this.dashTimer <= 0 && !this.flyMode && !this.noclip) {
       if (onRope) {
         // On a rope Space hops off it. W and the up arrow climb instead of jumping.
         this.jumpBuffer = 0;
@@ -1064,11 +1068,11 @@ export class Player {
     // water pushes it back to the surface, and it bobs there. Hold S to dive, hold jump to swim up.
     // Magma is thick: heavy drag and a slow sink, with only a weak stroke from holding jump.
     if (this.dashTimer <= 0) {
-      if (this.flyMode) {
-        // Cheat flight: Space or W rises, S sinks, no gravity. The body still collides with tiles.
+      if (flying) {
+        // Cheat flight: Space or W rises, S sinks, no gravity. Noclip also passes through tiles.
         const up = canControl && input.anyDown('Space', 'KeyW', 'ArrowUp');
         const down = canControl && input.anyDown('KeyS', 'ArrowDown');
-        const flySpeed = 11;
+        const flySpeed = this.flySpeed;
         this.vy = moveToward(this.vy, ((up ? 1 : 0) - (down ? 1 : 0)) * flySpeed, 95 * dt);
         this.grounded = false;
         this.onPlatform = false;
@@ -1108,12 +1112,20 @@ export class Player {
       }
     }
 
-    stepBody(world, this, dt, {
-      usePlatforms: true,
-      dropTimer: this.dropTimer,
-      minX: 1.25,
-      maxX: WORLD_W - 1.25,
-    });
+    if (this.noclip) {
+      // Cheat noclip: move freely with no tile collision. Only the world edges hold the body.
+      this.x = clamp(this.x + this.vx * dt, 1.25, WORLD_W - 1.25);
+      this.y = clamp(this.y + this.vy * dt, 2, PLAYER_MAX_Y);
+      this.grounded = false;
+      this.onPlatform = false;
+    } else {
+      stepBody(world, this, dt, {
+        usePlatforms: true,
+        dropTimer: this.dropTimer,
+        minX: 1.25,
+        maxX: WORLD_W - 1.25,
+      });
+    }
 
     // Landing feedback
     if (!wasGrounded && this.grounded && fallSpeed < -8.5 && !inWater && !inMagma) {

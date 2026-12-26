@@ -325,6 +325,11 @@ export class UI {
       else if (sel === 'item') this.cheatSel.item = el.value;
       else if (sel === 'qty') this.cheatSel.qty = Number(el.value) || 1;
       else if (sel === 'tp') this.cheatSel.tp = el.value;
+      else if (sel === 'flySpeed') {
+        const msg = g.cheatSetFlySpeed(Number(el.value));
+        const status = this.cheatEl.querySelector<HTMLElement>('#cheat-status');
+        if (status) status.textContent = msg;
+      }
     });
     this.els['quest-btn'].addEventListener('click', () => { g.questAction(this.questTab); });
 

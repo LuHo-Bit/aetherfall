@@ -4,12 +4,14 @@ import type { EnemyKind } from '../entities/enemies';
 import { ITEM_DEFS, ITEM_ORDER, TOOL_KEYS, invKeyDef } from '../systems/storage';
 import { ICONS } from './icons';
 
-export type CheatKey = 'god' | 'fly' | 'freeCraft' | 'oneHit' | 'alwaysRefine';
+export type CheatKey = 'god' | 'fly' | 'noclip' | 'freeCraft' | 'oneHit' | 'alwaysRefine';
 
 export interface CheatState {
   unlocked: boolean;
   god: boolean;
   fly: boolean;
+  noclip: boolean;
+  flySpeed: number;
   freeCraft: boolean;
   oneHit: boolean;
   alwaysRefine: boolean;
@@ -57,10 +59,13 @@ export const CHEAT_TELEPORTS: { id: string; name: string }[] = [
 export const CHEAT_TOGGLES: { key: CheatKey; name: string; desc: string }[] = [
   { key: 'god', name: 'God Mode', desc: 'You take no damage from anything.' },
   { key: 'fly', name: 'Flight', desc: 'Space or W rises, S sinks. No gravity.' },
+  { key: 'noclip', name: 'Noclip', desc: 'Move through walls and ground. Space or W rises, S sinks.' },
   { key: 'freeCraft', name: 'No Crafting Cost', desc: 'Forging, refining, cooking and home crafts are free.' },
   { key: 'oneHit', name: 'One-Hit Kill', desc: 'Your weapon damage is multiplied by 50.' },
   { key: 'alwaysRefine', name: 'Refine Never Fails', desc: 'Refinement always succeeds.' },
 ];
+
+export const CHEAT_FLY_SPEEDS: number[] = [6, 11, 20, 35, 60];
 
 export const CHEAT_QUICKS: { id: CheatQuick; name: string }[] = [
   { id: 'heal', name: 'Heal to Full' },
@@ -129,6 +134,13 @@ export function renderCheatHTML(game: Game, sel: CheatSel): string {
               <select data-cheat-sel="qty" aria-label="Amount">${qty}</select>
             </div>
             <button class="btn btn-gold btn-small" type="button" data-action="cheat-spawn-item">Give Item</button>
+          </section>
+          <section class="cheat-box">
+            <div class="box-title">${ICONS.gear} Flight Speed</div>
+            <div class="cheat-row">
+              <select data-cheat-sel="flySpeed" aria-label="Flight speed">${CHEAT_FLY_SPEEDS.map((n) => `<option value="${n}" ${n === c.flySpeed ? 'selected' : ''}>${n} tiles/s</option>`).join('')}</select>
+            </div>
+            <div class="cheat-toggle-desc">Speed of Flight and Noclip.</div>
           </section>
           <section class="cheat-box">
             <div class="box-title">${ICONS.map} Teleport</div>
