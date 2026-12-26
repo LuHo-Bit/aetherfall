@@ -5,6 +5,7 @@ import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, hardnessGateLabel, isPickaxeId
 import {
   REFINE_STEPS, STONE_PRICE, ORB_INFO, ORB_ORDER, UPGRADE_BONUS,
   computeSwordStats, computePickaxeStats, describeAffix, masteryXpForLevel, masteryBonusFor,
+  SOUL_TRANSFER_TAX, masteryAtXp, masteryTotalXp, masteryXpForLevels, soulTransferCost,
   type RefineStep,
 } from '../systems/items';
 import {
@@ -16,10 +17,10 @@ import { RELICS, hasRelic } from '../systems/relics';
 import { ICONS } from './icons';
 import {
   WEAPON_CLASSES, WEAPON_CLASS_BY_ID, WEAPON_DEFS, WEAPON_ICONS, WEAPON_IDS, SKILL_TREES,
-  availablePoints, isNodeUnlocked, isWeaponId, rankOf,
+  availablePoints, isNodeUnlocked, isWeaponId, rankOf, trimSkillRanks,
 } from '../systems/weapons';
 
-export type WorkshopTab = 'refine' | 'attune' | 'craft' | 'provisions' | 'table';
+export type WorkshopTab = 'refine' | 'attune' | 'craft' | 'provisions' | 'table' | 'souls';
 export type WorkshopTone = 'success' | 'fail' | 'info' | 'gold';
 export interface WorkshopResult { tone: WorkshopTone; text: string; }
 export interface WorkshopViewState {
@@ -31,6 +32,10 @@ export interface WorkshopViewState {
   // Crafting Table tab: opened at the table, shows weapons and skill trees.
   fromTable?: boolean;
   skillClass?: WeaponClass;
+  // Soul Transference tab: source class, target class, and levels to give up (0 = all spare).
+  soulSource?: WeaponClass;
+  soulTarget?: WeaponClass;
+  soulLevels?: number;
 }
 
 function banner(result: WorkshopResult | null): string {
@@ -318,6 +323,88 @@ function attuneTab(game: Game, view: WorkshopViewState): string {
     </div>`;
 }
 
+function soulsTab(game: Game, view: WorkshopViewState): string {
+  const state = game.state;
+  const res = state.resources;
+  const srcCls: WeaponClass = view.soulSource ?? 'melee';
+  let dstCls: WeaponClass = view.soulTarget ?? (srcCls === 'ranged' ? 'magic' : 'ranged');
+  if (dstCls === srcCls) dstCls = srcCls === 'ranged' ? 'magic' : 'ranged';
+  const src = game.getClassMastery(srcCls);
+  const dst = game.getClassMastery(dstCls);
+  const srcName = WEAPON_CLASS_BY_ID[srcCls].name;
+  const dstName = WEAPON_CLASS_BY_ID[dstCls].name;
+  const maxLevels = Math.max(0, src.level - 1);
+  const pick = view.soulLevels ?? 1;
+  const allSpare = pick === 0;
+  const levels = maxLevels <= 0 ? 0 : allSpare ? maxLevels : Math.max(1, Math.min(pick, maxLevels));
+
+  const classBtn = (c: WeaponClass, role: 'source' | 'target'): string => {
+    const cm = game.getClassMastery(c);
+    const active = role === 'source' ? c === srcCls : c === dstCls;
+    const disabled = role === 'source' && cm.level <= 1;
+    return `<button class="soul-class-btn ${active ? 'active' : ''}" type="button" data-action="soul-${role}" data-class="${c}" ${disabled ? 'disabled' : ''}>
+      <span>${WEAPON_CLASS_BY_ID[c].name}</span><small>Lv ${cm.level} · ${availablePoints(cm)} pts</small></button>`;
+  };
+
+  const xp = levels > 0 ? masteryXpForLevels(src.level - levels, src.level) : 0;
+  const cost = soulTransferCost(Math.max(1, xp));
+  const gained = Math.floor(xp * (1 - SOUL_TRANSFER_TAX));
+  const dstNext = masteryAtXp(masteryTotalXp(dst) + gained);
+  // Preview the source after the transfer: the bar is re-normalized and over-spent ranks are unlearned.
+  const preview = { ...src, ranks: { ...src.ranks } };
+  const keptXp = src.xp;
+  const nextSrc = masteryAtXp(masteryXpForLevels(1, src.level - levels) + keptXp);
+  const srcNextLevel = levels > 0 ? nextSrc.level : src.level;
+  preview.level = srcNextLevel;
+  const refunded = levels > 0 ? trimSkillRanks(srcCls, preview) : 0;
+  const canAfford = levels > 0 && state.orbs.soulPrism >= cost.prisms && res.aetherDust >= cost.dust && res.gold >= cost.gold;
+  const amountBtn = (label: string, value: number, active: boolean, disabled: boolean): string =>
+    `<button class="soul-amount ${active ? 'active' : ''}" type="button" data-action="soul-amount" data-levels="${value === 0 ? 'max' : value}" ${disabled ? 'disabled' : ''}>${label}</button>`;
+
+  return `
+    <div class="souls-panel">
+      <div class="card-box">
+        <div class="box-title">${ICONS.soul} Soul Transference <span class="station-tag">The Nameless Medium</span></div>
+        <div class="box-sub">The Medium moves Mastery levels from one weapon class to another and keeps <b>25%</b> of the XP as a toll. The source class loses the chosen levels, and any skill ranks that no longer fit are unlearned (their points are refunded). The target class gains 75% of that XP. A class never gives away its last level (Lv 1 stays).</div>
+        ${banner(view.result)}
+        <div class="souls-cols">
+          <div>
+            <div class="souls-col-title">Take from (source)</div>
+            <div class="souls-classes">${WEAPON_CLASSES.map((c) => classBtn(c.id, 'source')).join('')}</div>
+          </div>
+          <div>
+            <div class="souls-col-title">Give to (target)</div>
+            <div class="souls-classes">${WEAPON_CLASSES.map((c) => classBtn(c.id, 'target')).join('')}</div>
+          </div>
+        </div>
+      </div>
+      <div class="card-box">
+        <div class="box-title">${ICONS.mastery} The Transfer</div>
+        ${maxLevels <= 0 ? `<div class="failure-note">${srcName} Mastery is Lv 1. It has no levels to give — earn ${srcName} XP with a ${srcName} weapon first, or pick another source.</div>` : `
+        <div class="soul-amounts">
+          <span class="souls-col-title" style="margin:0 4px 0 0">Give up:</span>
+          ${amountBtn('1 level', 1, !allSpare && levels === 1, false)}
+          ${amountBtn('5 levels', 5, !allSpare && levels === 5, maxLevels < 5)}
+          ${amountBtn(`All spare (${maxLevels})`, 0, allSpare, false)}
+        </div>
+        <div class="soul-summary">
+          <b>${srcName}</b> Lv ${src.level} → <b>Lv ${srcNextLevel}</b>${refunded > 0 ? ` · ${refunded} skill rank${refunded === 1 ? '' : 's'} unlearned` : ''}<br/>
+          <b>${dstName}</b> Lv ${dst.level} → <b>Lv ${dstNext.level}</b> (+${formatNumber(gained)} XP; ${formatNumber(xp)} moved, 25% toll)<br/>
+          <span style="color:#8fa9b5">${refunded > 0 ? `${srcName} points are refunded to spend at the Crafting Table. ` : ''}${dstNext.level > dst.level ? `${dstName} gains ${dstNext.level - dst.level} level${dstNext.level - dst.level === 1 ? '' : 's'} and skill point${dstNext.level - dst.level === 1 ? '' : 's'}.` : `${dstName} does not gain a full level yet.`}</span>
+        </div>
+        <div class="cost-list">
+          <div class="cost-row"><span class="cost-name">${ICONS.soul} Prisms of Souls</span><span class="${state.orbs.soulPrism >= cost.prisms ? 'ok' : 'lack'}">${state.orbs.soulPrism} / ${cost.prisms}</span></div>
+          <div class="cost-row"><span class="cost-name">${ITEM_DEFS.aetherDust ? (ICONS[ITEM_DEFS.aetherDust.icon] ?? ICONS.orb) : ICONS.orb} Aether Dust</span><span class="${res.aetherDust >= cost.dust ? 'ok' : 'lack'}">${res.aetherDust} / ${cost.dust}</span></div>
+          <div class="cost-row"><span class="cost-name">${ICONS.gold} Gold</span><span class="${res.gold >= cost.gold ? 'ok' : 'lack'}">${formatNumber(res.gold)} / ${formatNumber(cost.gold)}</span></div>
+        </div>
+        <button class="btn ${canAfford ? 'btn-gold' : 'btn-ghost'}" type="button" data-action="soul-transfer" ${canAfford ? '' : 'disabled'}>${canAfford ? `Transfer ${levels} level${levels === 1 ? '' : 's'}` : 'Not enough materials'}</button>
+        <div class="sub-action">Costs scale with the XP moved: 1 Prism of Souls, 4 Aether Dust and 50 gold per 1,000 XP (rounded up). Prisms of Souls drop rarely from creatures and are guaranteed from the Deepstone Golem, the Warden, the Desert King and the World Engine.</div>`}
+        <div class="failure-note" style="margin-top:9px">
+          <b>The Nameless Medium:</b> &ldquo;${state.flags.shattering ? 'The sky is open now. Your memories still carry weight — give me some, and I will give them a new shape.' : 'You have learned many ways to fight. Give me the weight of one, and I will bind it to another.'}&rdquo;
+        </div>
+      </div>
+    </div>`;
+}
 
 const CLASS_ICONS: Record<WeaponClass, string> = {
   melee: ICONS.sword,
@@ -732,14 +819,18 @@ export function renderWorkshopHTML(game: Game, view: WorkshopViewState): string 
     : view.tab === 'refine' ? refineTab(game, view)
     : view.tab === 'attune' ? attuneTab(game, attuneView)
     : view.tab === 'craft' ? craftTab(game, view)
+    : view.tab === 'souls' ? soulsTab(game, view)
     : provisionsTab(game, view);
   const title = view.tab === 'table' ? 'The Crafting Table'
     : view.tab === 'refine' ? 'The Ashen Anvil'
     : view.tab === 'attune' ? 'The Void Loom'
     : view.tab === 'craft' ? 'Forge &amp; Reckoning'
+    : view.tab === 'souls' ? 'The Nameless Medium'
     : 'Camp Provisions';
   const kicker = view.tab === 'provisions' ? 'Sanctuary Forge · Hearth & Pack'
-    : view.tab === 'table' ? 'Sanctuary · Workbench' : 'Sanctuary Forge · Kaelen &amp; Elara';
+    : view.tab === 'table' ? 'Sanctuary · Workbench'
+    : view.tab === 'souls' ? 'Sanctuary · The Leyline'
+    : 'Sanctuary Forge · Kaelen &amp; Elara';
   const sub = view.tab === 'table'
     ? 'Forge any of the 13 weapon types or a pickaxe tier, and spend skill points in the six weapon-class skill trees. Every weapon and pickaxe you forge stays in your pack: a new weapon never replaces an old one.'
     : view.tab === 'refine'
@@ -748,6 +839,8 @@ export function renderWorkshopHTML(game: Game, view: WorkshopViewState): string 
       ? 'Rewrite your weapon\'s affixes with currency orbs. Prefixes are offensive; suffixes grant utility. Tiers are capped by item level.'
       : view.tab === 'craft'
         ? 'Craft the Warden\'s Awakening, forge relics from the new ores, review your mobility gear, and track your Melee Mastery and the state of the world.'
+      : view.tab === 'souls'
+        ? 'Soul Transference moves Mastery levels from one weapon class to another. The Nameless Medium keeps 25% of the XP as its toll.'
         : 'Cook meals at the Cooking Pot, brew elixirs at the Alchemy Table, and craft storage chests and pack upgrades.';
   return `
     <div class="overlay-panel workshop-panel">
@@ -764,6 +857,7 @@ export function renderWorkshopHTML(game: Game, view: WorkshopViewState): string 
         <button class="tab ${view.tab === 'refine' ? 'active' : ''}" type="button" data-action="tab" data-tab="refine">${ICONS.anvil} Refinement</button>
         <button class="tab ${view.tab === 'attune' ? 'active' : ''}" type="button" data-action="tab" data-tab="attune">${ICONS.orb} Attunement</button>
         <button class="tab ${view.tab === 'craft' ? 'active' : ''}" type="button" data-action="tab" data-tab="craft">${ICONS.awakening} Crafting &amp; Mastery</button>
+        <button class="tab ${view.tab === 'souls' ? 'active' : ''}" type="button" data-action="tab" data-tab="souls">${ICONS.soul} Souls</button>
         <button class="tab ${view.tab === 'provisions' ? 'active' : ''}" type="button" data-action="tab" data-tab="provisions">${ICONS.soup} Provisions</button>
         <span style="margin-left:auto;display:flex;align-items:center;gap:12px;font-size:11px;color:var(--muted);font-weight:700;padding-bottom:7px;white-space:nowrap">
           <span class="tab-currency">${ICONS.gold} ${formatNumber(state.resources.gold)}</span>

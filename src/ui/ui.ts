@@ -72,7 +72,7 @@ const HELP_HTML = `
       <div class="help-section">
         <h4>The Loop</h4>
         <p><b>1. Gear up.</b> Mine copper, iron and astral ore, fell whole trees by breaking any log or leaf block, and collect the golden <b>Gear Nodes</b> in the wilds. Each Gear Node gives two Ancient Gears.</p>
-        <p><b>2. Forge.</b> Forging and refining happen only at the sanctuary. Press <b>E</b> at <b>Kaelen, the Ashen Smith</b> to refine gear from +0 to +9: +1→+5 are safe, +6→+9 can downgrade to +5, and +9 awakens the item. Press <b>E</b> at the <b>Crafting Table</b> to craft weapons and pickaxes, and at <b>Elara</b> to rewrite weapon affixes with orbs.</p>
+        <p><b>2. Forge.</b> Forging and refining happen only at the sanctuary. Press <b>E</b> at <b>Kaelen, the Ashen Smith</b> to refine gear from +0 to +9: +1→+5 are safe, +6→+9 can downgrade to +5, and +9 awakens the item. Press <b>E</b> at the <b>Crafting Table</b> to craft weapons and pickaxes, at <b>Elara</b> to rewrite weapon affixes with orbs, and at <b>The Nameless Medium</b> to move Mastery levels between weapon classes (Soul Transference, 25% XP toll).</p>
         <p><b>3. Awaken the Warden.</b> Forge <b>Warden's Awakening</b> (10 gears, 50 wood, 1 Fallen Star), put it on the hotbar, select it and press <b>LMB</b> anywhere in the world to summon the Overgrown Warden.</p>
         <p><b>4. Read the fight.</b> Every attack is telegraphed: red pillar = Root Slam, red lane = dash, red sightline = laser lock. <b>Shift-dash through bullets and beams</b> — you are invulnerable for 0.24s. Hit the glowing eye for double damage.</p>
         <p><b>5. The Bloom.</b> Victory reshapes the Verdant Expanse and grants the Overgrown Thrusters (double jump). Bloomlings now drop Refinement Stones for the optional +9 chase. The World Thread card then points to the Deepstone Golem, the outer-biome relics and the Desert King.</p>
@@ -1366,6 +1366,37 @@ export class UI {
         this.view.skillClass = data.class as WeaponClass;
         this.view.result = null;
         g.audio.sfx('click');
+        this.renderWorkshop();
+        break;
+      }
+      case 'soul-source': {
+        const cls = data.class as WeaponClass;
+        this.view.soulSource = cls;
+        if ((this.view.soulTarget ?? (cls === 'ranged' ? 'magic' : 'ranged')) === cls) this.view.soulTarget = cls === 'ranged' ? 'magic' : 'ranged';
+        this.view.result = null;
+        g.audio.sfx('click');
+        this.renderWorkshop();
+        break;
+      }
+      case 'soul-target': {
+        const cls = data.class as WeaponClass;
+        this.view.soulTarget = cls;
+        if ((this.view.soulSource ?? 'melee') === cls) this.view.soulSource = cls === 'melee' ? 'ranged' : 'melee';
+        this.view.result = null;
+        g.audio.sfx('click');
+        this.renderWorkshop();
+        break;
+      }
+      case 'soul-amount': {
+        this.view.soulLevels = data.levels === 'max' ? 0 : Math.max(1, Number(data.levels) || 1);
+        this.view.result = null;
+        g.audio.sfx('click');
+        this.renderWorkshop();
+        break;
+      }
+      case 'soul-transfer': {
+        const res = g.transferSouls(this.view.soulSource ?? 'melee', this.view.soulTarget ?? 'ranged', this.view.soulLevels ?? 1);
+        if (res) this.view.result = res;
         this.renderWorkshop();
         break;
       }

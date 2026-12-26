@@ -104,9 +104,18 @@ export const ORB_INFO: Record<OrbType, { name: string; short: string; effect: st
     effect: 'Sets the prefix to a high-tier God Stat (+25% Damage).',
     color: '#ffd36b',
   },
+  soulPrism: {
+    name: 'Prism of Souls',
+    short: 'Soul Prism',
+    effect: 'Fuel for Soul Transference at the Nameless Medium.',
+    color: '#8ef0d8',
+  },
 };
 
+// Orbs that rewrite weapon affixes at Elara's orb bench.
 export const ORB_ORDER: OrbType[] = ['transmutation', 'augmentation', 'scouring', 'exalted'];
+// Every wallet orb: the bench orbs plus the Prism of Souls (Soul Transference).
+export const ORB_WALLET: OrbType[] = [...ORB_ORDER, 'soulPrism'];
 
 export function createDefaultSword(): ItemInstance {
   return {
@@ -160,7 +169,7 @@ export function createDefaultPickaxes(): Record<PickaxeId, ItemInstance> {
 }
 
 export function createDefaultOrbs(): OrbCounts {
-  return { transmutation: 2, augmentation: 2, scouring: 1, exalted: 1 };
+  return { transmutation: 2, augmentation: 2, scouring: 1, exalted: 1, soulPrism: 0 };
 }
 
 // Starting carried items. They are placed into real inventory slots by createDefaultSave and by
@@ -301,6 +310,42 @@ export function addMasteryXp(mastery: { xp: number; level: number }, amount: num
     guard += 1;
   }
   return mastery.level - before;
+}
+
+// ---------- Soul Transference (GDD 5.5) ----------
+
+// The Nameless Medium keeps 25% of every transferred amount as its toll.
+export const SOUL_TRANSFER_TAX = 0.25;
+
+// Total Mastery XP earned by a class across all of its levels.
+export function masteryTotalXp(m: { level: number; xp: number }): number {
+  return masteryXpForLevels(1, m.level) + Math.max(0, Math.floor(m.xp));
+}
+
+// Turns a total XP amount back into a Mastery level and the XP left in its bar.
+export function masteryAtXp(total: number): { level: number; xp: number } {
+  let level = 1;
+  let xp = Math.max(0, Math.floor(total));
+  let guard = 0;
+  while (xp >= masteryXpForLevel(level) && guard < 200) {
+    xp -= masteryXpForLevel(level);
+    level += 1;
+    guard += 1;
+  }
+  return { level, xp };
+}
+
+// XP earned for the levels from `fromLevel` up to (not including) `toLevel`.
+export function masteryXpForLevels(fromLevel: number, toLevel: number): number {
+  let total = 0;
+  for (let l = Math.max(1, fromLevel); l < toLevel; l++) total += masteryXpForLevel(l);
+  return total;
+}
+
+// GDD 5.5 cost: 1 Prism of Souls, 4 Aether Dust and 50 gold per 1,000 XP moved (rounded up).
+export function soulTransferCost(xp: number): { prisms: number; dust: number; gold: number } {
+  const units = Math.max(1, Math.ceil(xp / 1000));
+  return { prisms: units, dust: units * 4, gold: units * 50 };
 }
 
 // Forge relics add their bonuses on top of the weapon's own stats (affixes, refinement, mastery).
@@ -457,10 +502,12 @@ export function applyOrb(item: ItemInstance, orb: OrbType): OrbResult {
           : 'A God Stat brands the blade: God-Touched (+25% Damage).',
       };
     }
+    case 'soulPrism':
+      return { ok: false, message: 'The Prism of Souls is fuel for Soul Transference at the Nameless Medium, not for attuning.' };
   }
 }
 
-const ZERO_ORBS: OrbCounts = { transmutation: 0, augmentation: 0, scouring: 0, exalted: 0 };
+const ZERO_ORBS: OrbCounts = { transmutation: 0, augmentation: 0, scouring: 0, exalted: 0, soulPrism: 0 };
 const AFFIX_STATS: StatKey[] = ['damagePct', 'speedPct', 'critPct', 'movePct', 'lifeFlat', 'miningPct'];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -486,7 +533,7 @@ function cleanOrbs(raw: unknown, fallback: OrbCounts): OrbCounts {
   if (raw === undefined || raw === null) return { ...fallback };
   const r = isRecord(raw) ? raw : {};
   const out: OrbCounts = { ...ZERO_ORBS };
-  for (const key of ORB_ORDER) out[key] = cleanInt(r[key], 0, 0, 1_000_000);
+  for (const key of ORB_WALLET) out[key] = cleanInt(r[key], 0, 0, 1_000_000);
   return out;
 }
 
@@ -509,7 +556,7 @@ function cleanTombstone(raw: unknown, legacy: boolean | 'v5'): TombstoneSave | n
   if (!isRecord(raw)) return null;
   const gold = cleanInt(raw.gold, 0, 0, 1_000_000_000);
   const orbs = cleanOrbs(raw.orbs, ZERO_ORBS);
-  if (gold <= 0 && !ORB_ORDER.some((k) => orbs[k] > 0)) return null;
+  if (gold <= 0 && !ORB_WALLET.some((k) => orbs[k] > 0)) return null;
   // Version 2 saves stored the world 80 rows lower: add the height difference.
   const rawY = legacy === true ? cleanNum(raw.y, 24, 2, 44) + (WORLD_H - LEGACY_WORLD_H) : cleanNum(raw.y, 24, 2, WORLD_H - 4);
   // Versions 3-4 stored a 512-wide world: stretch the tombstone column into the new biomes.

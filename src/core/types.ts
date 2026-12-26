@@ -30,6 +30,8 @@ export const CAMP_SURFACE_ROW = 22 + SKY_ROWS;
 export const SANCTUARY_X = 14.5;
 export const POT_X = 11.6;
 export const ALEMBIC_X = 24.3;
+// The Nameless Medium floats in the sanctuary between the Cooking Pot and Kaelen's anvil.
+export const MEDIUM_X = 14.2;
 export const SPAWN_X = 12.5;
 export const SPAWN_Y = WORLD_H - CAMP_SURFACE_ROW; // top surface of the camp ground
 
@@ -274,7 +276,7 @@ export interface ItemInstance {
   };
 }
 
-export type OrbType = 'transmutation' | 'augmentation' | 'scouring' | 'exalted';
+export type OrbType = 'transmutation' | 'augmentation' | 'scouring' | 'exalted' | 'soulPrism';
 
 // Forge relics: permanent gear crafted from the new ores (see systems/relics.ts).
 export type RelicId = 'cinderBand' | 'rimeglassCharm' | 'sporewardCrown' | 'voidpulseLens' | 'starforgedSignet' | 'abyssalLodestone' | 'emberheart' | 'prismaticCrown' | 'shatterheart';

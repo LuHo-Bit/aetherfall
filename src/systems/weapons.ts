@@ -368,6 +368,37 @@ export function computeSkillMods(cls: WeaponClass, ranks: Record<string, number>
   return { mods, keystones };
 }
 
+// Drops ranks from the highest tiers down until the spent points fit the mastery's level.
+// Nodes whose prerequisite has no ranks left go first. Returns the number of refunded points.
+export function trimSkillRanks(cls: WeaponClass, mastery: ClassMastery): number {
+  let removed = 0;
+  const dropStranded = (): void => {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const n of SKILL_TREES[cls]) {
+        if (n.req && rankOf(mastery, n.req) <= 0 && rankOf(mastery, n.id) > 0) {
+          removed += rankOf(mastery, n.id);
+          delete mastery.ranks[n.id];
+          changed = true;
+        }
+      }
+    }
+  };
+  dropStranded();
+  const byTier = [...SKILL_TREES[cls]].sort((a, b) => b.tier - a.tier || a.col - b.col);
+  while (spentPoints(mastery.ranks) > Math.max(0, mastery.level - 1)) {
+    const top = byTier.find((n) => rankOf(mastery, n.id) > 0);
+    if (!top) break;
+    const next = rankOf(mastery, top.id) - 1;
+    if (next <= 0) delete mastery.ranks[top.id];
+    else mastery.ranks[top.id] = next;
+    removed += 1;
+    dropStranded();
+  }
+  return removed;
+}
+
 export function createDefaultClassMastery(): ClassMastery {
   return { xp: 0, level: 1, ranks: {} };
 }

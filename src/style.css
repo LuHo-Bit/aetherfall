@@ -1171,3 +1171,22 @@ button { font-family: inherit; color: inherit; }
 @media (max-width: 640px) {
   .tool-grid { grid-template-columns: 1fr; }
 }
+
+/* Soul Transference (The Nameless Medium) */
+.souls-panel { display: grid; gap: 13px; }
+.souls-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; margin-top: 10px; }
+.souls-col-title { font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); font-weight: 800; margin-bottom: 7px; }
+.souls-classes { display: grid; gap: 6px; }
+.soul-class-btn { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 11px; border-radius: 11px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.03); color: #dff3f3; font-weight: 700; cursor: pointer; text-align: left; font-size: 12.5px; transition: border-color 0.15s, background 0.15s; }
+.soul-class-btn small { color: var(--muted); font-weight: 700; font-size: 11px; }
+.soul-class-btn:hover { border-color: rgba(127, 247, 255, 0.4); }
+.soul-class-btn.active { border-color: rgba(158, 242, 227, 0.75); background: rgba(111, 230, 210, 0.12); color: #fff7e7; }
+.soul-class-btn:disabled { opacity: 0.45; cursor: default; }
+.soul-amounts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 9px; }
+.soul-amount { padding: 7px 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.03); color: #d9eef0; font-weight: 700; font-size: 12px; cursor: pointer; }
+.soul-amount.active { border-color: var(--gold); background: rgba(246, 207, 122, 0.16); color: #fff3d6; }
+.soul-amount:disabled { opacity: 0.4; cursor: default; }
+.soul-summary { font-size: 12.5px; line-height: 1.55; color: #cfe3ea; margin-bottom: 9px; }
+@media (max-width: 880px) {
+  .souls-cols { grid-template-columns: 1fr; }
+}

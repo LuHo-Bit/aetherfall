@@ -6,7 +6,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H, PLAYER_MAX_Y,
   SPAWN_X, SPAWN_Y, RECIPE, ENGINE_RECIPE,
-  HOTBAR_SIZE, POT_X, ALEMBIC_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
+  HOTBAR_SIZE, POT_X, ALEMBIC_X, MEDIUM_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
   DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
   type SaveData, type InvKey, type InvStack, type OrbCounts, type ItemKey, type ChestSave, type RelicId,
@@ -17,7 +17,8 @@ import {
 import {
   createDefaultSave, normalizeLoadedSave, computeSwordStats, computePickaxeStats, createWeapon, createDefaultPickaxe, ensurePickaxe,
   addMasteryXp, applyOrb as applyOrbToItem,
-  REFINE_STEPS, STONE_PRICE, ORB_INFO, ORB_ORDER, UPGRADE_BONUS, sumAffix,
+  masteryXpForLevels, masteryTotalXp, masteryAtXp, soulTransferCost, SOUL_TRANSFER_TAX,
+  REFINE_STEPS, STONE_PRICE, ORB_INFO, ORB_WALLET, UPGRADE_BONUS, sumAffix,
   type OrbResult,
 } from './systems/items';
 import { loadSave, writeSave, clearSave } from './systems/save';
@@ -67,7 +68,7 @@ import {
 import { RELIC_BY_ID, hasRelic, OUTER_RELICS } from './systems/relics';
 import {
   WEAPON_DEFS, WEAPON_IDS, SKILL_TREES, WEAPON_CLASS_BY_ID, weaponDef, weaponClassOf, isWeaponId,
-  allocateSkillNode, rankOf, isNodeUnlocked, createDefaultClassMastery, createDefaultClassMasteries,
+  allocateSkillNode, rankOf, isNodeUnlocked, trimSkillRanks, createDefaultClassMastery, createDefaultClassMasteries,
 } from './systems/weapons';
 
 export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition' | 'inventory' | 'chest' | 'map';
@@ -1187,7 +1188,7 @@ export class Game {
   }
 
   private orbCount(orbs: OrbCounts): number {
-    return ORB_ORDER.reduce((n, key) => n + orbs[key], 0);
+    return ORB_WALLET.reduce((n, key) => n + orbs[key], 0);
   }
 
   // Builds the tombstone prop and mirrors it into save state. A new death overwrites the old pile.
@@ -1633,7 +1634,7 @@ export class Game {
           const g = t.gold;
           const orbTotal = this.orbCount(t.orbs);
           state.resources.gold += g;
-          for (const key of ORB_ORDER) state.orbs[key] += t.orbs[key];
+          for (const key of ORB_WALLET) state.orbs[key] += t.orbs[key];
           this.clearTombstone();
           this.fx.ring(p.x, p.y + 0.5, '#ffd36b', 2.2, 0.5, 0.9);
           this.fx.ring(p.x, p.y + 0.5, '#a57bff', 1.5, 0.4, 0.8);
@@ -1771,6 +1772,9 @@ export class Game {
     }
     if (nearFloor && Math.abs(p.x - ELARA_X) < 1.4) {
       out.push({ d: Math.abs(p.x - ELARA_X), prompt: { key: 'E', text: 'Elara, the Void-Weaver — open Attunement' }, run: () => this.openWorkshop('attune') });
+    }
+    if (nearFloor && Math.abs(p.x - MEDIUM_X) < 1.4) {
+      out.push({ d: Math.abs(p.x - MEDIUM_X), prompt: { key: 'E', text: 'The Nameless Medium — open Soul Transference' }, run: () => this.openWorkshop('souls') });
     }
     if (nearFloor && Math.abs(p.x - POT_X) < 1.5) {
       out.push({ d: Math.abs(p.x - POT_X), prompt: { key: 'E', text: 'Cooking Pot — cook food & brew elixirs' }, run: () => this.openWorkshop('provisions') });
@@ -2086,7 +2090,7 @@ export class Game {
     res.gold += cfg.gold;
     res.stones += cfg.stones;
     const orbNames: string[] = [];
-    for (const orb of ORB_ORDER) {
+    for (const orb of ORB_WALLET) {
       const n = cfg.orbs[orb] ?? 0;
       if (n <= 0) continue;
       this.state.orbs[orb] += n;
@@ -3001,16 +3005,16 @@ export class Game {
   private rollOrbDrop(kind: EnemyKind): OrbType | null {
     const r = Math.random();
     const rates: [OrbType, number][] = kind === 'golem'
-      ? [['transmutation', 0.2], ['augmentation', 0.12], ['scouring', 0.08], ['exalted', 0.05]]
+      ? [['transmutation', 0.2], ['augmentation', 0.12], ['scouring', 0.08], ['exalted', 0.05], ['soulPrism', 0.12]]
       : kind === 'bloomling'
-      ? [['transmutation', 0.16], ['augmentation', 0.10], ['scouring', 0.06], ['exalted', 0.03]]
+      ? [['transmutation', 0.16], ['augmentation', 0.10], ['scouring', 0.06], ['exalted', 0.03], ['soulPrism', 0.07]]
       : kind === 'brambleback'
-        ? [['transmutation', 0.15], ['augmentation', 0.09], ['scouring', 0.05], ['exalted', 0.025]]
+        ? [['transmutation', 0.15], ['augmentation', 0.09], ['scouring', 0.05], ['exalted', 0.025], ['soulPrism', 0.07]]
         : kind === 'thornspitter' || kind === 'wisp'
-          ? [['transmutation', 0.13], ['augmentation', 0.08], ['scouring', 0.05], ['exalted', 0.02]]
+          ? [['transmutation', 0.13], ['augmentation', 0.08], ['scouring', 0.05], ['exalted', 0.02], ['soulPrism', 0.05]]
           : kind === 'mossling'
-            ? [['transmutation', 0.10], ['augmentation', 0.06], ['scouring', 0.04], ['exalted', 0.02]]
-            : [['transmutation', 0.08], ['augmentation', 0.05], ['scouring', 0.035], ['exalted', 0.015]];
+            ? [['transmutation', 0.10], ['augmentation', 0.06], ['scouring', 0.04], ['exalted', 0.02], ['soulPrism', 0.045]]
+            : [['transmutation', 0.08], ['augmentation', 0.05], ['scouring', 0.035], ['exalted', 0.015], ['soulPrism', 0.035]];
     let acc = 0;
     for (const [orb, p] of rates) {
       acc += p;
@@ -3091,6 +3095,7 @@ export class Game {
       state.flags.caveBossDefeated = true;
       state.orbs.exalted += 1;
       state.orbs.augmentation += 1;
+      state.orbs.soulPrism += 1;
       const exalted = ORB_INFO.exalted;
       const aug = ORB_INFO.augmentation;
       this.fx.ring(x, y, '#ffcf6b', 5.2, 0.85, 1);
@@ -3148,6 +3153,7 @@ export class Game {
     state.orbs.transmutation += 1;
     state.orbs.augmentation += 1;
     state.orbs.exalted += 1;
+    state.orbs.soulPrism += 1;
     state.hasThrusters = true;
     addMasteryXp(this.weaponMastery(), 500);
     if (packOverflow(state.pack, this.bagCapacity()) > 0) {
@@ -3218,6 +3224,7 @@ export class Game {
     state.orbs.transmutation += 1;
     state.orbs.augmentation += 1;
     state.orbs.exalted += 1;
+    state.orbs.soulPrism += 2;
     addMasteryXp(this.weaponMastery(), 1200);
     if (this.player.dead) {
       this.player.dead = false;
@@ -3371,6 +3378,7 @@ export class Game {
     state.orbs.transmutation += 1;
     state.orbs.augmentation += 1;
     state.orbs.exalted += 1;
+    state.orbs.soulPrism += 1;
     addMasteryXp(this.weaponMastery(), 800);
     if (this.player.dead) {
       // A simultaneous knockout still counts as a victory.
@@ -3425,7 +3433,7 @@ export class Game {
     // A new death replaces any older tombstone: the first pile is lost forever.
     this.clearTombstone();
     state.resources.gold -= goldLoss;
-    for (const key of ORB_ORDER) state.orbs[key] = 0;
+    for (const key of ORB_WALLET) state.orbs[key] = 0;
     if (hasLoot) {
       const floor = this.world.floorBelow(p.x, p.y + 0.2, 6) ?? Math.max(p.y, DESERT_ARENA_GROUND_Y);
       this.spawnTombstone(p.x, floor, goldLoss, droppedOrbs);
@@ -4202,6 +4210,67 @@ export class Game {
     this.saveGame(false);
     this.workshopDirty = false;
     return { tone: orb === 'exalted' ? 'gold' : 'success', text: res.message };
+  }
+
+  // GDD 5.5: the Nameless Medium moves Mastery levels from one weapon class to another for a 25% XP toll.
+  // `levels` <= 0 means "all spare levels" (everything above Lv 1). The source keeps the XP in its current bar.
+  transferSouls(source: WeaponClass, target: WeaponClass, levels: number): WorkshopResult {
+    const state = this.state;
+    const src = this.getClassMastery(source);
+    const dst = this.getClassMastery(target);
+    const srcName = WEAPON_CLASS_BY_ID[source].name;
+    const dstName = WEAPON_CLASS_BY_ID[target].name;
+    if (source === target) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: 'Choose two different classes: one gives the XP, the other receives it.' };
+    }
+    const maxLevels = src.level - 1;
+    if (maxLevels <= 0) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: `${srcName} Mastery is Lv 1 — it has no levels to give. Earn XP with ${srcName} weapons first.` };
+    }
+    const move = levels <= 0 ? maxLevels : Math.max(1, Math.min(Math.floor(levels), maxLevels));
+    const xp = masteryXpForLevels(src.level - move, src.level);
+    const cost = soulTransferCost(xp);
+    const res = state.resources;
+    const lack: string[] = [];
+    const shortPrisms = cost.prisms - state.orbs.soulPrism;
+    if (shortPrisms > 0) lack.push(`${shortPrisms} more Prism${shortPrisms === 1 ? '' : 's'} of Souls`);
+    if (res.aetherDust < cost.dust) lack.push(`${cost.dust - res.aetherDust} more Aether Dust`);
+    if (res.gold < cost.gold) lack.push(`${formatNumber(cost.gold - res.gold)} more gold`);
+    if (lack.length > 0) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `The Medium needs ${lack.join(', ')}.` };
+    }
+    if (!this.inventoryTx([['aetherDust', cost.dust]])) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'The Aether Dust could not be taken from your pack.' };
+    }
+    state.orbs.soulPrism -= cost.prisms;
+    res.gold -= cost.gold;
+    const oldSrcLevel = src.level;
+    const gained = Math.floor(xp * (1 - SOUL_TRANSFER_TAX));
+    const nextDst = masteryAtXp(masteryTotalXp(dst) + gained);
+    const dstLevels = nextDst.level - dst.level;
+    dst.level = nextDst.level;
+    dst.xp = nextDst.xp;
+    // The source loses the given levels but keeps the XP in its current bar; the bar is re-normalized.
+    const keptXp = src.xp;
+    const nextSrc = masteryAtXp(masteryXpForLevels(1, oldSrcLevel - move) + keptXp);
+    src.level = nextSrc.level;
+    src.xp = nextSrc.xp;
+    const refunded = trimSkillRanks(source, src);
+    this.audio.sfx('upgradeSuccess');
+    if (dstLevels > 0) this.audio.sfx('star');
+    this.afterWorkshopChange();
+    this.saveGame(false);
+    this.workshopDirty = false;
+    const parts = [
+      `<b>Soul Transference complete.</b> ${srcName} Mastery falls from Lv ${oldSrcLevel} to <b>Lv ${src.level}</b>.`,
+      `${dstName} Mastery gains ${formatNumber(gained)} XP (the Medium keeps 25%) and ${dstLevels > 0 ? `rises to <b>Lv ${dst.level}</b>.` : `now sits at Lv ${dst.level}.`}`,
+    ];
+    if (refunded > 0) parts.push(`${refunded} spent skill rank${refunded === 1 ? '' : 's'} in ${srcName} were unlearned to fit the lower level — those points are free to spend at the Crafting Table.`);
+    return { tone: 'gold', text: parts.join(' ') };
   }
 
   craftAwakening(): WorkshopResult {

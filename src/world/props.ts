@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { World } from './world';
 import {
-  SPAWN_Y, POT_X, ALEMBIC_X, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, CAMP_SURFACE_ROW, SKY_ROWS, rowTopY, formatNumber,
+  SPAWN_Y, POT_X, ALEMBIC_X, MEDIUM_X, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, CAMP_SURFACE_ROW, SKY_ROWS, rowTopY, formatNumber,
 } from '../core/types';
 import { makeGlowSprite, makeTextSprite } from './textures';
 import { BIOMES } from './biomes';
@@ -320,6 +320,75 @@ export function createSanctuaryProps(scene: THREE.Scene): { root: THREE.Group; e
   tableLabel.material.depthTest = false;
   tableLabel.renderOrder = 8;
   root.add(tableLabel);
+
+  // ----- The Nameless Medium (Soul Transference) -----
+  // A floating, hooded figure with a void for a face, drifting cards and a cold teal aura.
+  const medium = new THREE.Group();
+  medium.position.set(MEDIUM_X, ground, 0.55);
+  const shroud = mat('#1f2536', { roughness: 0.88, emissive: '#0d2a33', emissiveIntensity: 0.7 });
+  const shroudTrim = mat('#3b4a63', { roughness: 0.8, emissive: '#16414a', emissiveIntensity: 0.8 });
+  const cloak = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.54, 1.42, 12), shroud);
+  cloak.position.y = 1.02;
+  medium.add(cloak);
+  // Tattered hem: small hanging triangles that never touch the ground.
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const tatter = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.34, 4), shroud);
+    tatter.position.set(Math.cos(a) * 0.42, 0.3, Math.sin(a) * 0.3 + 0.05);
+    tatter.rotation.x = Math.PI;
+    medium.add(tatter);
+  }
+  const shoulders = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), shroud);
+  shoulders.scale.set(1.15, 0.62, 0.8);
+  shoulders.position.y = 1.72;
+  medium.add(shoulders);
+  const mediumCollar = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.05, 6, 14), shroudTrim);
+  mediumCollar.position.set(0, 1.84, 0.03);
+  mediumCollar.rotation.x = Math.PI / 2;
+  medium.add(mediumCollar);
+  const mediumHood = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.68), shroud);
+  mediumHood.position.set(0, 2.12, -0.03);
+  mediumHood.rotation.x = -0.18;
+  medium.add(mediumHood);
+  const mediumHoodPeak = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.4, 8), shroud);
+  mediumHoodPeak.position.set(0, 2.42, -0.17);
+  mediumHoodPeak.rotation.x = -0.6;
+  medium.add(mediumHoodPeak);
+  const voidFace = new THREE.Mesh(new THREE.CircleGeometry(0.17, 14), mat('#050b12', { roughness: 1 }));
+  voidFace.position.set(0, 2.1, 0.275);
+  medium.add(voidFace);
+  for (const e of eyes(0.29, 2.12, '#9ff7e6', 0.06)) medium.add(e);
+  const sleeveL = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, 0.6, 8), shroud);
+  sleeveL.position.set(-0.36, 1.42, 0.16);
+  sleeveL.rotation.z = 0.35;
+  const sleeveR = sleeveL.clone();
+  sleeveR.position.x = 0.36;
+  sleeveR.rotation.z = -0.35;
+  medium.add(sleeveL, sleeveR);
+  const hoverGlow = makeGlowSprite('#6fe6d2', 1.9, 0.34);
+  hoverGlow.position.set(0, 0.28, 0.12);
+  medium.add(hoverGlow);
+  const auraGlow = makeGlowSprite('#7fe9dc', 2.4, 0.22);
+  auraGlow.position.set(0, 1.95, 0.1);
+  medium.add(auraGlow);
+  // Three tarot cards that circle the Medium, as in its card-reading service.
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + 0.5;
+    const card = new THREE.Mesh(
+      new THREE.BoxGeometry(0.2, 0.3, 0.02),
+      mat('#dfe9f2', { emissive: '#6fd9cf', emissiveIntensity: 0.9, roughness: 0.5 }),
+    );
+    card.position.set(Math.cos(a) * 0.72, 1.15 + Math.sin(a * 2) * 0.14, 0.55 + Math.sin(a) * 0.2);
+    card.rotation.y = -Math.cos(a) * 0.5;
+    card.rotation.z = Math.sin(a) * 0.3;
+    medium.add(card);
+  }
+  root.add(medium);
+  const mediumLabel = makeTextSprite('THE NAMELESS MEDIUM', 'SOUL TRANSFERENCE', '#9ff2e4', 0.34);
+  mediumLabel.position.set(MEDIUM_X, ground + 3.15, 0.68);
+  mediumLabel.material.depthTest = false;
+  mediumLabel.renderOrder = 8;
+  root.add(mediumLabel);
 
   scene.add(root);
   return { root, elaraOrbs };

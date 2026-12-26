@@ -4,7 +4,7 @@
 import type { Game } from '../game';
 import type { InvKey, InvStack, SaveData } from '../core/types';
 import { formatNumber, HOTBAR_SIZE, hotbarKeyLabel, Tile, WORLD_W } from '../core/types';
-import { computePickaxeStats, computeSwordStats, ORB_INFO, ORB_ORDER } from '../systems/items';
+import { computePickaxeStats, computeSwordStats, ORB_INFO, ORB_WALLET } from '../systems/items';
 import { WEAPON_DEFS, WEAPON_ICONS, isWeaponId, weaponClassOf } from '../systems/weapons';
 import {
   CHEST_SLOTS, STACK_MAX, TOOL_DEFS, bagCapacity, chestUsed, findChest, invKeyDef, isPickaxeKey, isToolKey, stackMaxFor,
@@ -83,7 +83,7 @@ function walletHTML(game: Game): string {
   const chips = [
     `<span class="wallet-chip" title="Gold">${ICONS.gold}<b>${formatNumber(state.resources.gold)}</b><small>Gold</small></span>`,
     `<span class="wallet-chip" title="Refinement Stones">${ICONS.stone}<b>${state.resources.stones}</b><small>Stones</small></span>`,
-    ...ORB_ORDER.map((orb) =>
+    ...ORB_WALLET.map((orb) =>
       `<span class="wallet-chip" title="${ORB_INFO[orb].name} — ${ORB_INFO[orb].effect}">${orbIcon(orb)}<b>${state.orbs[orb]}</b><small>${ORB_INFO[orb].short}</small></span>`),
   ];
   return `<div class="wallet-row">${chips.join('')}<span class="wallet-note">Gold, stones and orbs live in your wallet and never use inventory slots.</span></div>`;
