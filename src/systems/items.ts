@@ -3,16 +3,16 @@ import type {
   RelicId, Resources, SaveData, StatKey, SwordStats, WeaponId, WorldFlags, PlayerSave, TombstoneSave, ToolKey,
 } from '../core/types';
 import {
-  SAVE_VERSION, LEGACY_LAYOUT_SAVE_VERSION, LEGACY_BIOME_SIDES_SAVE_VERSION, BIOME_LAYOUT_FIXED, BIOME_LAYOUT_SHUFFLED,
+  SAVE_VERSION, LEGACY_LAYOUT_SAVE_VERSION, LEGACY_BIOME_SIDES_SAVE_VERSION, LEGACY_WIDTH_SAVE_VERSION, BIOME_LAYOUT_FIXED, BIOME_LAYOUT_SHUFFLED,
   SPAWN_X, SPAWN_Y, WORLD_H, PLAYER_MAX_Y, WORLD_W, TILE_COUNT, HOTBAR_SIZE, SKY_ROWS,
   LEGACY_WORLD_W, LEGACY_WORLD_H, LEGACY3_WORLD_W, LEGACY3_WORLD_H, LEGACY7_WORLD_H,
 } from '../core/types';
 
-// Number of Fallen Stars in the world: ten in the Verdant wilds and ten in every outer biome,
+// Number of Fallen Stars in the world: twenty in the Verdant wilds and twenty in every outer biome,
 // with room to spare (one per starCols entry in mapgen.ts).
-const MAX_STARS = 60;
+const MAX_STARS = 100;
 // Save version 2 (112 x 48 world) and versions 3-4 (512 x 128 world) are migrated to the current
-// 5120 x 128 world on load.
+// wide world on load.
 const LEGACY_WORLD_VERSION = 2;
 // Versions 2 and 3 stored the hotbar as shortcuts and backpack stacks as a key layout; both migrate to slots.
 const LEGACY_INVENTORY_VERSION = 3;
@@ -820,8 +820,11 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const legacyV10 = raw.version === LEGACY_LAYOUT_SAVE_VERSION;
   // Version 11 has the fixed biome sides; version 12 shuffles the outer biomes between the sides.
   const legacyV11 = raw.version === LEGACY_BIOME_SIDES_SAVE_VERSION;
+  const legacyV12 = raw.version === LEGACY_WIDTH_SAVE_VERSION;
   const legacyLayout = typeof raw.version === 'number' && raw.version <= LEGACY_LAYOUT_SAVE_VERSION;
-  if (raw.version !== SAVE_VERSION && !legacyInventory && !legacy512World && !legacyV5 && !legacyV6 && !legacyV7 && !legacyV10 && !legacyV11) return base;
+  // Version 12 and older worlds are half the current width: their coordinates no longer match.
+  const legacyWidth = typeof raw.version === 'number' && raw.version <= LEGACY_WIDTH_SAVE_VERSION;
+  if (raw.version !== SAVE_VERSION && !legacyInventory && !legacy512World && !legacyV5 && !legacyV6 && !legacyV7 && !legacyV10 && !legacyV11 && !legacyV12) return base;
   const chestWorld: boolean | 'v5' = legacyWorld ? true : legacy512World ? 'v5' : false;
 
   const rawSword = isRecord(raw.sword) ? raw.sword : {};
@@ -1059,11 +1062,12 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     bag,
     chests,
   };
-  // Version 11 moved the home camp to the middle of the world, added an ocean at each end and made
-  // every stratum taller. Saves from an older layout keep their character and progress flags but
-  // restart in the new sanctuary: tile edits, chests, exploration, collected stars and the tombstone
-  // all point at old coordinates, so they are cleared.
-  if (legacyLayout) {
+  // Version 13 doubled every horizontal layer: version 12 and older saves keep their character and
+  // progress flags but restart in the new sanctuary in the wider world. Version 11 also moved the
+  // home camp to the middle, added oceans and made every stratum taller. Saves from an older layout
+  // cannot keep tile edits, chests, exploration, collected stars or the tombstone: they all point at
+  // old coordinates, so they are cleared.
+  if (legacyWidth) {
     save.player.x = SPAWN_X;
     save.player.y = SPAWN_Y;
     save.tileDiff = [];

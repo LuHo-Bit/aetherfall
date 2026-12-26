@@ -35,11 +35,11 @@ const CAVERN_VAULT_ROW = CAVERN_TOP_ROW + 26;
 export const CORE_HALL_TOP = CORE_TOP_ROW + 23;
 export const CORE_HALL_FLOOR = CORE_TOP_ROW + 34;
 export const CORE_HALL_CHEST_ROW = CORE_HALL_FLOOR - 1;
-export const CORE_HALLS = [56, 430, 800, 1160, 1500, 1860, 2260, 2660, 3060, 3460, 3860, 4260, 4660, 5030];
+export const CORE_HALLS = [112, 860, 1600, 2320, 3000, 3720, 4520, 5320, 6120, 6920, 7720, 8520, 9320, 10060];
 export const CAVERN_VAULTS: [number, number][] = [
-  [56, CAVERN_VAULT_ROW], [276, CAVERN_VAULT_ROW], [780, CAVERN_VAULT_ROW], [1280, CAVERN_VAULT_ROW], [1780, CAVERN_VAULT_ROW],
-  [2280, CAVERN_VAULT_ROW], [2780, CAVERN_VAULT_ROW], [3280, CAVERN_VAULT_ROW], [3780, CAVERN_VAULT_ROW], [4280, CAVERN_VAULT_ROW],
-  [4780, CAVERN_VAULT_ROW],
+  [112, CAVERN_VAULT_ROW], [552, CAVERN_VAULT_ROW], [1560, CAVERN_VAULT_ROW], [2560, CAVERN_VAULT_ROW], [3560, CAVERN_VAULT_ROW],
+  [4560, CAVERN_VAULT_ROW], [5560, CAVERN_VAULT_ROW], [6560, CAVERN_VAULT_ROW], [7560, CAVERN_VAULT_ROW], [8560, CAVERN_VAULT_ROW],
+  [9560, CAVERN_VAULT_ROW],
 ];
 // The Deepstone Vault chest (old cols 60-68, floored at CAVE_FLOOR_B): the cave mini-boss guards it.
 export const DEEPSTONE_VAULT_CHEST = { col: VX(68), row: CAVE_FLOOR_B - 1 };
@@ -440,7 +440,7 @@ export class World {
   readonly treasureNodes: { col: number; row: number }[] = [];
   // Cave ceilings that can hold a vine strand: col/row is the top tile, len is the full length.
   readonly vineSpots: { col: number; row: number; len: number }[] = [];
-  // Fallen Stars: ten on the Verdant surface and ten in every outer biome (from the seeded layout).
+  // Fallen Stars: twenty on the Verdant surface and twenty in every outer biome (from the seeded layout).
   starCols: number[] = [];
   skyGates: SkyGateDef[] = [];
   skyIslands: SkyIsland[] = [];

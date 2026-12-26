@@ -3,17 +3,17 @@
 // The four outer biomes fill the four slots on its left and right in a seed-dependent order.
 // The player spawns at the horizontal middle of the world.
 // Vertically the world has five strata: Zenith sky, surface, underground, Caverns and Core.
-export const WORLD_W = 5120;
-// Widths of the biomes. Verdant = 1120 columns in the middle; each outer biome = 850 columns; an ocean
-// of 300 columns caps each end of the world.
-export const VERDANT_W = 1120;
-export const OUTER_BIOME_W = 850;
-export const OCEAN_W = 300;
-export const VERDANT_X0 = OCEAN_W + OUTER_BIOME_W * 2; // 2000: first column of the Verdant Expanse
+export const WORLD_W = 10240;
+// Widths of the biomes. Every horizontal layer is twice the version 12 size: Verdant = 2240 columns in
+// the middle; each outer biome = 1700 columns; an ocean of 600 columns caps each end of the world.
+export const VERDANT_W = 2240;
+export const OUTER_BIOME_W = 1700;
+export const OCEAN_W = 600;
+export const VERDANT_X0 = OCEAN_W + OUTER_BIOME_W * 2; // 4000: first column of the Verdant Expanse
 // The home camp and caves moved from the far-left edge to the middle of the Verdant Expanse.
 // Old home-local column 0 now sits at HOME_X0, so SPAWN_X lands on the world centre.
-export const HOME_SHIFT = 548;
-export const HOME_X0 = VERDANT_X0 + HOME_SHIFT; // 2548
+export const HOME_SHIFT = VERDANT_W / 2 - 12; // 1108
+export const HOME_X0 = VERDANT_X0 + HOME_SHIFT; // 5108
 // Sizes of older worlds, used to read old saves: v2 was 112 x 48 and v3/v4 were 512 x 128.
 export const LEGACY_WORLD_W = 112;
 export const LEGACY_WORLD_H = 48;
@@ -54,14 +54,14 @@ export const BOSS_MAX_HP = 2500;
 // Scorched Sands: the Sunken Court, the arena of the Desert King (120 columns wide, flat surface row
 // 23 + sky rows). The court sits 330 columns inside the Scorched Sands biome, so it moves with the
 // biome when a seed places Scorched Sands in another slot.
-export const DESERT_ARENA_OFF0 = 330;
+export const DESERT_ARENA_OFF0 = 660;
 export const DESERT_ARENA_OFF1 = DESERT_ARENA_OFF0 + 119;
 export const DESERT_ARENA_ROW = 23 + SKY_ROWS;
 export const DESERT_ARENA_GROUND_Y = WORLD_H - DESERT_ARENA_ROW; // 141
-export let DESERT_ARENA_COL0 = 1480;
-export let DESERT_ARENA_COL1 = 1599;
-export let DESERT_ARENA_LEFT = DESERT_ARENA_COL0 + 0.5; // 1480.5
-export let DESERT_ARENA_RIGHT = DESERT_ARENA_COL1 + 0.5; // 1599.5
+export let DESERT_ARENA_COL0 = 2960;
+export let DESERT_ARENA_COL1 = 3079;
+export let DESERT_ARENA_LEFT = DESERT_ARENA_COL0 + 0.5; // 2960.5
+export let DESERT_ARENA_RIGHT = DESERT_ARENA_COL1 + 0.5; // 3079.5
 export let DESERT_THRONE_X = DESERT_ARENA_COL0 + 63.5;
 
 // Moves the Sunken Court and its throne into the Scorched Sands slot of the active world layout.
@@ -83,7 +83,10 @@ export const WORLD_ENGINE_MAX_HP = 4800;
 export const ENGINE_RECIPE = { ignisOre: 6, abyssalOre: 4, prismShards: 2, gold: 2000 } as const;
 
 export const SAVE_KEY = 'aetherfall-save-v2';
-export const SAVE_VERSION = 12;
+export const SAVE_VERSION = 13;
+// Version 13 doubled every horizontal layer (world 5120 -> 10240 columns): older saves keep their
+// character but restart in the wider world with the world data cleared.
+export const LEGACY_WIDTH_SAVE_VERSION = 12;
 // Version 11 changed the world layout (home moved to the middle, oceans added, taller strata).
 // Older saves keep their character progress but start again in the new sanctuary.
 export const LEGACY_LAYOUT_SAVE_VERSION = 10;

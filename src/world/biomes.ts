@@ -170,14 +170,14 @@ export const BIOME_BY_ID: Record<BiomeId, BiomeDef> = Object.fromEntries(
 export type OuterBiomeId = 'desert' | 'snow' | 'mire' | 'astral';
 
 // The four outer slots, left to right: far left, near left, near right and far right.
-// Every slot is one outer biome wide; a Sky Gate sits 190 columns into its slot.
+// Every slot is one outer biome wide; a Sky Gate sits 380 columns into its slot.
 const OUTER_SLOT_STARTS = [
   OCEAN_W,
   VERDANT_X0 - OUTER_BIOME_W,
   VERDANT_X0 + VERDANT_W,
   VERDANT_X0 + VERDANT_W + OUTER_BIOME_W,
 ];
-export const SKY_GATE_OFFSET = 190;
+export const SKY_GATE_OFFSET = 380;
 // The order version 11 worlds used: Frostbound Peaks, Scorched Sands | Fungal Mire, Astral Scar.
 export const FIXED_BIOME_ORDER: OuterBiomeId[] = ['snow', 'desert', 'mire', 'astral'];
 

@@ -1,6 +1,6 @@
 // Seeded world layout: turns a world seed into terrain heights, sky islands, biome landmarks,
 // stars, trees and gear nodes. Every seed (including the classic seed) grows its own layout across
-// the wide world: a 1120-column Verdant Expanse and four 1000-column outer biomes.
+// the wide world: a 2240-column Verdant Expanse and four 1700-column outer biomes.
 import {
   WORLD_W, VERDANT_W, OUTER_BIOME_W, OCEAN_W, VERDANT_X0, HOME_X0, HOME_SHIFT,
   CAMP_SURFACE_ROW, DESERT_ARENA_COL0, DESERT_ARENA_COL1, DESERT_ARENA_ROW, SKY_ROWS, SEA_BED_ROW, clamp,
@@ -56,7 +56,7 @@ const OFFSET_HI = OUTER_BIOME_W - 5;
 // The shaft's top ledge (row 25) sits two rows below this lip, so the cave mouth always stays climbable.
 const CAVE_MOUTH_ROW = 23 + SKY_ROWS;
 // Glass spires that can rise on the desert surface when the Glassification is active.
-export const PRISM_SURFACE_OFFSETS = [8, 60, 120, 250, 300, 340, 600, 700, 760, 800, 840];
+export const PRISM_SURFACE_OFFSETS = [16, 120, 240, 500, 600, 680, 1200, 1400, 1520, 1600, 1680];
 // World columns: the home camp and its surroundings moved to the middle of the Verdant Expanse.
 export const VERDANT_BLOOM_SPAWN_COLS = [34, 40, 50, 56].map((c) => HOME_X0 + c);
 export const VERDANT_INITIAL_SPAWNS: {
@@ -71,7 +71,7 @@ export const VERDANT_INITIAL_SPAWNS: {
 ];
 
 // Number of free (non-gate) sky islands per biome.
-const FREE_SKY_ISLANDS: Record<BiomeId, number> = { verdant: 5, desert: 9, snow: 9, mire: 9, astral: 9, ocean: 0 };
+const FREE_SKY_ISLANDS: Record<BiomeId, number> = { verdant: 10, desert: 18, snow: 18, mire: 18, astral: 18, ocean: 0 };
 
 export function hashSeedText(text: string): number {
   let h = 2166136261;
@@ -270,37 +270,37 @@ function planBiome(rng: () => number, b: BiomeDef): BiomePlan {
     const courtHi = DESERT_ARENA_COL1 - b.c0;
     addRange(hard, courtLo - 8, courtHi + 8);
     for (const off of PRISM_SURFACE_OFFSETS) hard.add(off);
-    const dune = pickPairs(rng, 34, OFFSET_LO, OFFSET_HI - 1, hard, 3);
+    const dune = pickPairs(rng, 68, OFFSET_LO, OFFSET_HI - 1, hard, 3);
     for (const c of dune) { hard.add(c); hard.add(c + 1); }
     offsets.pillarOffsets = [...dune, courtLo - 2, courtHi + 2].filter((c) => c > OFFSET_LO && c < OFFSET_HI).sort((x, y) => x - y);
-    offsets.crystalOffsets = pickDecor(24, 6);
-    offsets.glowherbCols = pickDecor(14, 3);
-    offsets.embercapCols = pickDecor(14, 3);
-    offsets.spawnCols = pickSpawns(rng, 34, OFFSET_LO, OFFSET_HI, hard, decor, 2);
+    offsets.crystalOffsets = pickDecor(48, 6);
+    offsets.glowherbCols = pickDecor(28, 3);
+    offsets.embercapCols = pickDecor(28, 3);
+    offsets.spawnCols = pickSpawns(rng, 68, OFFSET_LO, OFFSET_HI, hard, decor, 2);
   } else if (b.id === 'snow') {
-    offsets.pillarOffsets = pickSpaced(rng, 34, OFFSET_LO, OFFSET_HI, hard, 5);
+    offsets.pillarOffsets = pickSpaced(rng, 68, OFFSET_LO, OFFSET_HI, hard, 5);
     for (const c of offsets.pillarOffsets) hard.add(c);
-    offsets.crystalOffsets = pickDecor(24, 6);
-    offsets.glowherbCols = pickDecor(14, 3);
-    offsets.embercapCols = pickDecor(14, 3);
-    offsets.spawnCols = pickSpawns(rng, 34, OFFSET_LO, OFFSET_HI, hard, decor, 2);
+    offsets.crystalOffsets = pickDecor(48, 6);
+    offsets.glowherbCols = pickDecor(28, 3);
+    offsets.embercapCols = pickDecor(28, 3);
+    offsets.spawnCols = pickSpawns(rng, 68, OFFSET_LO, OFFSET_HI, hard, decor, 2);
   } else if (b.id === 'mire') {
-    offsets.pondRanges = placePonds(rng, hard, 16);
+    offsets.pondRanges = placePonds(rng, hard, 32);
     for (const [a, z] of offsets.pondRanges) addRange(hard, a - 1, z + 1);
-    offsets.shroomOffsets = pickDecor(56, 5);
-    offsets.crystalOffsets = pickDecor(24, 6);
-    offsets.glowherbCols = pickDecor(14, 3);
-    offsets.embercapCols = pickDecor(14, 3);
-    offsets.spawnCols = pickSpawns(rng, 34, OFFSET_LO, OFFSET_HI, hard, decor, 2);
+    offsets.shroomOffsets = pickDecor(112, 5);
+    offsets.crystalOffsets = pickDecor(48, 6);
+    offsets.glowherbCols = pickDecor(28, 3);
+    offsets.embercapCols = pickDecor(28, 3);
+    offsets.spawnCols = pickSpawns(rng, 68, OFFSET_LO, OFFSET_HI, hard, decor, 2);
   } else {
     // Astral Scar: floating rocks sit seven rows above the ground.
-    offsets.rockOffsets = pickRocks(rng, 42, OFFSET_LO, OFFSET_HI, hard, 8);
+    offsets.rockOffsets = pickRocks(rng, 84, OFFSET_LO, OFFSET_HI, hard, 8);
     for (const c of offsets.rockOffsets) addRange(overhead, c, c + 3 + (c % 3));
     const decorBase = union(hard, overhead);
-    offsets.crystalOffsets = pickDecor(24, 6, decorBase);
-    offsets.glowherbCols = pickDecor(14, 3, decorBase);
-    offsets.embercapCols = pickDecor(14, 3, decorBase);
-    offsets.spawnCols = pickSpawns(rng, 34, OFFSET_LO, OFFSET_HI, hard, decor, 2);
+    offsets.crystalOffsets = pickDecor(48, 6, decorBase);
+    offsets.glowherbCols = pickDecor(28, 3, decorBase);
+    offsets.embercapCols = pickDecor(28, 3, decorBase);
+    offsets.spawnCols = pickSpawns(rng, 68, OFFSET_LO, OFFSET_HI, hard, decor, 2);
   }
 
   return { offsets, hard, decor, overhead };
@@ -326,22 +326,22 @@ function pickVerdant(rng: () => number): VerdantPlan {
   const cave = new Set(range(HOME_SHIFT + 34, HOME_SHIFT + 41));
   const fixedDecor = new Set([HOME_SHIFT + 43, HOME_SHIFT + 47, HOME_SHIFT + 58]);
   const gatherAvoid = union(homeZone, cave, fixedDecor);
-  const herbs = pickSpaced(rng, 70, wildLo, wildHi, gatherAvoid, 5);
+  const herbs = pickSpaced(rng, 140, wildLo, wildHi, gatherAvoid, 5);
   const afterHerbs = union(gatherAvoid, new Set(herbs));
-  let caps = pickSpaced(rng, 70, wildLo, wildHi, afterHerbs, 5);
-  if (caps.length < 70) {
-    caps = [...caps, ...pickSpaced(rng, 70 - caps.length, wildLo, wildHi, union(afterHerbs, new Set(caps)), 2)].sort((a, b) => a - b);
+  let caps = pickSpaced(rng, 140, wildLo, wildHi, afterHerbs, 5);
+  if (caps.length < 140) {
+    caps = [...caps, ...pickSpaced(rng, 140 - caps.length, wildLo, wildHi, union(afterHerbs, new Set(caps)), 2)].sort((a, b) => a - b);
   }
   const gathers = union(afterHerbs, new Set(caps));
 
-  let gearCols = pickSpaced(rng, 42, wildLo, wildHi, gathers, 8);
-  if (gearCols.length < 42) {
-    gearCols = [...gearCols, ...pickSpaced(rng, 42 - gearCols.length, wildLo, wildHi, union(gathers, new Set(gearCols)), 3)].sort((a, b) => a - b);
+  let gearCols = pickSpaced(rng, 84, wildLo, wildHi, gathers, 8);
+  if (gearCols.length < 84) {
+    gearCols = [...gearCols, ...pickSpaced(rng, 84 - gearCols.length, wildLo, wildHi, union(gathers, new Set(gearCols)), 3)].sort((a, b) => a - b);
   }
   const gearDefs = gearCols.map((col) => [VERDANT_X0 + col, randInt(rng, 1, 2)] as [number, number]);
 
-  // Fallen Stars along the Verdant surface: ten per seed.
-  const stars = pickStars(rng, 10, 42, wildHi, gathers, new Set());
+  // Fallen Stars along the Verdant surface: twenty per seed.
+  const stars = pickStars(rng, 20, 42, wildHi, gathers, new Set());
   const starSet = new Set(stars);
 
   const pickTrees = (count: number, lo: number, hi: number, avoid: Set<number>, gap: number): number[] => {
@@ -360,7 +360,7 @@ function pickVerdant(rng: () => number): VerdantPlan {
   const treeAvoid = union(gathers, starSet, spawnClear);
   const west = pickTrees(2, HOME_SHIFT + 2, HOME_SHIFT + 6, new Set(), 3);
   const east = pickTrees(2, HOME_SHIFT + 25, HOME_SHIFT + 29, new Set(), 2);
-  const wild = pickTrees(110, 30, wildHi, treeAvoid, 5);
+  const wild = pickTrees(220, 30, wildHi, treeAvoid, 5);
   const treeCols = [...west, ...east, ...wild].map((c) => VERDANT_X0 + c).sort((a, b) => a - b);
 
   return {
@@ -562,7 +562,7 @@ function generateLayout(seed: number, fixedBiomes: boolean): MapLayout {
   for (const b of BIOMES) {
     if (b.id === 'verdant') continue;
     const plan = plans.get(b.id)!;
-    const offs = pickStars(rng, 10, OFFSET_LO, OFFSET_HI, plan.hard, union(plan.decor, plan.overhead));
+    const offs = pickStars(rng, 20, OFFSET_LO, OFFSET_HI, plan.hard, union(plan.decor, plan.overhead));
     for (const off of offs) starCols.push(b.c0 + off);
   }
 
