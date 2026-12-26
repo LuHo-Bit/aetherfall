@@ -10,6 +10,7 @@ import {
   CHEST_SLOTS, STACK_MAX, TOOL_DEFS, bagCapacity, chestUsed, findChest, invKeyDef, isPickaxeKey, isToolKey, stackMaxFor,
 } from '../systems/storage';
 import { PACK_MAX, inventoryUsed, packOverflow, packUsed } from '../systems/inventory';
+import { RELICS, hasRelic } from '../systems/relics';
 import { ICONS } from './icons';
 
 export interface StorageNote { text: string; tone: 'ok' | 'fail' | 'info' | ''; }
@@ -171,6 +172,34 @@ function chestGridHTML(game: Game, slots: (InvStack | null)[]): string {
   return `<div class="inv-grid chest-grid">${cells.join('')}</div>`;
 }
 
+// Small side sector: passive gear the player wears. Relics are the game's accessories (always active,
+// no pack slot); Hermes Boots and the Overgrown Thrusters are the built-in mobility gear.
+function gearPanel(state: SaveData): string {
+  const owned = RELICS.filter((relic) => hasRelic(state.relics, relic.id)).length;
+  const relicTiles = RELICS.map((relic) => {
+    const worn = hasRelic(state.relics, relic.id);
+    const tip = worn
+      ? `${relic.name} (${relic.source}) — ${relic.effect} Always active; uses no inventory slot.`
+      : `${relic.name} (${relic.source}) — not forged yet. ${relic.effect} Forge it at the Forge → Crafting.`;
+    return `<span class="gear-slot ${worn ? 'owned' : 'locked'}" title="${tip}">${ICONS[relic.icon] ?? ICONS.orb}<small>${relic.name}</small></span>`;
+  }).join('');
+  const thrusters = state.hasThrusters
+    ? `<div class="gear-mini" title="Overgrown Thrusters — press Space in mid-air to double jump.">${ICONS.thruster}<div><b>Overgrown Thrusters</b><span class="gear-desc">Space in mid-air: double jump.</span></div><span class="tag">Worn</span></div>`
+    : `<div class="gear-mini locked" title="Overgrown Thrusters — Warden reward. Adds a second jump in mid-air.">${ICONS.thruster}<div><b>Overgrown Thrusters</b><span class="gear-desc">Warden reward: double jump.</span></div><span class="tag locked">Locked</span></div>`;
+  return `
+      <aside class="storage-col gear-col" aria-label="Armor and accessories">
+        <div class="storage-col-head">
+          <span>${ICONS.crest} Armor &amp; Accessories <small class="head-sub">${owned} / ${RELICS.length} relics</small></span>
+        </div>
+        <div class="gear-grid">${relicTiles}</div>
+        <div class="gear-mini-list">
+          <div class="gear-mini" title="Hermes Boots — Shift to dash with 0.24s of invulnerability.">${ICONS.boots}<div><b>Hermes Boots</b><span class="gear-desc">Shift: dash through danger.</span></div><span class="tag">Worn</span></div>
+          ${thrusters}
+        </div>
+        <div class="gear-note">Relics are your accessories: always worn, no pack slot. Forge more at the Forge → Crafting. Armor is not in the game yet.</div>
+      </aside>`;
+}
+
 function upgradeText(state: SaveData): string {
   if (!state.bag.satchel) {
     return `<b>Next upgrade: Leather Satchel</b> — +10 pack slots (20 → 30). Craft it at the Crafting Table in the sanctuary: 15 Wood, 4 Glowherb, 80 gold.`;
@@ -196,16 +225,21 @@ function inventoryPanel(game: Game): string {
         </div>
         ${walletHTML(game)}
       </div>
-      <section class="storage-col inventory-col">
-        <div class="storage-col-head">
-          <span>${ICONS.satchel} Hotbar <small class="head-sub">10 slots · keys 1–9, 0</small></span>
-          <button class="btn btn-ghost btn-small" type="button" data-action="sort-pack" title="Sorts the pack only; the hotbar stays as you arranged it">Sort Pack</button>
+      <div class="inv-layout">
+        <div class="inv-main">
+          <section class="storage-col inventory-col">
+            <div class="storage-col-head">
+              <span>${ICONS.satchel} Hotbar <small class="head-sub">10 slots · keys 1–9, 0</small></span>
+              <button class="btn btn-ghost btn-small" type="button" data-action="sort-pack" title="Sorts the pack only; the hotbar stays as you arranged it">Sort Pack</button>
+            </div>
+            ${hotbarRowHTML(game)}
+            <div class="storage-col-head pack-head"><span>Pack <small class="head-sub">${used} / ${cap} used${overflow > 0 ? ` · ${overflow} over capacity` : ''}</small></span><small>Click to carry · right-click half / one · Shift-click to chest</small></div>
+            ${packGridHTML(game)}
+          </section>
+          <div class="pack-upgrade">${upgradeText(state)}</div>
         </div>
-        ${hotbarRowHTML(game)}
-        <div class="storage-col-head pack-head"><span>Pack <small class="head-sub">${used} / ${cap} used${overflow > 0 ? ` · ${overflow} over capacity` : ''}</small></span><small>Click to carry · right-click half / one · Shift-click to chest</small></div>
-        ${packGridHTML(game)}
-      </section>
-      <div class="pack-upgrade">${upgradeText(state)}</div>
+        ${gearPanel(state)}
+      </div>
       <div class="storage-hint">Each slot holds a stack of up to ${STACK_MAX} items; tools stack to 1. Pickups join the pack from the bottom-right, then use empty hotbar slots. <b>Left-click</b> picks up, places, swaps or merges a stack. <b>Right-click</b> takes half, or places one item. With a chest open, <b>Shift-click</b> quick-moves a stack. <b>Sort Pack</b> merges and sorts the pack; your hotbar stays untouched. Press <span class="key">I</span>, <span class="key">Tab</span> or <span class="key">Esc</span> to close.</div>`;
 }
 
