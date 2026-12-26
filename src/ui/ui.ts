@@ -113,7 +113,7 @@ const HELP_HTML = `
           <li><b>Storage Chests:</b> craft a Storage Chest, put it on the hotbar, select it and right-click to place it, then press <b>E</b> to open 24 slots. Click or Shift-click to move stacks; Sort Chest, Deposit All and Take All tidy up. Breaking a chest returns its contents. <b>Treasure chests</b> found on the map (caves, sky islands, cavern vaults and Core halls) open the same 24-slot chest: gold, stones and orbs go to your wallet on the first open, and the items stay inside for you to take out. When a treasure chest is empty, break it with your pickaxe to collect it as a Storage Chest.</li>
           <li><b>Map &amp; minimap:</b> the player-centred minimap stays at the bottom-right (also on small screens); click it or press <b>N</b> (or the map icon) to open the World Map. Drag to pan, wheel or +/− to zoom, Center on Me and Fit World recentre it, and hover for biome, stratum, column and row. Markers show you, the Sanctuary, Sky Gates, summoned bosses, the Sun Throne, gear nodes and treasure chests once their area is revealed. The map stays black where you have not been; it fills in as you explore and your discoveries are saved.</li>
           <li><b>Cooking Pot &amp; Alchemy Table</b> at the sanctuary (or Forge → Provisions): <b>Swiftness Soup</b> (+15% speed, 60s), <b>Hearty Stew</b> (+30 max HP and +1.5 HP/s, 120s), <b>Aegis Flask</b> (absorbs the next hit, then recharges every 30s, 120s), <b>Tesla Elixir</b> (melee hits chain lightning to 3 nearby foes, 60s).</li>
-          <li><b>Ingredients:</b> Glowherb and Ember Cap regrow in the wilds and on cave floors under the valley; Aether Dust drops from creatures. Put meals and elixirs on the hotbar, then use them with <b>LMB</b>.</li>
+          <li><b>Ingredients &amp; farming:</b> Glowherb and Ember Cap regrow in the wilds and on cave floors under the valley; Aether Dust drops from creatures. Turn one herb or cap into 2 seeds at the Crafting Table's Field Supplies, put the seeds on the hotbar and right-click <b>Grass, Dirt or Mycelium</b> to plant. Glowherb ripens in about 60 seconds and Ember Cap in about 75; walk over the grown crop to harvest 2. If you mine the soil or build in the crop's cell, the crop is lost. Put meals and elixirs on the hotbar, then use them with <b>LMB</b>.</li>
         </ul>
       </div>
       <div class="help-section">
@@ -1472,6 +1472,12 @@ export class UI {
       }
       case 'craft-ropes': {
         const res = g.craftRopes();
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'craft-seeds': {
+        const res = g.craftSeeds(data.seed === 'embercap' ? 'embercap' : 'glowherb');
         if (res) this.view.result = res;
         this.renderWorkshop();
         break;

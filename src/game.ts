@@ -6,10 +6,11 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H, PLAYER_MAX_Y,
   SPAWN_X, SPAWN_Y, RECIPE, ENGINE_RECIPE,
+  CROP_GROW_SECONDS, CROP_YIELD,
   HOTBAR_SIZE, POT_X, ALEMBIC_X, MEDIUM_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW, ZENITH_ROWS, SOLID_TILES, HOME_X0,
   DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X, BIOME_LAYOUT_FIXED,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
-  type SaveData, type InvKey, type InvStack, type OrbCounts, type ItemKey, type ChestSave, type RelicId,
+  type SaveData, type InvKey, type InvStack, type OrbCounts, type ItemKey, type ChestSave, type RelicId, type CropKind,
 } from './core/types';
 import {
   BIOMES, biomeAtCol, biomeById, isZenithPosition, type BiomeId, type DepthBand, type EnemyVariantId, type HazardKind,
@@ -44,7 +45,7 @@ import { DesertKing, type KingHooks } from './entities/desertKing';
 import { WorldEngine, type EngineHooks } from './entities/worldEngine';
 import {
   createStarPickups, updateStarPickups, removeStarPickups, createSanctuaryProps, createSunThroneProp,
-  createTombstone, createGatherNodes, updateGatherNodeVisuals, createWorkstations, CRAFTING_TABLE_X,
+  createTombstone, createGatherNodes, createCropProp, updateGatherNodeVisuals, createWorkstations, CRAFTING_TABLE_X,
   createSkyGateProps, updateSkyGateVisuals, disposePropGroup,
   type StarPickup, type SunThroneProp, type GatherNode, type Workstations, type SkyGateProp,
 } from './world/props';
@@ -79,6 +80,21 @@ type Zone = 'sanctuary' | 'wilds';
 interface PromptInfo { key?: string; text: string; locked?: boolean; }
 interface TileTipInfo { x: number; y: number; text: string; hard?: string; blocked?: boolean; }
 interface BuffInfo { id: string; label: string; timeText: string; kind: 'warm' | 'food' | 'ward' | 'elixir'; }
+// A planted farm crop in the game world (grows over time, then gives herbs when walked over).
+interface PlantedCrop {
+  kind: CropKind;
+  col: number;
+  row: number;
+  t: number;
+  x: number;
+  y: number;
+  baseY: number;
+  phase: number;
+  group: THREE.Group;
+  glow: THREE.Sprite;
+  head: THREE.Group;
+}
+const SEED_CROP: Partial<Record<InvKey, CropKind>> = { glowherbSeeds: 'glowherb', embercapSpores: 'embercap' };
 
 const KAELEN_X = HOME_X0 + 18.0;
 const ELARA_X = HOME_X0 + 21.75;
@@ -190,6 +206,7 @@ export class Game {
   private vineGrowTimer = 2;
   private vineCursor = 0;
   private gatherNodes: GatherNode[] = [];
+  private crops: PlantedCrop[] = [];
   private workstations: Workstations;
   private storageDirty = false;
   private storageChestKey = -1;
@@ -1289,6 +1306,26 @@ export class Game {
   private updateGatherPickups(): void {
     const p = this.player;
     const cy = p.y + 0.45;
+    // Grown farm crops: walking over one harvests it and clears the spot.
+    for (let i = this.crops.length - 1; i >= 0; i--) {
+      const c = this.crops[i];
+      if (c.t < CROP_GROW_SECONDS[c.kind]) continue;
+      if (Math.abs(c.x - p.x) > 0.95 || Math.abs(c.y - cy) > 1.45) continue;
+      const def = ITEM_DEFS[c.kind];
+      const yieldN = CROP_YIELD[c.kind];
+      if (!this.inventoryFits([[c.kind, yieldN]])) {
+        this.notifyBagFull();
+        continue;
+      }
+      this.addItem(c.kind, yieldN);
+      const ringCol = c.kind === 'glowherb' ? '#6ff2e0' : '#ff9a5a';
+      this.fx.ring(c.x, c.y, ringCol, 1.4, 0.4, 0.8);
+      this.fx.burst(c.x, c.y, { count: 10, colors: [ringCol, '#ffffff', def.color], speed: 3.2, life: 0.5, size: 0.16, gravity: -1.2 });
+      this.fx.number(c.x, c.y + 0.8, `+${yieldN} ${def.name}`, def.color, 0.4);
+      this.removeCrop(c);
+      this.saveGame(false);
+      this.audio.sfx('pickup');
+    }
     for (const n of this.gatherNodes) {
       if (!n.active) continue;
       if (Math.abs(n.x - p.x) > 0.95 || Math.abs(n.y - cy) > 1.45) continue;
@@ -1318,6 +1355,116 @@ export class Game {
         this.fx.ring(n.x, n.y, n.kind === 'glowherb' ? '#6ff2e0' : '#ff9a5a', 1.1, 0.45, 0.6);
       }
     }
+  }
+
+  // ---------- Farm crops (planted seeds) ----------
+
+  private isSoilTile(tile: Tile): boolean {
+    return tile === Tile.Grass || tile === Tile.Dirt || tile === Tile.Mycelium;
+  }
+
+  private cropAt(col: number, row: number): PlantedCrop | undefined {
+    return this.crops.find((c) => c.col === col && c.row === row);
+  }
+
+  private addCrop(kind: CropKind, col: number, row: number, t: number): void {
+    const prop = createCropProp(this.scene, kind, col, row);
+    const crop: PlantedCrop = {
+      kind, col, row, t, x: col + 0.5, baseY: prop.baseY, y: prop.baseY + 0.45,
+      phase: col * 0.7 + row * 0.3, group: prop.group, glow: prop.glow, head: prop.head,
+    };
+    this.crops.push(crop);
+    this.applyCropVisual(crop);
+  }
+
+  private applyCropVisual(c: PlantedCrop): void {
+    const grow = clamp(c.t / CROP_GROW_SECONDS[c.kind], 0, 1);
+    c.head.scale.setScalar(0.28 + 0.72 * grow);
+    (c.glow.material as THREE.SpriteMaterial).opacity = 0.14 + 0.3 * grow;
+  }
+
+  private removeCrop(c: PlantedCrop): void {
+    const i = this.crops.indexOf(c);
+    if (i >= 0) this.crops.splice(i, 1);
+    this.scene.remove(c.group);
+    disposePropGroup(c.group);
+  }
+
+  private clearCrops(): void {
+    for (const c of this.crops) {
+      this.scene.remove(c.group);
+      disposePropGroup(c.group);
+    }
+    this.crops = [];
+  }
+
+  // Rebuilds planted crops from save state; crops whose soil or open space is gone are dropped.
+  private rebuildCrops(): void {
+    this.clearCrops();
+    const w = this.world;
+    for (const s of this.state.crops) {
+      if (!w.isInside(s.col, s.row) || !w.isInside(s.col, s.row + 1)) continue;
+      if (w.getTile(s.col, s.row) !== Tile.Air || !this.isSoilTile(w.getTile(s.col, s.row + 1))) continue;
+      this.addCrop(s.kind, s.col, s.row, clamp(s.t, 0, CROP_GROW_SECONDS[s.kind]));
+    }
+  }
+
+  private updateCrops(dt: number): void {
+    if (this.crops.length === 0) return;
+    const w = this.world;
+    let changed = false;
+    for (let i = this.crops.length - 1; i >= 0; i--) {
+      const c = this.crops[i];
+      // A crop dies when its soil is mined or something is placed in its cell.
+      if (!w.isInside(c.col, c.row + 1) || w.getTile(c.col, c.row) !== Tile.Air || !this.isSoilTile(w.getTile(c.col, c.row + 1))) {
+        this.removeCrop(c);
+        changed = true;
+        continue;
+      }
+      const grow = CROP_GROW_SECONDS[c.kind];
+      if (c.t < grow) {
+        c.t = Math.min(grow, c.t + dt);
+        this.applyCropVisual(c);
+      }
+      c.head.position.y = Math.sin(this.time * 1.8 + c.phase) * 0.02;
+      c.glow.position.y = (c.kind === 'glowherb' ? 0.42 : 0.35) + Math.sin(this.time * 2.6 + c.phase) * 0.04;
+      (c.glow.material as THREE.SpriteMaterial).opacity = 0.14 + 0.3 * clamp(c.t / grow, 0, 1) + 0.06 * Math.sin(this.time * 3.4 + c.phase);
+    }
+    if (changed) this.saveGame(false);
+  }
+
+  private tryPlant(kind: CropKind): void {
+    const p = this.player;
+    const w = this.world;
+    const mouse = this.mouseCell();
+    let { col, row } = mouse;
+    // Right-click the soil block to plant on top of it, or right-click the empty cell above soil.
+    if (this.isSoilTile(w.getTile(col, row))) row -= 1;
+    if (!w.isInside(col, row)) return;
+    const cx = col + 0.5, cy = rowCenterY(row);
+    if (Math.hypot(cx - p.centerX, cy - p.centerY) > 7.6) return;
+    if (w.getTile(col, row) !== Tile.Air) {
+      this.audio.sfx('click');
+      this.ui.toast('Seeds need an empty block above soil.', 'info', 2000);
+      return;
+    }
+    if (!this.isSoilTile(w.getTile(col, row + 1))) {
+      this.audio.sfx('click');
+      this.ui.toast('Seeds only grow on Grass, Dirt or Mycelium.', 'info', 2200);
+      return;
+    }
+    if (w.isReservedCell(col, row)) {
+      this.ui.toast('That ground is reserved for the sanctuary and Sky Gates.', 'info', 1800);
+      return;
+    }
+    if (this.cropAt(col, row)) return;
+    this.consumeHeld(1);
+    this.addCrop(kind, col, row, 0);
+    this.fx.burst(cx, cy, { count: 6, colors: ['#6fd48a', '#e0b48a', '#fff6d8'], speed: 2.2, life: 0.3, size: 0.14, gravity: 3 });
+    this.audio.sfx('place');
+    this.saveGame(false);
+    const plant = kind === 'glowherb' ? 'Glowherb' : 'Ember Cap';
+    this.ui.toast(`Seeds planted. The ${plant} ripens in about ${CROP_GROW_SECONDS[kind]} seconds — walk over the grown crop to harvest ${CROP_YIELD[kind]}.`, 'good', 2800);
   }
 
   // Cut cave vines grow back over time, one tile at a time, on cave ceilings near the player.
@@ -1411,6 +1558,7 @@ export class Game {
     }
     this.gatherNodes = createGatherNodes(this.scene, this.world);
     this.skyGateProps = createSkyGateProps(this.scene, this.world);
+    this.rebuildCrops();
   }
 
   private clearRuntime(): void {
@@ -1882,6 +2030,7 @@ export class Game {
 
     updateStarPickups(this.starPickups, dt, this.time);
     this.updateGatherRespawns(dt);
+    this.updateCrops(dt);
     this.updateVineGrowth(dt);
     updateGatherNodeVisuals(this.gatherNodes, this.time);
     this.world.update(this.time);
@@ -2078,6 +2227,21 @@ export class Game {
       else if (BG_TILES[tile]) hardText = `Hold to chop · ${secs.toFixed(2)}s`;
       else hardText = `Power ${hard} · ${secs.toFixed(2)}s to break`;
       return { x: mx, y: my, text: TILE_NAMES[tile], hard: hardText, blocked: tooHard || !distOk };
+    }
+    const seedKind = slot ? SEED_CROP[slot] : undefined;
+    if (seedKind) {
+      let pc = col, pr = row;
+      if (this.isSoilTile(this.world.getTile(pc, pr))) pr -= 1;
+      if (!this.world.isInside(pc, pr)) return null;
+      const sx = pc + 0.5, sy = rowCenterY(pr);
+      if (Math.hypot(sx - p.centerX, sy - p.centerY) > 7.6) return { x: mx, y: my, text: 'Plant seeds', hard: 'Out of reach', blocked: true };
+      if (this.cropAt(pc, pr)) return { x: mx, y: my, text: 'Plant seeds', hard: 'A crop is growing there', blocked: true };
+      if (this.world.getTile(pc, pr) !== Tile.Air || !this.isSoilTile(this.world.getTile(pc, pr + 1))) {
+        return { x: mx, y: my, text: 'Plant seeds', hard: 'Needs empty space above Grass, Dirt or Mycelium', blocked: true };
+      }
+      if (this.world.isReservedCell(pc, pr)) return { x: mx, y: my, text: 'Plant seeds', hard: 'Reserved ground', blocked: true };
+      const count = held && held.key === slot ? held.count : 0;
+      return { x: mx, y: my, text: `Plant ${seedKind === 'glowherb' ? 'Glowherb' : 'Ember Cap'}`, hard: `×${count}` };
     }
     const info = this.buildSlotInfo(slot);
     if (!info) return null;
@@ -3162,6 +3326,11 @@ export class Game {
 
   private tryPlace(): void {
     const held = this.heldSlot;
+    const seedKind = held ? SEED_CROP[held.key] : undefined;
+    if (held && seedKind) {
+      this.tryPlant(seedKind);
+      return;
+    }
     const info = this.buildSlotInfo(held?.key ?? null);
     if (!held || !info || held.key !== info.resKey) return;
     const p = this.player;
@@ -3187,6 +3356,11 @@ export class Game {
     }
     if (!this.world.isInside(col, row)) return;
     if (this.world.getTile(col, row) !== Tile.Air) return;
+    if (this.cropAt(col, row)) {
+      this.audio.sfx('click');
+      this.ui.toast('A crop is growing there.', 'info', 1800);
+      return;
+    }
     if (this.world.isReservedCell(col, row)) {
       this.ui.toast('That ground is reserved for the sanctuary and Sky Gates.', 'info', 1800);
       return;
@@ -5179,6 +5353,27 @@ export class Game {
     return { tone: 'success', text: 'Crafted a Rope. Put it on the hotbar, select it and right-click a block face to hang it.' };
   }
 
+  // Farming: one herb or cap becomes two seeds. Planted seeds grow into crops you harvest for the plant.
+  craftSeeds(kind: CropKind): WorkshopResult {
+    const srcKey: ItemKey = kind === 'glowherb' ? 'glowherb' : 'embercap';
+    const outKey: ItemKey = kind === 'glowherb' ? 'glowherbSeeds' : 'embercapSpores';
+    const plant = ITEM_DEFS[srcKey].name;
+    const seedName = ITEM_DEFS[outKey].name;
+    if (!this.cheats.freeCraft && this.state.resources[srcKey] < 1) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `No ${plant}. Gather it in the wilds, or harvest a grown crop.` };
+    }
+    if (!this.inventoryTx([[srcKey, 1]], [[outKey, 2]])) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Inventory full — store something in a chest before making seeds.' };
+    }
+    this.audio.sfx('craft');
+    this.workshopDirty = true;
+    this.saveGame(false);
+    this.workshopDirty = false;
+    return { tone: 'success', text: `Made 2 ${seedName}. Put them on the hotbar, select them and right-click Grass, Dirt or Mycelium to plant. A grown crop yields ${CROP_YIELD[kind]} ${plant}.` };
+  }
+
   craftCampfire(): WorkshopResult {
     if (!this.cheats.freeCraft && this.state.resources.wood < 3) {
       this.audio.sfx('upgradeFail');
@@ -5343,6 +5538,7 @@ export class Game {
       }
       state.tileDiff = Array.from(this.world.diff.entries()) as [number, number][];
       state.explored = encodeExplored(this.exploredMask);
+      state.crops = this.crops.map((c) => ({ col: c.col, row: c.row, kind: c.kind, t: Math.round(c.t * 10) / 10 }));
     }
     const ok = writeSave(state);
     if (ok) {

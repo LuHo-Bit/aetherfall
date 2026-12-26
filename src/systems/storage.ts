@@ -26,7 +26,7 @@ export const ITEM_ORDER: ItemKey[] = [
   'fireOre', 'frostOre', 'jungleOre', 'corruptionShards', 'starMetal', 'abyssalOre', 'ignisOre',
   'glass', 'prismShards',
   'stoneBlocks', 'dirt', 'planks', 'campfires', 'chests', 'ropes', 'vines',
-  'glowherb', 'embercap', 'aetherDust',
+  'glowherb', 'embercap', 'glowherbSeeds', 'embercapSpores', 'aetherDust',
   'soup', 'stew', 'flask', 'elixir',
   'cores', 'awakening', 'engineSigil', 'voidIron', 'starMetalHard',
 ];
@@ -55,6 +55,8 @@ export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   ropes: { name: 'Rope', icon: 'rope', desc: 'Put it on the hotbar and right-click to hang a rope. Hold W to climb up, S to slide down, and Space to jump off.', color: '#d9b98a' },
   glowherb: { name: 'Glowherb', icon: 'herb', desc: 'A glowing herb that regrows in the wilds. Cooking and alchemy ingredient.', color: '#7ff7d6' },
   embercap: { name: 'Ember Cap', icon: 'cap', desc: 'A warm mushroom that regrows in the wilds. Cooking and alchemy ingredient.', color: '#ff9d5c' },
+  glowherbSeeds: { name: 'Glowherb Seeds', icon: 'seeds', desc: 'Put them on the hotbar and right-click Grass, Dirt or Mycelium to plant. Grows into Glowherb in about 60 seconds; walk over the grown crop to harvest 2 Glowherb.', color: '#7ff7d6' },
+  embercapSpores: { name: 'Ember Cap Spores', icon: 'spores', desc: 'Put them on the hotbar and right-click Grass, Dirt or Mycelium to plant. Grows into Ember Cap in about 75 seconds; walk over the grown crop to harvest 2 Ember Cap.', color: '#ff9d5c' },
   aetherDust: { name: 'Aether Dust', icon: 'dust', desc: 'Dropped by forest creatures. Used in stews, flasks and elixirs.', color: '#c9a8ff' },
   soup: { name: 'Swiftness Soup', icon: 'soup', desc: 'Select it on the hotbar and press LMB: +15% move speed for 60 seconds.', color: '#8df7a5' },
   stew: { name: 'Hearty Stew', icon: 'stew', desc: 'Select it on the hotbar and press LMB: +30 max HP and +1.5 HP/s regeneration for 120 seconds.', color: '#ffb56b' },

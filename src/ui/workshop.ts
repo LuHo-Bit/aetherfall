@@ -670,13 +670,15 @@ function craftTab(game: Game, view: WorkshopViewState): string {
 
         <div class="card-box">
           <div class="box-title">${ICONS.plank} Field Supplies</div>
-          <div class="box-sub">Turn spare wood into wooden platforms and campfires, and vines into rope. Place with right-click; campfires heal you when you stand nearby and let you rest with <b>E</b>. Hang a rope on a block face, then hold <b>W</b> to climb and <b>S</b> to slide down.</div>
+          <div class="box-sub">Turn spare wood into wooden platforms and campfires, vines into rope, and herbs into seeds for a home farm. Place with right-click; campfires heal you when you stand nearby and let you rest with <b>E</b>. Hang a rope on a block face, then hold <b>W</b> to climb and <b>S</b> to slide down. Seeds plant on Grass, Dirt or Mycelium (right-click); walk over a grown crop to harvest it.</div>
           <div class="quick-craft-row">
             <button class="btn btn-ghost btn-small" type="button" data-action="craft-planks" ${free || res.wood >= 4 ? '' : 'disabled'}>${ICONS.plank} Planks +8 <span style="color:var(--muted)">· 4 wood</span></button>
             <button class="btn btn-ghost btn-small" type="button" data-action="craft-campfire" ${free || res.wood >= 3 ? '' : 'disabled'}>${ICONS.campfire} Campfire +1 <span style="color:var(--muted)">· 3 wood</span></button>
             <button class="btn btn-ghost btn-small" type="button" data-action="craft-ropes" ${free || res.vines >= 1 ? '' : 'disabled'}>${ICONS.rope} Rope +1 <span style="color:var(--muted)">· 1 vine</span></button>
+            <button class="btn btn-ghost btn-small" type="button" data-action="craft-seeds" data-seed="glowherb" ${free || res.glowherb >= 1 ? '' : 'disabled'}>${ICONS.seeds} Glowherb Seeds +2 <span style="color:var(--muted)">· 1 glowherb</span></button>
+            <button class="btn btn-ghost btn-small" type="button" data-action="craft-seeds" data-seed="embercap" ${free || res.embercap >= 1 ? '' : 'disabled'}>${ICONS.spores} Ember Cap Spores +2 <span style="color:var(--muted)">· 1 ember cap</span></button>
           </div>
-          <div class="sub-action" style="margin-top:10px;text-align:left">You carry ${res.planks} planks, ${res.campfires} campfire${res.campfires === 1 ? '' : 's'}, ${res.ropes} rope and ${res.vines} vine${res.vines === 1 ? '' : 's'}.</div>
+          <div class="sub-action" style="margin-top:10px;text-align:left">You carry ${res.planks} planks, ${res.campfires} campfire${res.campfires === 1 ? '' : 's'}, ${res.ropes} rope, ${res.vines} vine${res.vines === 1 ? '' : 's'}, ${res.glowherbSeeds} Glowherb Seed${res.glowherbSeeds === 1 ? '' : 's'} and ${res.embercapSpores} Ember Cap Spore${res.embercapSpores === 1 ? '' : 's'}.</div>
         </div>
 
       </div>
@@ -811,7 +813,7 @@ function provisionsTab(game: Game, view: WorkshopViewState): string {
       <div class="provisions-grid">
         <div class="card-box">
           <div class="box-title">${ICONS.pot} Cooking Pot <span class="station-tag">Cook</span></div>
-          <div class="box-sub">Glowherb and Ember Cap regrow in the wilds; Aether Dust drops from creatures. Put meals and elixirs on the hotbar from your inventory (I), then use them with LMB.</div>
+          <div class="box-sub">Glowherb and Ember Cap regrow in the wilds and can be farmed at home from seeds (Crafting Table); Aether Dust drops from creatures. Put meals and elixirs on the hotbar from your inventory (I), then use them with LMB.</div>
           <div class="recipe-list">${cook}</div>
         </div>
         <div class="card-box">

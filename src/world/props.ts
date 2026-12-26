@@ -616,6 +616,22 @@ export function createGatherNodes(scene: THREE.Scene, world: World): GatherNode[
   return out;
 }
 
+// A planted farm crop: the same herb or cap model as a wild node, placed in the air cell above soil.
+export interface CropProp {
+  group: THREE.Group;
+  glow: THREE.Sprite;
+  head: THREE.Group;
+  baseY: number;
+}
+
+export function createCropProp(scene: THREE.Scene, kind: GatherKind, col: number, row: number): CropProp {
+  const built = kind === 'glowherb' ? buildHerbNode() : buildCapNode();
+  const baseY = rowTopY(row + 1);
+  built.group.position.set(col + 0.5, baseY, 0.86);
+  scene.add(built.group);
+  return { group: built.group, glow: built.glow, head: built.head, baseY };
+}
+
 export function updateGatherNodeVisuals(nodes: GatherNode[], time: number): void {
   for (const n of nodes) {
     if (!n.active) continue;

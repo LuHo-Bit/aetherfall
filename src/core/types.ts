@@ -344,6 +344,8 @@ export interface Resources {
   cores: number;
   glowherb: number;
   embercap: number;
+  glowherbSeeds: number;
+  embercapSpores: number;
   aetherDust: number;
   fireOre: number;
   frostOre: number;
@@ -412,6 +414,17 @@ export interface TombstoneSave {
   orbs: OrbCounts;
 }
 
+// Farming: crops planted on Grass, Dirt or Mycelium (see props.ts and game.ts).
+export type CropKind = 'glowherb' | 'embercap';
+export interface CropSave {
+  col: number;
+  row: number;
+  kind: CropKind;
+  t: number; // seconds grown so far
+}
+export const CROP_GROW_SECONDS: Record<CropKind, number> = { glowherb: 60, embercap: 75 };
+export const CROP_YIELD: Record<CropKind, number> = { glowherb: 2, embercap: 2 };
+
 export interface SaveData {
   version: number;
   seed: number;
@@ -448,6 +461,8 @@ export interface SaveData {
   tombstone: TombstoneSave | null;
   bag: BagState;
   chests: ChestSave[];
+  // Planted crops. Missing in older saves, so it is read as empty.
+  crops: CropSave[];
 }
 
 // The hotbar is a fixed row of 10 real slots (keys 1-9 and 0); empty slots stay visible.

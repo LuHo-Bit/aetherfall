@@ -1,9 +1,9 @@
 import type {
-  Affix, BagState, ChestSave, ClassMastery, InvStack, ItemInstance, ItemKey, MasteryState, OrbCounts, OrbType, PickaxeId, PickaxeStats,
+  Affix, BagState, ChestSave, ClassMastery, CropKind, CropSave, InvStack, ItemInstance, ItemKey, MasteryState, OrbCounts, OrbType, PickaxeId, PickaxeStats,
   RelicId, Resources, SaveData, StatKey, SwordStats, WeaponId, WorldFlags, PlayerSave, TombstoneSave, ToolKey,
 } from '../core/types';
 import {
-  SAVE_VERSION, LEGACY_LAYOUT_SAVE_VERSION, LEGACY_BIOME_SIDES_SAVE_VERSION, LEGACY_WIDTH_SAVE_VERSION, BIOME_LAYOUT_FIXED, BIOME_LAYOUT_SHUFFLED,
+  CROP_GROW_SECONDS, SAVE_VERSION, LEGACY_LAYOUT_SAVE_VERSION, LEGACY_BIOME_SIDES_SAVE_VERSION, LEGACY_WIDTH_SAVE_VERSION, BIOME_LAYOUT_FIXED, BIOME_LAYOUT_SHUFFLED,
   SPAWN_X, SPAWN_Y, WORLD_H, PLAYER_MAX_Y, WORLD_W, TILE_COUNT, HOTBAR_SIZE, SKY_ROWS,
   LEGACY_WORLD_W, LEGACY_WORLD_H, LEGACY3_WORLD_W, LEGACY3_WORLD_H, LEGACY7_WORLD_H,
 } from '../core/types';
@@ -230,6 +230,8 @@ export function createDefaultResources(): Resources {
     cores: 0,
     glowherb: 0,
     embercap: 0,
+    glowherbSeeds: 0,
+    embercapSpores: 0,
     aetherDust: 0,
     fireOre: 0,
     frostOre: 0,
@@ -307,6 +309,7 @@ export function createDefaultSave(seed: number = DEFAULT_MAP_SEED): SaveData {
     tombstone: null,
     bag: createDefaultBag(),
     chests: [],
+    crops: [],
   };
   syncInventoryResources(save);
   return save;
@@ -690,6 +693,27 @@ function cleanChests(raw: unknown, legacy: boolean | 'v5', rowShift = 0): ChestS
   return out;
 }
 
+// Keeps only valid planted crops: in-bounds cells, unique spots, known crop kinds and a sane growth time.
+function cleanCrops(raw: unknown): CropSave[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CropSave[] = [];
+  const seen = new Set<number>();
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const col = entry.col, row = entry.row;
+    if (typeof col !== 'number' || typeof row !== 'number' || !Number.isInteger(col) || !Number.isInteger(row)) continue;
+    if (col < 0 || col >= WORLD_W || row < 1 || row >= WORLD_H) continue;
+    const kind: CropKind | null = entry.kind === 'glowherb' ? 'glowherb' : entry.kind === 'embercap' ? 'embercap' : null;
+    if (!kind) continue;
+    const key = row * WORLD_W + col;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ col, row, kind, t: cleanNum(entry.t, 0, 0, CROP_GROW_SECONDS[kind]) });
+    if (out.length >= 400) break;
+  }
+  return out;
+}
+
 // ---------- Inventory slot normalization & legacy migration ----------
 
 const LEGACY_HOTBAR_SLOTS = ['pickaxe', 'sword', 'dirt', 'plank', 'campfire', 'chest', 'soup', 'stew', 'flask', 'elixir'] as const;
@@ -866,7 +890,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const emptyRes: Resources = {
     gold: 0, stones: 0, awakening: 0, wood: 0, gears: 0, fallenStars: 0, wardenSeal: 0, dirt: 0, planks: 0,
     campfires: 0, chests: 0, soup: 0, stew: 0, flask: 0, elixir: 0, copperOre: 0, ironOre: 0,
-    astralOre: 0, stoneBlocks: 0, cores: 0, glowherb: 0, embercap: 0, aetherDust: 0,
+    astralOre: 0, stoneBlocks: 0, cores: 0, glowherb: 0, embercap: 0, glowherbSeeds: 0, embercapSpores: 0, aetherDust: 0,
     fireOre: 0, frostOre: 0, jungleOre: 0, corruptionShards: 0, starMetal: 0, abyssalOre: 0, ignisOre: 0,
     glass: 0, prismShards: 0, vines: 0, ropes: 0, engineSigil: 0, voidIron: 0, starMetalHard: 0,
   };
@@ -883,6 +907,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   bag.backpack = bag.satchel && (rawBag ? cleanBool(rawBag.backpack, false) : false);
   const cap = BASE_BAG_SLOTS + (bag.satchel ? SATCHEL_SLOTS : 0) + (bag.backpack ? BACKPACK_SLOTS : 0);
   const chests = cleanChests(raw.chests, chestWorld, legacyV7 ? SKY_ROWS : 0);
+  const crops = cleanCrops(raw.crops);
 
   let inventory: InventoryArrays;
   if (legacyInventory) {
@@ -1062,6 +1087,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     tombstone: cleanTombstone(raw.tombstone, chestWorld),
     bag,
     chests,
+    crops,
   };
   // Version 13 doubled every horizontal layer: version 12 and older saves keep their character and
   // progress flags but restart in the new sanctuary in the wider world. Version 11 also moved the
@@ -1076,6 +1102,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     save.tombstone = null;
     save.explored = '';
     save.collectedStars = [];
+    save.crops = [];
   }
   syncInventoryResources(save);
   return save;
