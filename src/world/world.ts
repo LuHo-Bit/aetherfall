@@ -298,14 +298,18 @@ export class World {
 
   constructor(
     scene: THREE.Scene, seed = DEFAULT_MAP_SEED, diff: [number, number][] = [], bloom = false, glass = false, shattered = false,
+    fixedBiomes = false,
   ) {
     this.group.add(this.chunkRoot, this.propRoot, this.decorRoot, this.bloomRoot);
     scene.add(this.group);
-    this.reset(seed, diff, bloom, glass, shattered);
+    this.reset(seed, diff, bloom, glass, shattered, fixedBiomes);
   }
 
-  reset(seed: number = this.seed, diff: [number, number][] = [], bloom = false, glass = false, shattered = false): void {
-    const layout = getMapLayout(seed);
+  reset(
+    seed: number = this.seed, diff: [number, number][] = [], bloom = false, glass = false, shattered = false,
+    fixedBiomes = false,
+  ): void {
+    const layout = getMapLayout(seed, fixedBiomes);
     this.seed = layout.seed;
     this.layout = layout;
     this.surfaceRows = [...layout.surfaceRows];

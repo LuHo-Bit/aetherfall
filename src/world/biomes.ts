@@ -1,8 +1,10 @@
 // The five land biomes of Aetherfall plus the two end oceans, and the layout that ties them to the world grid.
-// The Verdant Expanse (home) sits in the middle of the world. Left of it: Scorched Sands then Frostbound
-// Peaks, then the west ocean. Right of it: Fungal Mire then Astral Scar, then the east ocean.
+// The Verdant Expanse (home) sits in the middle of the world and an ocean caps each end. The four
+// outer biomes fill four fixed slots around the middle; the world seed picks which biome takes each
+// slot (see applyBiomeLayout), so the left and right sides mix from map to map.
 import {
   WORLD_W, ZENITH_LOW_GRAVITY_Y, VERDANT_W, OUTER_BIOME_W, OCEAN_W, VERDANT_X0, HOME_X0, clamp,
+  DESERT_ARENA_OFF0, setDesertArenaCol,
 } from '../core/types';
 
 export type BiomeId = 'verdant' | 'desert' | 'snow' | 'mire' | 'astral' | 'ocean';
@@ -164,6 +166,38 @@ export const OCEAN_BIOME: BiomeDef = {
 export const BIOME_BY_ID: Record<BiomeId, BiomeDef> = Object.fromEntries(
   [...BIOMES, OCEAN_BIOME].map((b) => [b.id, b]),
 ) as Record<BiomeId, BiomeDef>;
+
+export type OuterBiomeId = 'desert' | 'snow' | 'mire' | 'astral';
+
+// The four outer slots, left to right: far left, near left, near right and far right.
+// Every slot is one outer biome wide; a Sky Gate sits 190 columns into its slot.
+const OUTER_SLOT_STARTS = [
+  OCEAN_W,
+  VERDANT_X0 - OUTER_BIOME_W,
+  VERDANT_X0 + VERDANT_W,
+  VERDANT_X0 + VERDANT_W + OUTER_BIOME_W,
+];
+export const SKY_GATE_OFFSET = 190;
+// The order version 11 worlds used: Frostbound Peaks, Scorched Sands | Fungal Mire, Astral Scar.
+export const FIXED_BIOME_ORDER: OuterBiomeId[] = ['snow', 'desert', 'mire', 'astral'];
+
+// Places the four outer biomes into the outer slots (order = far left, near left, near right, far right)
+// and moves the Sunken Court with Scorched Sands. The Verdant Expanse and both oceans never move.
+export function applyBiomeLayout(order: readonly OuterBiomeId[]): void {
+  for (let slot = 0; slot < OUTER_SLOT_STARTS.length; slot++) {
+    const id = order[slot];
+    if (!id) continue;
+    const b = BIOME_BY_ID[id];
+    const c0 = OUTER_SLOT_STARTS[slot];
+    b.c0 = c0;
+    b.c1 = c0 + OUTER_BIOME_W - 1;
+    b.gateCol = c0 + SKY_GATE_OFFSET;
+  }
+  setDesertArenaCol(BIOME_BY_ID.desert.c0 + DESERT_ARENA_OFF0);
+}
+
+// Start with the classic fixed sides; getMapLayout replaces this for each active seed.
+applyBiomeLayout(FIXED_BIOME_ORDER);
 
 export function biomeById(id: BiomeId): BiomeDef {
   return BIOME_BY_ID[id];

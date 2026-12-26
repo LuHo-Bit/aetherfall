@@ -3,7 +3,8 @@ import type {
   RelicId, Resources, SaveData, StatKey, SwordStats, WeaponId, WorldFlags, PlayerSave, TombstoneSave, ToolKey,
 } from '../core/types';
 import {
-  SAVE_VERSION, LEGACY_LAYOUT_SAVE_VERSION, SPAWN_X, SPAWN_Y, WORLD_H, PLAYER_MAX_Y, WORLD_W, TILE_COUNT, HOTBAR_SIZE, SKY_ROWS,
+  SAVE_VERSION, LEGACY_LAYOUT_SAVE_VERSION, LEGACY_BIOME_SIDES_SAVE_VERSION, BIOME_LAYOUT_FIXED, BIOME_LAYOUT_SHUFFLED,
+  SPAWN_X, SPAWN_Y, WORLD_H, PLAYER_MAX_Y, WORLD_W, TILE_COUNT, HOTBAR_SIZE, SKY_ROWS,
   LEGACY_WORLD_W, LEGACY_WORLD_H, LEGACY3_WORLD_W, LEGACY3_WORLD_H, LEGACY7_WORLD_H,
 } from '../core/types';
 
@@ -280,6 +281,7 @@ export function createDefaultSave(seed: number = DEFAULT_MAP_SEED): SaveData {
   const save: SaveData = {
     version: SAVE_VERSION,
     seed,
+    biomeLayout: BIOME_LAYOUT_SHUFFLED,
     sword: createDefaultSword(),
     weapons: createDefaultWeapons(),
     pickaxes: createDefaultPickaxes(),
@@ -816,8 +818,10 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const legacyV7 = raw.version === 7;
   // Version 10 is the world before the relayout: its character data is kept, its world data is not.
   const legacyV10 = raw.version === LEGACY_LAYOUT_SAVE_VERSION;
-  const legacyLayout = raw.version !== SAVE_VERSION;
-  if (raw.version !== SAVE_VERSION && !legacyInventory && !legacy512World && !legacyV5 && !legacyV6 && !legacyV7 && !legacyV10) return base;
+  // Version 11 has the fixed biome sides; version 12 shuffles the outer biomes between the sides.
+  const legacyV11 = raw.version === LEGACY_BIOME_SIDES_SAVE_VERSION;
+  const legacyLayout = typeof raw.version === 'number' && raw.version <= LEGACY_LAYOUT_SAVE_VERSION;
+  if (raw.version !== SAVE_VERSION && !legacyInventory && !legacy512World && !legacyV5 && !legacyV6 && !legacyV7 && !legacyV10 && !legacyV11) return base;
   const chestWorld: boolean | 'v5' = legacyWorld ? true : legacy512World ? 'v5' : false;
 
   const rawSword = isRecord(raw.sword) ? raw.sword : {};
@@ -1023,6 +1027,10 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const save: SaveData = {
     version: SAVE_VERSION,
     seed: cleanInt(raw.seed, base.seed, 0, MAX_MAP_SEED),
+    // Version 11 and older keep the fixed biome sides, so their world data still matches.
+    biomeLayout: legacyV11 || legacyLayout
+      ? BIOME_LAYOUT_FIXED
+      : cleanInt(raw.biomeLayout, BIOME_LAYOUT_SHUFFLED, BIOME_LAYOUT_FIXED, BIOME_LAYOUT_SHUFFLED),
     sword,
     weapons,
     pickaxes,

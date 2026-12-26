@@ -7,7 +7,7 @@ import {
   Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H, PLAYER_MAX_Y,
   SPAWN_X, SPAWN_Y, RECIPE, ENGINE_RECIPE,
   HOTBAR_SIZE, POT_X, ALEMBIC_X, MEDIUM_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW, ZENITH_ROWS, SOLID_TILES, HOME_X0,
-  DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X,
+  DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X, BIOME_LAYOUT_FIXED,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
   type SaveData, type InvKey, type InvStack, type OrbCounts, type ItemKey, type ChestSave, type RelicId,
 } from './core/types';
@@ -270,7 +270,8 @@ export class Game {
     this.background = new Background(this.scene);
     const loadedBloom = !!loaded && (loaded.flags.bloom || loaded.flags.wardenDefeated);
     const loadedGlass = !!loaded && !!loaded.flags.glassification;
-    this.world = new World(this.scene, loaded?.seed ?? DEFAULT_MAP_SEED, loaded?.tileDiff ?? [], loadedBloom, loadedGlass, !!loaded?.flags.shattering);
+    this.world = new World(this.scene, loaded?.seed ?? DEFAULT_MAP_SEED, loaded?.tileDiff ?? [], loadedBloom, loadedGlass, !!loaded?.flags.shattering,
+      !!loaded && loaded.biomeLayout === BIOME_LAYOUT_FIXED);
     this.background.setBiome(loaded?.flags.shattering ? 'shattering' : loadedBloom ? 'verdantBloom' : 'verdant', 0, true);
     this.background.setMood(loadedBloom);
     this.player = new Player(this.scene, this.audio, this.fx);
@@ -657,7 +658,8 @@ export class Game {
     state.collectedStars = Array.isArray(state.collectedStars) ? state.collectedStars : [];
     this.initExploration();
 
-    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, state.flags.glassification, state.flags.shattering);
+    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, state.flags.glassification, state.flags.shattering,
+      state.biomeLayout === BIOME_LAYOUT_FIXED);
     this.player.bindWorld(this.world);
     this.rebuildWorldProps();
     this.enemyCtx.glassified = state.flags.glassification;
@@ -756,7 +758,8 @@ export class Game {
     this.ui.showDeath(false);
     this.clearRuntime();
     this.fx.clear();
-    this.world.reset(this.state.seed, this.state.tileDiff, this.state.flags.bloom, this.state.flags.glassification, this.state.flags.shattering);
+    this.world.reset(this.state.seed, this.state.tileDiff, this.state.flags.bloom, this.state.flags.glassification, this.state.flags.shattering,
+      this.state.biomeLayout === BIOME_LAYOUT_FIXED);
     this.player.bindWorld(this.world);
     this.rebuildWorldProps();
     this.enemyCtx.glassified = this.state.flags.glassification;
@@ -979,6 +982,8 @@ export class Game {
   private applyThroneVisual(): void {
     const glass = this.state.flags.glassification;
     const t = this.throneProp;
+    // The Sunken Court moves with Scorched Sands, so keep the throne on its current arena spot.
+    t.group.position.set(DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, 0);
     t.crownMat.color.set(glass ? '#9ff4ff' : '#ffd36b');
     t.crownMat.emissive.set(glass ? '#4fd8f2' : '#ff9a2a');
     t.glowMat.color.set(glass ? '#8fefff' : '#ffb347');
@@ -3239,7 +3244,8 @@ export class Game {
     state.flags.worldEngineDefeated = true;
     state.flags.shattering = true;
     // Regenerate the world with the hardmode ores. The player's tile edits stay on top of them.
-    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, state.flags.glassification, true);
+    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, state.flags.glassification, true,
+      state.biomeLayout === BIOME_LAYOUT_FIXED);
     this.rebuildWorldProps();
     this.syncChests();
     this.background.setBiome('shattering', 0);
@@ -3430,7 +3436,8 @@ export class Game {
     if (state.flags.glassification) return;
     state.flags.glassification = true;
     this.enemyCtx.glassified = true;
-    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, true, state.flags.shattering);
+    this.world.reset(state.seed, state.tileDiff, state.flags.bloom, true, state.flags.shattering,
+      state.biomeLayout === BIOME_LAYOUT_FIXED);
     this.player.bindWorld(this.world);
     this.resetHazards();
     this.applyAreaEnvironment();

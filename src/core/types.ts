@@ -1,6 +1,7 @@
 // Shared types, constants and lookup tables for Aetherfall.
-// World layout (left to right): ocean, Frostbound Peaks, Scorched Sands, Verdant Expanse (home, in the
-// middle), Fungal Mire, Astral Scar, ocean. The player spawns at the horizontal middle of the world.
+// World layout: the Verdant Expanse (home) sits in the horizontal middle and an ocean caps each end.
+// The four outer biomes fill the four slots on its left and right in a seed-dependent order.
+// The player spawns at the horizontal middle of the world.
 // Vertically the world has five strata: Zenith sky, surface, underground, Caverns and Core.
 export const WORLD_W = 5120;
 // Widths of the biomes. Verdant = 1120 columns in the middle; each outer biome = 850 columns; an ocean
@@ -50,14 +51,27 @@ export const SPAWN_Y = WORLD_H - CAMP_SURFACE_ROW; // top surface of the camp gr
 export const BOSS_NAME = 'Overgrown Warden';
 export const BOSS_MAX_HP = 2500;
 
-// Scorched Sands: the Sunken Court, the arena of the Desert King (cols 1480-1559, flat surface row 23).
-export const DESERT_ARENA_COL0 = 1480;
-export const DESERT_ARENA_COL1 = 1599;
+// Scorched Sands: the Sunken Court, the arena of the Desert King (120 columns wide, flat surface row
+// 23 + sky rows). The court sits 330 columns inside the Scorched Sands biome, so it moves with the
+// biome when a seed places Scorched Sands in another slot.
+export const DESERT_ARENA_OFF0 = 330;
+export const DESERT_ARENA_OFF1 = DESERT_ARENA_OFF0 + 119;
 export const DESERT_ARENA_ROW = 23 + SKY_ROWS;
 export const DESERT_ARENA_GROUND_Y = WORLD_H - DESERT_ARENA_ROW; // 141
-export const DESERT_ARENA_LEFT = DESERT_ARENA_COL0 + 0.5; // 1520.5
-export const DESERT_ARENA_RIGHT = DESERT_ARENA_COL1 + 0.5; // 1599.5
-export const DESERT_THRONE_X = DESERT_ARENA_COL0 + 63.5;
+export let DESERT_ARENA_COL0 = 1480;
+export let DESERT_ARENA_COL1 = 1599;
+export let DESERT_ARENA_LEFT = DESERT_ARENA_COL0 + 0.5; // 1480.5
+export let DESERT_ARENA_RIGHT = DESERT_ARENA_COL1 + 0.5; // 1599.5
+export let DESERT_THRONE_X = DESERT_ARENA_COL0 + 63.5;
+
+// Moves the Sunken Court and its throne into the Scorched Sands slot of the active world layout.
+export function setDesertArenaCol(col0: number): void {
+  DESERT_ARENA_COL0 = col0;
+  DESERT_ARENA_COL1 = col0 + (DESERT_ARENA_OFF1 - DESERT_ARENA_OFF0);
+  DESERT_ARENA_LEFT = DESERT_ARENA_COL0 + 0.5;
+  DESERT_ARENA_RIGHT = DESERT_ARENA_COL1 + 0.5;
+  DESERT_THRONE_X = DESERT_ARENA_COL0 + 63.5;
+}
 export const DESERT_KING_NAME = 'Desert King';
 export const DESERT_KING_MAX_HP = 3600;
 
@@ -69,10 +83,14 @@ export const WORLD_ENGINE_MAX_HP = 4800;
 export const ENGINE_RECIPE = { ignisOre: 6, abyssalOre: 4, prismShards: 2, gold: 2000 } as const;
 
 export const SAVE_KEY = 'aetherfall-save-v2';
-export const SAVE_VERSION = 11;
+export const SAVE_VERSION = 12;
 // Version 11 changed the world layout (home moved to the middle, oceans added, taller strata).
 // Older saves keep their character progress but start again in the new sanctuary.
 export const LEGACY_LAYOUT_SAVE_VERSION = 10;
+// Version 11 kept fixed biome sides. Version 12 shuffles the four outer biomes between the sides.
+export const LEGACY_BIOME_SIDES_SAVE_VERSION = 11;
+export const BIOME_LAYOUT_FIXED = 1;
+export const BIOME_LAYOUT_SHUFFLED = 2;
 
 export const RECIPE = { gears: 10, wood: 50, fallenStars: 1 } as const;
 
@@ -393,6 +411,8 @@ export interface TombstoneSave {
 export interface SaveData {
   version: number;
   seed: number;
+  // BIOME_LAYOUT_FIXED keeps the old fixed biome sides; BIOME_LAYOUT_SHUFFLED uses the seed's sides.
+  biomeLayout: number;
   // The equipped weapon (always mirrors weapons[sword.id]); kept as `sword` for older saves and code.
   sword: ItemInstance;
   // One refinement record per weapon type; a weapon is owned while its tool key sits in a slot.

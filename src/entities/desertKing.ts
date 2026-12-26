@@ -47,12 +47,13 @@ export const PHASE_LABELS: Record<number, string> = {
   3: "PHASE III — THE SUN'S LAST EDICT",
 };
 
-const G = DESERT_ARENA_GROUND_Y; // 105
-const L = DESERT_ARENA_LEFT; // 143.5
-const R = DESERT_ARENA_RIGHT; // 183.5
-const ARENA_CX = (L + R) / 2;
-const MIN_X = L + 2.4;
-const MAX_X = R - 2.4;
+// The arena bounds and throne move with Scorched Sands, so read them at call time.
+const G = DESERT_ARENA_GROUND_Y; // 141
+const arenaL = (): number => DESERT_ARENA_LEFT;
+const arenaR = (): number => DESERT_ARENA_RIGHT;
+const arenaCx = (): number => (arenaL() + arenaR()) / 2;
+const arenaMinX = (): number => arenaL() + 2.4;
+const arenaMaxX = (): number => arenaR() - 2.4;
 const QUAKE_OFFSET = 4.6;
 const RAIN_COLS = 8;
 const RAIN_TOP = 11;
@@ -80,7 +81,7 @@ export class DesertKing {
   private facing: 1 | -1 = -1;
   private vx = 0;
   private aimAngle = Math.PI;
-  private quakeXs: number[] = [ARENA_CX - QUAKE_OFFSET, ARENA_CX, ARENA_CX + QUAKE_OFFSET];
+  private quakeXs: number[] = [arenaCx() - QUAKE_OFFSET, arenaCx(), arenaCx() + QUAKE_OFFSET];
   private rainXs: number[] = [];
   private rainFired = new Set<number>();
   private flashTimer = 0;
@@ -585,17 +586,17 @@ export class DesertKing {
       this.aimAngle = Math.atan2(player.centerY - (G + 3.1), player.centerX - this.x);
     } else if (name === 'sweep') {
       let dir: 1 | -1 = player.centerX >= this.x ? 1 : -1;
-      if (this.x + dir * 5 > MAX_X - 0.5 || this.x + dir * 5 < MIN_X + 0.5) dir = dir === 1 ? -1 : 1;
+      if (this.x + dir * 5 > arenaMaxX() - 0.5 || this.x + dir * 5 < arenaMinX() + 0.5) dir = dir === 1 ? -1 : 1;
       this.dashDir = dir;
     } else if (name === 'quake') {
-      const qx = clamp(player.centerX, L + 2.9, R - 2.9);
+      const qx = clamp(player.centerX, arenaL() + 2.9, arenaR() - 2.9);
       this.quakeXs = [
-        clamp(qx - QUAKE_OFFSET, L + 1.9, R - 1.9),
+        clamp(qx - QUAKE_OFFSET, arenaL() + 1.9, arenaR() - 1.9),
         qx,
-        clamp(qx + QUAKE_OFFSET, L + 1.9, R - 1.9),
+        clamp(qx + QUAKE_OFFSET, arenaL() + 1.9, arenaR() - 1.9),
       ];
     } else if (name === 'rain') {
-      const x0 = L + 2.6, x1 = R - 2.6;
+      const x0 = arenaL() + 2.6, x1 = arenaR() - 2.6;
       const xs: number[] = [];
       for (let i = 0; i < RAIN_COLS; i++) xs.push(x0 + ((x1 - x0) * i) / (RAIN_COLS - 1));
       // One column always lands on the player's current spot.
@@ -702,7 +703,7 @@ export class DesertKing {
         this.fx.burst(qx + (Math.random() - 0.5) * 2.2, G + 0.15, { count: 1, colors: ['#ffcf6b', '#9ff4ff', '#e8c47a'], speed: 2.5, life: 0.5, size: 0.18, angle: Math.PI / 2, spread: 1.4, gravity: 6 });
       }
     } else if (name === 'sweep') {
-      this.x = clamp(this.x + this.dashDir * 21 * dt, MIN_X, MAX_X);
+      this.x = clamp(this.x + this.dashDir * 21 * dt, arenaMinX(), arenaMaxX());
       this.facing = this.dashDir;
       this.fx.trail(this.x - this.dashDir * 1.1, G + 1.6 + (Math.random() - 0.5) * 1.8, '#ffcf6b', 0.4, 0.32);
       this.fx.trail(this.x - this.dashDir * 1.5, G + 2.2 + (Math.random() - 0.5) * 1.4, '#9ff4ff', 0.24, 0.28);
@@ -717,7 +718,7 @@ export class DesertKing {
           hooks.shake(0.45);
         }
       }
-      const atEdge = this.dashDir > 0 ? this.x >= MAX_X - 0.05 : this.x <= MIN_X + 0.05;
+      const atEdge = this.dashDir > 0 ? this.x >= arenaMaxX() - 0.05 : this.x <= arenaMinX() + 0.05;
       if (atEdge) this.endActive();
     } else if (name === 'rain') {
       for (let i = 0; i < RAIN_COLS; i++) {
@@ -803,7 +804,7 @@ export class DesertKing {
         break;
       }
       case 'transition':
-        this.x = damp(this.x, ARENA_CX, 2.6, dt);
+        this.x = damp(this.x, arenaCx(), 2.6, dt);
         if (Math.random() < dt * 22) {
           const a = Math.random() * Math.PI * 2;
           this.fx.burst(this.x + Math.cos(a) * 1.6, G + 2.4 + Math.sin(a) * 1.3, { count: 2, colors: [PHASE_COLORS[this.phase - 1], '#ffffff', '#9ff4ff'], speed: 3.5, life: 0.55, size: 0.22 });
@@ -824,7 +825,7 @@ export class DesertKing {
     this.facing = dx >= 0 ? 1 : -1;
     const want = Math.abs(dx) > 2.4 ? Math.sign(dx) * 1.9 * speedMult : 0;
     this.vx = damp(this.vx, want, 8, dt);
-    this.x = clamp(this.x + this.vx * dt, MIN_X, MAX_X);
+    this.x = clamp(this.x + this.vx * dt, arenaMinX(), arenaMaxX());
   }
 
   private checkContact(player: Player): void {
@@ -893,7 +894,7 @@ export class DesertKing {
         this.quakeGlowMat.opacity = 0.14 + pulse * 0.16 + ch * 0.1;
       } else if (name === 'sweep') {
         this.sweepGroup.visible = true;
-        const boundary = this.dashDir > 0 ? MAX_X + 0.3 : MIN_X - 0.3;
+        const boundary = this.dashDir > 0 ? arenaMaxX() + 0.3 : arenaMinX() - 0.3;
         const length = Math.max(1, Math.abs(boundary - this.x));
         const mid = (this.x + boundary) / 2;
         this.sweepLane.scale.set(length, 2.3, 1);

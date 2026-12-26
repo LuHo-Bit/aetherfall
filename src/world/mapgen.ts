@@ -6,7 +6,8 @@ import {
   CAMP_SURFACE_ROW, DESERT_ARENA_COL0, DESERT_ARENA_COL1, DESERT_ARENA_ROW, SKY_ROWS, SEA_BED_ROW, clamp,
 } from '../core/types';
 import {
-  BIOMES, type BiomeDef, type BiomeId, type SkyGateDef, type SkyIsland,
+  BIOMES, FIXED_BIOME_ORDER, applyBiomeLayout, type BiomeDef, type BiomeId, type OuterBiomeId,
+  type SkyGateDef, type SkyIsland,
 } from './biomes';
 import { mulberry32 } from './noise';
 
@@ -34,6 +35,8 @@ export interface SkyVaultSpot {
 export interface MapLayout {
   seed: number;
   isDefault: boolean;
+  // Biome of each outer slot, far left to far right. Fixed for legacy saves, shuffled per seed otherwise.
+  biomeOrder: OuterBiomeId[];
   surfaceRows: number[];
   skyIslands: SkyIsland[];
   skyGates: SkyGateDef[];
@@ -529,7 +532,18 @@ function buildRandomSky(rng: () => number): {
 
 // ---------- Entry point ----------
 
-function generateLayout(seed: number): MapLayout {
+// The seed picks which outer biome takes each of the four outer slots. A legacy save keeps the
+// fixed version 11 order; a new map shuffles the four outer biomes with its own random stream, so
+// the terrain stream below is unchanged.
+function biomeOrderFor(seed: number, fixedBiomes: boolean): OuterBiomeId[] {
+  if (fixedBiomes) return FIXED_BIOME_ORDER.slice();
+  const rng = mulberry32((seed ^ 0x51ed270b) >>> 0);
+  return shuffled(rng, FIXED_BIOME_ORDER.slice());
+}
+
+function generateLayout(seed: number, fixedBiomes: boolean): MapLayout {
+  const biomeOrder = biomeOrderFor(seed, fixedBiomes);
+  applyBiomeLayout(biomeOrder);
   const rng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
   const phases = [rng() * Math.PI * 2, rng() * Math.PI * 2];
 
@@ -558,6 +572,7 @@ function generateLayout(seed: number): MapLayout {
   return {
     seed,
     isDefault: seed === DEFAULT_MAP_SEED,
+    biomeOrder,
     surfaceRows,
     skyIslands: sky.islands,
     skyGates: sky.gates,
@@ -572,17 +587,23 @@ function generateLayout(seed: number): MapLayout {
   };
 }
 
-const layoutCache = new Map<number, MapLayout>();
+const layoutCache = new Map<string, MapLayout>();
 
-export function getMapLayout(seed: number): MapLayout {
+// The active biome sides live in the shared biome definitions, so every return points them at the
+// layout the caller just asked for (cached or fresh).
+export function getMapLayout(seed: number, fixedBiomes = false): MapLayout {
   const safe = Number.isFinite(seed) ? clamp(Math.trunc(seed), 0, MAX_MAP_SEED) : DEFAULT_MAP_SEED;
-  const cached = layoutCache.get(safe);
-  if (cached) return cached;
-  const layout = generateLayout(safe);
+  const key = `${safe}|${fixedBiomes ? 'fixed' : 'shuffle'}`;
+  const cached = layoutCache.get(key);
+  if (cached) {
+    applyBiomeLayout(cached.biomeOrder);
+    return cached;
+  }
+  const layout = generateLayout(safe, fixedBiomes);
   if (layoutCache.size >= 8) {
     const oldest = layoutCache.keys().next().value;
     if (oldest !== undefined) layoutCache.delete(oldest);
   }
-  layoutCache.set(safe, layout);
+  layoutCache.set(key, layout);
   return layout;
 }
