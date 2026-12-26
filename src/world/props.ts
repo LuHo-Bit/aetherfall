@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import type { World } from './world';
 import {
-  SPAWN_Y, POT_X, ALEMBIC_X, MEDIUM_X, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, CAMP_SURFACE_ROW, SKY_ROWS, rowTopY, formatNumber,
+  SPAWN_Y, POT_X, ALEMBIC_X, MEDIUM_X, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, CAMP_SURFACE_ROW, HOME_X0, rowTopY, formatNumber,
 } from '../core/types';
 import { makeGlowSprite, makeTextSprite } from './textures';
 import { BIOMES } from './biomes';
 
 // Sanctuary Crafting Table position (between Kaelen and Elara on the camp floor).
-export const CRAFTING_TABLE_X = 19.85;
+export const CRAFTING_TABLE_X = HOME_X0 + 19.85;
 
 // Frees GPU geometry and materials of a prop group that is removed during a world rebuild.
 // Shared image textures are cached elsewhere and stay alive; sprites use a shared geometry.
@@ -102,7 +102,7 @@ export function createSanctuaryProps(scene: THREE.Scene): { root: THREE.Group; e
 
   // ----- Kaelen -----
   const kaelen = new THREE.Group();
-  kaelen.position.set(18.0, ground, 0.55);
+  kaelen.position.set(HOME_X0 + 18.0, ground, 0.55);
   const skin = mat('#d9a37e', { roughness: 0.85 });
   const leather = mat('#4c3428', { roughness: 0.9 });
   const apron = mat('#7c5036', { roughness: 0.92 });
@@ -157,7 +157,7 @@ export function createSanctuaryProps(scene: THREE.Scene): { root: THREE.Group; e
 
   // Anvil beside Kaelen
   const anvil = new THREE.Group();
-  anvil.position.set(16.75, ground, 0.5);
+  anvil.position.set(HOME_X0 + 16.75, ground, 0.5);
   const anvilBase = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.46, 0.46), mat('#3b4552', { roughness: 0.7 }));
   anvilBase.position.y = 0.23;
   anvil.add(anvilBase);
@@ -176,14 +176,14 @@ export function createSanctuaryProps(scene: THREE.Scene): { root: THREE.Group; e
   root.add(anvil);
 
   const kaelenLabel = makeTextSprite('KAELEN', 'THE ASHEN SMITH', '#f6cf7a', 0.34);
-  kaelenLabel.position.set(18.0, ground + 3.05, 0.68);
+  kaelenLabel.position.set(HOME_X0 + 18.0, ground + 3.05, 0.68);
   kaelenLabel.material.depthTest = false;
   kaelenLabel.renderOrder = 8;
   root.add(kaelenLabel);
 
   // ----- Elara -----
   const elara = new THREE.Group();
-  elara.position.set(21.75, ground, 0.55);
+  elara.position.set(HOME_X0 + 21.75, ground, 0.55);
   const robe = mat('#42337f', { roughness: 0.82, emissive: '#1a1244', emissiveIntensity: 0.65 });
   const robeTrim = mat('#6f5bd0', { roughness: 0.7, emissive: '#2c1f6e', emissiveIntensity: 0.6 });
   const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.5, 1.05, 12), robe);
@@ -247,7 +247,7 @@ export function createSanctuaryProps(scene: THREE.Scene): { root: THREE.Group; e
       new THREE.IcosahedronGeometry(0.1, 0),
       mat(c, { emissive: e, emissiveIntensity: 2.2, roughness: 0.25 }),
     );
-    m.position.set(21.75, ground + 1.9, 0.95);
+    m.position.set(HOME_X0 + 21.75, ground + 1.9, 0.95);
     m.userData.phase = ph;
     m.userData.index = i;
     root.add(m);
@@ -255,7 +255,7 @@ export function createSanctuaryProps(scene: THREE.Scene): { root: THREE.Group; e
   });
 
   const elaraLabel = makeTextSprite('ELARA', 'THE VOID-WEAVER', '#b9a6ff', 0.34);
-  elaraLabel.position.set(21.75, ground + 3.05, 0.68);
+  elaraLabel.position.set(HOME_X0 + 21.75, ground + 3.05, 0.68);
   elaraLabel.material.depthTest = false;
   elaraLabel.renderOrder = 8;
   root.add(elaraLabel);
@@ -509,13 +509,14 @@ export interface GatherNode {
 }
 
 // Cave patches under the valley: each sits on the solid floor row of a carved chamber or tunnel.
+// World columns (old home cols shifted to HOME_X0) and the taller home cave floor rows.
 export const CAVE_GATHER: { kind: GatherKind; col: number; floorRow: number }[] = [
-  { kind: 'glowherb', col: 38, floorRow: 42 + SKY_ROWS },
-  { kind: 'glowherb', col: 49, floorRow: 44 + SKY_ROWS },
-  { kind: 'glowherb', col: 61, floorRow: 43 + SKY_ROWS },
-  { kind: 'embercap', col: 42, floorRow: 42 + SKY_ROWS },
-  { kind: 'embercap', col: 53, floorRow: 44 + SKY_ROWS },
-  { kind: 'embercap', col: 59, floorRow: 43 + SKY_ROWS },
+  { kind: 'glowherb', col: HOME_X0 + 38, floorRow: CAMP_SURFACE_ROW + 26 },
+  { kind: 'glowherb', col: HOME_X0 + 49, floorRow: CAMP_SURFACE_ROW + 28 },
+  { kind: 'glowherb', col: HOME_X0 + 61, floorRow: CAMP_SURFACE_ROW + 27 },
+  { kind: 'embercap', col: HOME_X0 + 42, floorRow: CAMP_SURFACE_ROW + 26 },
+  { kind: 'embercap', col: HOME_X0 + 53, floorRow: CAMP_SURFACE_ROW + 28 },
+  { kind: 'embercap', col: HOME_X0 + 59, floorRow: CAMP_SURFACE_ROW + 27 },
 ];
 
 function buildHerbNode(): { group: THREE.Group; glow: THREE.Sprite; head: THREE.Group } {

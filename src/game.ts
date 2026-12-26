@@ -6,7 +6,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H, PLAYER_MAX_Y,
   SPAWN_X, SPAWN_Y, RECIPE, ENGINE_RECIPE,
-  HOTBAR_SIZE, POT_X, ALEMBIC_X, MEDIUM_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW, ZENITH_ROWS, SOLID_TILES,
+  HOTBAR_SIZE, POT_X, ALEMBIC_X, MEDIUM_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW, ZENITH_ROWS, SOLID_TILES, HOME_X0,
   DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
   type SaveData, type InvKey, type InvStack, type OrbCounts, type ItemKey, type ChestSave, type RelicId,
@@ -80,8 +80,8 @@ interface PromptInfo { key?: string; text: string; locked?: boolean; }
 interface TileTipInfo { x: number; y: number; text: string; hard?: string; blocked?: boolean; }
 interface BuffInfo { id: string; label: string; timeText: string; kind: 'warm' | 'food' | 'ward' | 'elixir'; }
 
-const KAELEN_X = 18.0;
-const ELARA_X = 21.75;
+const KAELEN_X = HOME_X0 + 18.0;
+const ELARA_X = HOME_X0 + 21.75;
 const AUTOSAVE_INTERVAL = 30;
 const GATHER_RESPAWN = 42;
 // Cut cave vines grow back: one tile every few seconds, only on ceilings near the player.
@@ -257,10 +257,10 @@ export class Game {
     sun.position.set(36, 60, 42);
     this.scene.add(sun);
     const campLight = new THREE.PointLight('#ffab5a', 34, 15, 2);
-    campLight.position.set(14.5, SPAWN_Y + 1.4, 3.4);
+    campLight.position.set(HOME_X0 + 14.5, SPAWN_Y + 1.4, 3.4);
     this.scene.add(campLight);
     const sanctuaryLight = new THREE.PointLight('#68dcff', 16, 14, 2);
-    sanctuaryLight.position.set(12.2, SPAWN_Y + 3.4, 4);
+    sanctuaryLight.position.set(HOME_X0 + 12.2, SPAWN_Y + 3.4, 4);
     this.scene.add(sanctuaryLight);
 
     // Core systems
@@ -407,7 +407,7 @@ export class Game {
   }
 
   private zoneFor(x: number): Zone {
-    if (x < 29.5) return 'sanctuary';
+    if (x < HOME_X0 + 29.5) return 'sanctuary';
     return 'wilds';
   }
 
@@ -419,7 +419,7 @@ export class Game {
     const b = biomeById(this.areaBiome);
     if (band === 'caverns') return b.cavernName;
     if (band === 'underground') {
-      if (this.areaBiome === 'verdant' && p.x > 29.5 && p.x < 69.5) {
+      if (this.areaBiome === 'verdant' && p.x > HOME_X0 + 29.5 && p.x < HOME_X0 + 69.5) {
         return this.state.flags.bloom ? 'Glimmering Caverns' : 'Valley Caverns';
       }
       if (this.areaBiome === 'verdant') return this.state.flags.bloom ? 'Glimmering Wilds Caverns' : 'Verdant Wilds Caverns';
@@ -1058,7 +1058,12 @@ export class Game {
     this.wildRespawnTimer = 3.2;
 
     // Respawns appear in the biome the player is standing in, wearing that biome's colours.
+    // No land creatures respawn while the player swims in an end ocean.
     const biome = biomeAtCol(this.player.x);
+    if (biome.id === 'ocean') {
+      this.wildRespawnTimer = 3.2;
+      return;
+    }
     const variant: EnemyVariantId | null = biome.id === 'verdant' ? null : (biome.id as EnemyVariantId);
     const cols = biome.id === 'verdant' ? this.world.layout.wildHerbCols : this.world.layout.biomes[biome.id].spawnCols.map((o) => biome.c0 + o);
     const open = cols.filter((col) => {
@@ -1756,7 +1761,7 @@ export class Game {
     const m = this.getMiniboss();
     if (!m) return null;
     const p = this.player;
-    return p.x > 59 && p.x < 70 && Math.abs(m.x - p.x) < 9.5 && Math.abs(m.y - p.y) < 6 ? m : null;
+    return p.x > HOME_X0 + 59 && p.x < HOME_X0 + 70 && Math.abs(m.x - p.x) < 9.5 && Math.abs(m.y - p.y) < 6 ? m : null;
   }
 
   get overlayOpen(): boolean {
@@ -3765,7 +3770,11 @@ export class Game {
       if (id !== 'sanctuary' && !biome) return 'Unknown place.';
       x = biome ? biome.c0 + Math.floor((biome.c1 - biome.c0) / 2) : SPAWN_X;
       name = biome ? biome.name : 'the Sanctuary camp';
-      y = this.standYFrom(x, 0);
+      // Start the scan just above the local surface so a sky island overhead is never picked,
+      // and fall back to the surface top if the first open gap is far underground.
+      const sr = this.world.surfaceRows[clamp(Math.floor(x), 0, WORLD_W - 1)] ?? CAMP_SURFACE_ROW;
+      const found = this.standYFrom(x, Math.max(0, sr - 1));
+      y = found !== null && found >= rowTopY(sr + 6) ? found : rowTopY(sr);
       if (y === null) return `No ground found in ${name}.`;
     }
     p.x = clamp(x, 2, WORLD_W - 2);

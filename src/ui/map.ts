@@ -5,11 +5,11 @@
 // hover location data.
 import type { Game } from '../game';
 import {
-  Tile, WORLD_W, WORLD_H, ZENITH_ROWS, CAVERN_TOP_ROW, CORE_TOP_ROW, SKY_ROWS,
+  Tile, WORLD_W, WORLD_H, ZENITH_ROWS, CAVERN_TOP_ROW, CORE_TOP_ROW, CAMP_SURFACE_ROW, OCEAN_W,
   SANCTUARY_X, SPAWN_Y, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y,
   clamp, tileKey,
 } from '../core/types';
-import { BIOMES, biomeAtCol, biomeById, isZenithPosition, type BiomeId } from '../world/biomes';
+import { BIOMES, OCEAN_BIOME, biomeAtCol, biomeById, isZenithPosition, type BiomeId } from '../world/biomes';
 
 export interface MapView {
   cx: number; // world tile X at the centre of the view
@@ -50,8 +50,8 @@ const BLOOM_PALETTE = [
 
 const STRATA: { name: string; r0: number; r1: number; color: string }[] = [
   { name: 'ZENITH', r0: 0, r1: ZENITH_ROWS, color: '#9fe9ff' },
-  { name: 'SURFACE', r0: ZENITH_ROWS, r1: 32 + SKY_ROWS, color: '#8fe05a' },
-  { name: 'UNDERGROUND', r0: 32 + SKY_ROWS, r1: CAVERN_TOP_ROW, color: '#d2ae83' },
+  { name: 'SURFACE', r0: ZENITH_ROWS, r1: CAMP_SURFACE_ROW + 10, color: '#8fe05a' },
+  { name: 'UNDERGROUND', r0: CAMP_SURFACE_ROW + 10, r1: CAVERN_TOP_ROW, color: '#d2ae83' },
   { name: 'CAVERNS', r0: CAVERN_TOP_ROW, r1: CORE_TOP_ROW, color: '#98a6ff' },
   { name: 'CORE', r0: CORE_TOP_ROW, r1: WORLD_H, color: '#ff8a5a' },
 ];
@@ -62,6 +62,7 @@ const BIOME_COLORS: Record<BiomeId, string> = {
   snow: '#bfe8ff',
   mire: '#9be06a',
   astral: '#e08cff',
+  ocean: '#3f8fd0',
 };
 
 function hexRgb(hex: string): [number, number, number] {
@@ -505,6 +506,18 @@ export class MapRenderer {
       const centerX = sx((explored.c0 + explored.c1) / 2);
       if (centerX < 64 || centerX > cw - 64) continue;
       pillLabel(ctx, b.name, centerX, 20, { dot: BIOME_COLORS[b.id], font: '800 11px system-ui, -apple-system, Segoe UI, sans-serif', fg: '#f2fbfb' });
+    }
+    // Ocean labels on the two ends of the world.
+    for (const [oc0, oc1] of [[0, OCEAN_W], [WORLD_W - OCEAN_W, WORLD_W]] as [number, number][]) {
+      const a = Math.max(oc0, left), z = Math.min(oc1, right);
+      if (z <= a) continue;
+      const explored = game.exploredBoundsInRect(a, top, z, bottom);
+      if (!explored) continue;
+      const span = (explored.c1 - explored.c0) * zoom;
+      if (span < OCEAN_BIOME.name.length * 6.4 + 26) continue;
+      const centerX = sx((explored.c0 + explored.c1) / 2);
+      if (centerX < 64 || centerX > cw - 64) continue;
+      pillLabel(ctx, OCEAN_BIOME.name, centerX, 20, { dot: BIOME_COLORS.ocean, font: '800 11px system-ui, -apple-system, Segoe UI, sans-serif', fg: '#f2fbfb' });
     }
 
     // Sticky strata labels along the left edge, clamped to the visible slice of each layer.

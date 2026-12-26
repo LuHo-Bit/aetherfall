@@ -24,7 +24,7 @@ export class Background {
   private tint: THREE.Mesh;
   // Additive haze strength per palette: warms or cools the sunny backdrop without hiding the art.
   private static readonly TINT_ALPHA: Record<SkyKey, number> = {
-    verdant: 0, verdantBloom: 0.08, desert: 0.26, desertGlass: 0.2, snow: 0.14, mire: 0.17, astral: 0.24, zenith: 0.16, core: 0.2,
+    verdant: 0, verdantBloom: 0.08, desert: 0.26, desertGlass: 0.2, snow: 0.14, mire: 0.17, astral: 0.24, ocean: 0.12, zenith: 0.16, core: 0.2,
     shattering: 0.3,
   };
   private tintCur = new THREE.Color();

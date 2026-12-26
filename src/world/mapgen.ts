@@ -2,7 +2,8 @@
 // stars, trees and gear nodes. Every seed (including the classic seed) grows its own layout across
 // the wide world: a 1120-column Verdant Expanse and four 1000-column outer biomes.
 import {
-  WORLD_W, VERDANT_W, OUTER_BIOME_W, CAMP_SURFACE_ROW, DESERT_ARENA_COL0, DESERT_ARENA_COL1, DESERT_ARENA_ROW, SKY_ROWS, clamp,
+  WORLD_W, VERDANT_W, OUTER_BIOME_W, OCEAN_W, VERDANT_X0, HOME_X0, HOME_SHIFT,
+  CAMP_SURFACE_ROW, DESERT_ARENA_COL0, DESERT_ARENA_COL1, DESERT_ARENA_ROW, SKY_ROWS, SEA_BED_ROW, clamp,
 } from '../core/types';
 import {
   BIOMES, type BiomeDef, type BiomeId, type SkyGateDef, type SkyIsland,
@@ -48,25 +49,26 @@ export interface MapLayout {
 }
 
 const OFFSET_LO = 4;
-const OFFSET_HI = 995;
+const OFFSET_HI = OUTER_BIOME_W - 5;
 // The shaft's top ledge (row 25) sits two rows below this lip, so the cave mouth always stays climbable.
 const CAVE_MOUTH_ROW = 23 + SKY_ROWS;
 // Glass spires that can rise on the desert surface when the Glassification is active.
-export const PRISM_SURFACE_OFFSETS = [8, 60, 120, 250, 300, 340, 600, 700, 760, 860, 940, 980];
-export const VERDANT_BLOOM_SPAWN_COLS = [34, 40, 50, 56];
+export const PRISM_SURFACE_OFFSETS = [8, 60, 120, 250, 300, 340, 600, 700, 760, 800, 840];
+// World columns: the home camp and its surroundings moved to the middle of the Verdant Expanse.
+export const VERDANT_BLOOM_SPAWN_COLS = [34, 40, 50, 56].map((c) => HOME_X0 + c);
 export const VERDANT_INITIAL_SPAWNS: {
   kind: 'mossling' | 'bloomling' | 'thornspitter' | 'wisp' | 'brambleback';
   cols: number[];
 }[] = [
-  { kind: 'mossling', cols: [30, 42, 47, 52, 63] },
-  { kind: 'thornspitter', cols: [41, 57] },
-  { kind: 'wisp', cols: [45, 66] },
-  { kind: 'brambleback', cols: [53] },
+  { kind: 'mossling', cols: [30, 42, 47, 52, 63].map((c) => HOME_X0 + c) },
+  { kind: 'thornspitter', cols: [41, 57].map((c) => HOME_X0 + c) },
+  { kind: 'wisp', cols: [45, 66].map((c) => HOME_X0 + c) },
+  { kind: 'brambleback', cols: [53].map((c) => HOME_X0 + c) },
   { kind: 'bloomling', cols: VERDANT_BLOOM_SPAWN_COLS },
 ];
 
 // Number of free (non-gate) sky islands per biome.
-const FREE_SKY_ISLANDS: Record<BiomeId, number> = { verdant: 5, desert: 9, snow: 9, mire: 9, astral: 9 };
+const FREE_SKY_ISLANDS: Record<BiomeId, number> = { verdant: 5, desert: 9, snow: 9, mire: 9, astral: 9, ocean: 0 };
 
 export function hashSeedText(text: string): number {
   let h = 2166136261;
@@ -265,7 +267,7 @@ function planBiome(rng: () => number, b: BiomeDef): BiomePlan {
     const courtHi = DESERT_ARENA_COL1 - b.c0;
     addRange(hard, courtLo - 8, courtHi + 8);
     for (const off of PRISM_SURFACE_OFFSETS) hard.add(off);
-    const dune = pickPairs(rng, 34, OFFSET_LO, 990, hard, 3);
+    const dune = pickPairs(rng, 34, OFFSET_LO, OFFSET_HI - 1, hard, 3);
     for (const c of dune) { hard.add(c); hard.add(c + 1); }
     offsets.pillarOffsets = [...dune, courtLo - 2, courtHi + 2].filter((c) => c > OFFSET_LO && c < OFFSET_HI).sort((x, y) => x - y);
     offsets.crystalOffsets = pickDecor(24, 6);
@@ -311,27 +313,29 @@ interface VerdantPlan {
   stars: number[];
 }
 
+// Picks wild Verdant columns in Verdant-local coordinates, then returns world columns.
 function pickVerdant(rng: () => number): VerdantPlan {
   const wildLo = 30;
   const wildHi = VERDANT_W - 12;
-  // The home cave mouth (cols 34-41) and the fixed crystal clusters (cols 43, 47, 58) stay clear of
-  // trees, herbs, caps and stars.
-  const cave = new Set(range(34, 41));
-  const fixedDecor = new Set([43, 47, 58]);
-  const gatherAvoid = union(cave, fixedDecor);
+  // The old home columns (0-29) sit at HOME_SHIFT now: the sanctuary camp, the cave mouth (old cols 34-41)
+  // and the fixed crystal clusters (old cols 43, 47, 58) stay clear of trees, herbs, caps and stars.
+  const homeZone = new Set(range(HOME_SHIFT - 6, HOME_SHIFT + 76));
+  const cave = new Set(range(HOME_SHIFT + 34, HOME_SHIFT + 41));
+  const fixedDecor = new Set([HOME_SHIFT + 43, HOME_SHIFT + 47, HOME_SHIFT + 58]);
+  const gatherAvoid = union(homeZone, cave, fixedDecor);
   const herbs = pickSpaced(rng, 70, wildLo, wildHi, gatherAvoid, 5);
   const afterHerbs = union(gatherAvoid, new Set(herbs));
   let caps = pickSpaced(rng, 70, wildLo, wildHi, afterHerbs, 5);
   if (caps.length < 70) {
     caps = [...caps, ...pickSpaced(rng, 70 - caps.length, wildLo, wildHi, union(afterHerbs, new Set(caps)), 2)].sort((a, b) => a - b);
   }
-  const gathers = union(gatherAvoid, new Set([...herbs, ...caps]));
+  const gathers = union(afterHerbs, new Set(caps));
 
   let gearCols = pickSpaced(rng, 42, wildLo, wildHi, gathers, 8);
   if (gearCols.length < 42) {
     gearCols = [...gearCols, ...pickSpaced(rng, 42 - gearCols.length, wildLo, wildHi, union(gathers, new Set(gearCols)), 3)].sort((a, b) => a - b);
   }
-  const gearDefs = gearCols.map((col) => [col, randInt(rng, 1, 2)] as [number, number]);
+  const gearDefs = gearCols.map((col) => [VERDANT_X0 + col, randInt(rng, 1, 2)] as [number, number]);
 
   // Fallen Stars along the Verdant surface: ten per seed.
   const stars = pickStars(rng, 10, 42, wildHi, gathers, new Set());
@@ -349,14 +353,20 @@ function pickVerdant(rng: () => number): VerdantPlan {
   // Trees stay off the fixed crystal clusters and off every column that spawns an initial creature,
   // so no starting wisp, spitter or brawler is buried in a trunk or canopy.
   const spawnClear = new Set<number>();
-  for (const group of VERDANT_INITIAL_SPAWNS) for (const col of group.cols) spawnClear.add(col);
+  for (const group of VERDANT_INITIAL_SPAWNS) for (const col of group.cols) spawnClear.add(col - VERDANT_X0);
   const treeAvoid = union(gathers, starSet, spawnClear);
-  const west = pickTrees(2, 2, 6, new Set(), 3);
-  const east = pickTrees(2, 25, 29, new Set(), 2);
+  const west = pickTrees(2, HOME_SHIFT + 2, HOME_SHIFT + 6, new Set(), 3);
+  const east = pickTrees(2, HOME_SHIFT + 25, HOME_SHIFT + 29, new Set(), 2);
   const wild = pickTrees(110, 30, wildHi, treeAvoid, 5);
-  const treeCols = [...west, ...east, ...wild].sort((a, b) => a - b);
+  const treeCols = [...west, ...east, ...wild].map((c) => VERDANT_X0 + c).sort((a, b) => a - b);
 
-  return { herbs, caps, treeCols, gearDefs, stars };
+  return {
+    herbs: herbs.map((c) => VERDANT_X0 + c),
+    caps: caps.map((c) => VERDANT_X0 + c),
+    treeCols,
+    gearDefs,
+    stars: stars.map((c) => VERDANT_X0 + c),
+  };
 }
 
 // ---------- Surface heights ----------
@@ -374,24 +384,32 @@ function generateSurfaceRows(rng: () => number, mirePonds: [number, number][]): 
   };
   const rr = (a: number, z: number): number => a + (z - a) * rng();
 
-  // Verdant Expanse: flat sanctuary; rolling wilds kept clear of the cave mouth (cols 35-40).
-  setFixed(0, 29, CAMP_SURFACE_ROW);
+  // Ocean ends: flat sea beds below the waterline.
+  setFixed(0, OCEAN_W - 1, SEA_BED_ROW);
+  setFixed(WORLD_W - OCEAN_W, WORLD_W - 1, SEA_BED_ROW);
+
+  // Verdant Expanse: flat sanctuary around the middle of the world; rolling wilds kept clear of the
+  // cave mouth (old home cols 35-40).
+  setFixed(VERDANT_X0, HOME_X0 + 29, CAMP_SURFACE_ROW);
   const vp1 = rng() * Math.PI * 2;
   const vp2 = rng() * Math.PI * 2;
   const vp3 = rng() * Math.PI * 2;
   const vp4 = rng() * Math.PI * 2;
   const vBase = rr(21.0, 23.2) + SKY_ROWS;
-  for (let c = 30; c < VERDANT_W; c++) { lo[c] = 17 + SKY_ROWS; hi[c] = 26 + SKY_ROWS; }
-  for (let c = 30; c < VERDANT_W; c++) {
+  for (let lc = 30; lc < VERDANT_W; lc++) { const c = VERDANT_X0 + lc; lo[c] = 17 + SKY_ROWS; hi[c] = 26 + SKY_ROWS; }
+  for (let lc = 30; lc < VERDANT_W; lc++) {
+    const c = VERDANT_X0 + lc;
+    // The flat sanctuary camp (around HOME_SHIFT) keeps its fixed height.
+    if (fixed[c]) continue;
     const raw = vBase
-      + 1.3 * Math.sin((c - 30) * 0.26 + vp1)
-      + 0.9 * Math.sin(c * 0.12 + vp2)
-      + 2.1 * Math.sin(c * 0.031 + vp3)
-      + 1.2 * Math.sin(c * 0.011 + vp4);
+      + 1.3 * Math.sin((lc - 30) * 0.26 + vp1)
+      + 0.9 * Math.sin(lc * 0.12 + vp2)
+      + 2.1 * Math.sin(lc * 0.031 + vp3)
+      + 1.2 * Math.sin(lc * 0.011 + vp4);
     rows[c] = clamp(Math.round(raw), lo[c], hi[c]);
   }
-  // The home cave rooms sit under cols 35-68; keep the cave-mouth lip flat and climbable.
-  setFixed(35, 40, CAVE_MOUTH_ROW);
+  // The home cave rooms sit under old cols 35-68; keep the cave-mouth lip flat and climbable.
+  setFixed(HOME_X0 + 35, HOME_X0 + 40, CAVE_MOUTH_ROW);
 
   // Outer biomes: seeded rolling hills with wide, seed-dependent swells inside each biome's height band.
   for (const b of BIOMES) {
@@ -444,7 +462,7 @@ function generateSurfaceRows(rng: () => number, mirePonds: [number, number][]): 
       const ce = mire.c0 + z;
       let sum = 0;
       for (let c = cs; c <= ce; c++) sum += rows[c];
-      setFixed(cs, ce, clamp(Math.round(sum / (ce - cs + 1)), 20, 27));
+      setFixed(cs, ce, clamp(Math.round(sum / (ce - cs + 1)), 20 + SKY_ROWS, 27 + SKY_ROWS));
     }
   }
 

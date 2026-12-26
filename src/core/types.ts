@@ -1,48 +1,60 @@
 // Shared types, constants and lookup tables for Aetherfall.
-// The world is ten times wider than the original 512-column build: the Verdant Expanse keeps the
-// original 112-column home region and adds a wide seeded wild, then four 1000-column outer biomes.
-// Vertically it keeps the original surface rows and adds the Zenith sky above them and the Caverns and Core below.
+// World layout (left to right): ocean, Frostbound Peaks, Scorched Sands, Verdant Expanse (home, in the
+// middle), Fungal Mire, Astral Scar, ocean. The player spawns at the horizontal middle of the world.
+// Vertically the world has five strata: Zenith sky, surface, underground, Caverns and Core.
 export const WORLD_W = 5120;
-export const WORLD_H = 144;
-// The sky above the ground got taller: the ground, the caverns and the Core keep their old height in
-// world units, and the Zenith sky islands stay near the top, so a lot of open air sits below them.
-export const SKY_ROWS = 16;
-// Height of the world before SKY_ROWS was added, used to lift older saves onto the taller grid.
-export const LEGACY7_WORLD_H = 128;
-// Widths of the biomes. Verdant = 1120 columns, each outer biome = 1000 columns (10x the old 512 world).
+// Widths of the biomes. Verdant = 1120 columns in the middle; each outer biome = 850 columns; an ocean
+// of 300 columns caps each end of the world.
 export const VERDANT_W = 1120;
-export const OUTER_BIOME_W = 1000;
-// Sizes of older worlds, used to migrate saves: v2 was 112 x 48 and v3/v4 were 512 x 128.
+export const OUTER_BIOME_W = 850;
+export const OCEAN_W = 300;
+export const VERDANT_X0 = OCEAN_W + OUTER_BIOME_W * 2; // 2000: first column of the Verdant Expanse
+// The home camp and caves moved from the far-left edge to the middle of the Verdant Expanse.
+// Old home-local column 0 now sits at HOME_X0, so SPAWN_X lands on the world centre.
+export const HOME_SHIFT = 548;
+export const HOME_X0 = VERDANT_X0 + HOME_SHIFT; // 2548
+// Sizes of older worlds, used to read old saves: v2 was 112 x 48 and v3/v4 were 512 x 128.
 export const LEGACY_WORLD_W = 112;
 export const LEGACY_WORLD_H = 48;
 export const LEGACY3_WORLD_W = 512;
 export const LEGACY3_WORLD_H = 128;
+export const LEGACY7_WORLD_H = 128;
+// The sky above the ground got taller: the ground, the caverns and the Core moved down, and the
+// Zenith sky islands stay near the top, so far more open air sits between them and the ground.
+export const SKY_ROWS = 40;
 // Zenith sky: rows 0..33. Surface islands float in rows 4..11, far above the ground.
 export const ZENITH_ROWS = 34;
+export const CAMP_SURFACE_ROW = 22 + SKY_ROWS; // 62
+// Depth strata below the surface: the underground band, the Caverns band and the Core band each grew.
+export const UNDERGROUND_DEPTH = 48; // shaft and cave band under the camp (was 36)
+export const CAVERN_DEPTH = 46;      // Caverns band (was 34)
+export const CORE_DEPTH = 48;        // Core band (was 36)
+export const CAVERN_TOP_ROW = CAMP_SURFACE_ROW + UNDERGROUND_DEPTH; // 110
+export const CORE_TOP_ROW = CAVERN_TOP_ROW + CAVERN_DEPTH; // 156
+export const WORLD_H = CORE_TOP_ROW + CORE_DEPTH; // 204
 // Highest player y that a save keeps: the open sky above the Zenith lets a double jump rise this far.
 export const PLAYER_MAX_Y = WORLD_H + 16;
 export const ZENITH_LOW_GRAVITY_Y = WORLD_H - 12 - SKY_ROWS;
-// Depth strata below the surface.
-export const CAVERN_TOP_ROW = 58 + SKY_ROWS;
-export const CORE_TOP_ROW = 92 + SKY_ROWS;
+// Ocean ends: the sea surface sits one row above the camp floor and the sea bed four rows below it.
+export const SEA_SURFACE_ROW = CAMP_SURFACE_ROW - 1;
+export const SEA_BED_ROW = CAMP_SURFACE_ROW + 4;
 
-export const CAMP_SURFACE_ROW = 22 + SKY_ROWS;
-export const SANCTUARY_X = 14.5;
-export const POT_X = 11.6;
-export const ALEMBIC_X = 24.3;
+export const SANCTUARY_X = HOME_X0 + 14.5;
+export const POT_X = HOME_X0 + 11.6;
+export const ALEMBIC_X = HOME_X0 + 24.3;
 // The Nameless Medium floats in the sanctuary between the Cooking Pot and Kaelen's anvil.
-export const MEDIUM_X = 14.2;
-export const SPAWN_X = 12.5;
+export const MEDIUM_X = HOME_X0 + 14.2;
+export const SPAWN_X = HOME_X0 + 12.5; // 2560.5: the horizontal middle of the world
 export const SPAWN_Y = WORLD_H - CAMP_SURFACE_ROW; // top surface of the camp ground
 
 export const BOSS_NAME = 'Overgrown Warden';
 export const BOSS_MAX_HP = 2500;
 
-// Scorched Sands: the Sunken Court, the arena of the Desert King (cols 1520-1599, flat surface row 23).
-export const DESERT_ARENA_COL0 = 1520;
+// Scorched Sands: the Sunken Court, the arena of the Desert King (cols 1480-1559, flat surface row 23).
+export const DESERT_ARENA_COL0 = 1480;
 export const DESERT_ARENA_COL1 = 1599;
 export const DESERT_ARENA_ROW = 23 + SKY_ROWS;
-export const DESERT_ARENA_GROUND_Y = WORLD_H - DESERT_ARENA_ROW; // 105
+export const DESERT_ARENA_GROUND_Y = WORLD_H - DESERT_ARENA_ROW; // 141
 export const DESERT_ARENA_LEFT = DESERT_ARENA_COL0 + 0.5; // 1520.5
 export const DESERT_ARENA_RIGHT = DESERT_ARENA_COL1 + 0.5; // 1599.5
 export const DESERT_THRONE_X = DESERT_ARENA_COL0 + 63.5;
@@ -57,7 +69,10 @@ export const WORLD_ENGINE_MAX_HP = 4800;
 export const ENGINE_RECIPE = { ignisOre: 6, abyssalOre: 4, prismShards: 2, gold: 2000 } as const;
 
 export const SAVE_KEY = 'aetherfall-save-v2';
-export const SAVE_VERSION = 10;
+export const SAVE_VERSION = 11;
+// Version 11 changed the world layout (home moved to the middle, oceans added, taller strata).
+// Older saves keep their character progress but start again in the new sanctuary.
+export const LEGACY_LAYOUT_SAVE_VERSION = 10;
 
 export const RECIPE = { gears: 10, wood: 50, fallenStars: 1 } as const;
 

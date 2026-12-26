@@ -1,10 +1,11 @@
-// The five surface biomes of Aetherfall and the layout that ties them to the world grid.
-// The Verdant Expanse keeps the original column numbers (0-111) so old builds and dungeons stay in place.
+// The five land biomes of Aetherfall plus the two end oceans, and the layout that ties them to the world grid.
+// The Verdant Expanse (home) sits in the middle of the world. Left of it: Scorched Sands then Frostbound
+// Peaks, then the west ocean. Right of it: Fungal Mire then Astral Scar, then the east ocean.
 import {
-  WORLD_W, ZENITH_LOW_GRAVITY_Y, VERDANT_W, OUTER_BIOME_W, clamp,
+  WORLD_W, ZENITH_LOW_GRAVITY_Y, VERDANT_W, OUTER_BIOME_W, OCEAN_W, VERDANT_X0, HOME_X0, clamp,
 } from '../core/types';
 
-export type BiomeId = 'verdant' | 'desert' | 'snow' | 'mire' | 'astral';
+export type BiomeId = 'verdant' | 'desert' | 'snow' | 'mire' | 'astral' | 'ocean';
 export type EnemyVariantId = 'desert' | 'snow' | 'mire' | 'astral';
 export type HazardKind = 'sandstorm' | 'blizzard' | 'spores' | 'gravity';
 export type DepthBand = 'zenith' | 'surface' | 'underground' | 'caverns' | 'core';
@@ -47,9 +48,9 @@ export const BIOMES: BiomeDef[] = [
   {
     id: 'verdant',
     name: 'Verdant Expanse',
-    c0: 0,
-    c1: VERDANT_W - 1,
-    gateCol: 27,
+    c0: VERDANT_X0,
+    c1: VERDANT_X0 + VERDANT_W - 1,
+    gateCol: HOME_X0 + 27,
     skyTopRow: 9,
     undergroundName: 'Valley Caverns',
     cavernName: 'Deepstone Caverns',
@@ -65,9 +66,10 @@ export const BIOMES: BiomeDef[] = [
   {
     id: 'desert',
     name: 'Scorched Sands',
-    c0: VERDANT_W,
-    c1: VERDANT_W + OUTER_BIOME_W - 1,
-    gateCol: VERDANT_W + 190,
+    // Left of the Verdant Expanse, next to home.
+    c0: VERDANT_X0 - OUTER_BIOME_W,
+    c1: VERDANT_X0 - 1,
+    gateCol: VERDANT_X0 - OUTER_BIOME_W + 190,
     skyTopRow: 9,
     undergroundName: 'Sandstone Tunnels',
     cavernName: 'The Glass Caverns',
@@ -83,9 +85,10 @@ export const BIOMES: BiomeDef[] = [
   {
     id: 'snow',
     name: 'Frostbound Peaks',
-    c0: VERDANT_W + OUTER_BIOME_W,
-    c1: VERDANT_W + OUTER_BIOME_W * 2 - 1,
-    gateCol: VERDANT_W + OUTER_BIOME_W + 190,
+    // Far left, between the west ocean and Scorched Sands.
+    c0: OCEAN_W,
+    c1: OCEAN_W + OUTER_BIOME_W - 1,
+    gateCol: OCEAN_W + 190,
     skyTopRow: 7,
     undergroundName: 'Frozen Caves',
     cavernName: 'Glacier Caverns',
@@ -101,9 +104,10 @@ export const BIOMES: BiomeDef[] = [
   {
     id: 'mire',
     name: 'Fungal Mire',
-    c0: VERDANT_W + OUTER_BIOME_W * 2,
-    c1: VERDANT_W + OUTER_BIOME_W * 3 - 1,
-    gateCol: VERDANT_W + OUTER_BIOME_W * 2 + 190,
+    // Right of the Verdant Expanse, next to home.
+    c0: VERDANT_X0 + VERDANT_W,
+    c1: VERDANT_X0 + VERDANT_W + OUTER_BIOME_W - 1,
+    gateCol: VERDANT_X0 + VERDANT_W + 190,
     skyTopRow: 9,
     undergroundName: 'Root Warrens',
     cavernName: 'Deep Root Caverns',
@@ -119,9 +123,10 @@ export const BIOMES: BiomeDef[] = [
   {
     id: 'astral',
     name: 'Astral Scar',
-    c0: VERDANT_W + OUTER_BIOME_W * 3,
-    c1: WORLD_W - 1,
-    gateCol: VERDANT_W + OUTER_BIOME_W * 3 + 190,
+    // Far right, between Fungal Mire and the east ocean.
+    c0: VERDANT_X0 + VERDANT_W + OUTER_BIOME_W,
+    c1: WORLD_W - OCEAN_W - 1,
+    gateCol: VERDANT_X0 + VERDANT_W + OUTER_BIOME_W + 190,
     skyTopRow: 8,
     undergroundName: 'Scar Tunnels',
     cavernName: 'Void Caverns',
@@ -136,8 +141,28 @@ export const BIOMES: BiomeDef[] = [
   },
 ];
 
+// The ocean at each end of the world. It has no gate, no sky islands and no spawns.
+export const OCEAN_BIOME: BiomeDef = {
+  id: 'ocean',
+  name: 'Endless Ocean',
+  c0: 0,
+  c1: OCEAN_W - 1,
+  gateCol: -1,
+  skyTopRow: 9,
+  undergroundName: 'Sea Bed Tunnels',
+  cavernName: 'Sunken Caverns',
+  cavernKicker: 'SUNKEN CAVERNS',
+  undergroundSub: 'Stone and ore sleep under the sea bed',
+  banner: { kicker: 'THE ENDLESS OCEAN', title: 'EDGE OF THE CHARTED WORLD', sub: 'Deep water marks the end of each side of the world' },
+  hazard: null,
+  hazardName: '',
+  hazardToast: '',
+  pillarOffsets: [], pondRanges: [], rockOffsets: [], shroomOffsets: [], crystalOffsets: [],
+  spawnCols: [], glowherbCols: [], embercapCols: [],
+};
+
 export const BIOME_BY_ID: Record<BiomeId, BiomeDef> = Object.fromEntries(
-  BIOMES.map((b) => [b.id, b]),
+  [...BIOMES, OCEAN_BIOME].map((b) => [b.id, b]),
 ) as Record<BiomeId, BiomeDef>;
 
 export function biomeById(id: BiomeId): BiomeDef {
@@ -146,6 +171,7 @@ export function biomeById(id: BiomeId): BiomeDef {
 
 export function biomeAtCol(col: number): BiomeDef {
   const c = clamp(Math.floor(col), 0, WORLD_W - 1);
+  if (c < OCEAN_W || c >= WORLD_W - OCEAN_W) return OCEAN_BIOME;
   for (const b of BIOMES) {
     if (c >= b.c0 && c <= b.c1) return b;
   }
@@ -192,6 +218,7 @@ export const SKY_PALETTES: Record<SkyKey, SkyPalette> = {
   snow: { sky: '#cfe4ff', planet: '#d8ecff', mountain: '#c2dcff', forest: '#dff0ff', mistA: '#a9d6ff', mistB: '#cfe8ff' },
   mire: { sky: '#c8f0d0', planet: '#c0f0d8', mountain: '#a8e0b8', forest: '#c6f0b0', mistA: '#9fe8a8', mistB: '#d4f09a' },
   astral: { sky: '#e0ccff', planet: '#f0c8ff', mountain: '#c8a8f0', forest: '#d8b8f8', mistA: '#c48cff', mistB: '#ff9ee0' },
+  ocean: { sky: '#cfeaff', planet: '#e8f6ff', mountain: '#a8c8e8', forest: '#b8e0f0', mistA: '#8fd0e8', mistB: '#c0e8ff' },
   zenith: { sky: '#e8dcff', planet: '#ffe6f8', mountain: '#d8ccff', forest: '#dce8ff', mistA: '#ffd0f0', mistB: '#cfe0ff' },
   core: { sky: '#b06a58', planet: '#c07862', mountain: '#8a4a3e', forest: '#7a3a32', mistA: '#ff8a5a', mistB: '#ffb070' },
   // The Shattering: the seal breaks and the open sky turns to a violent cosmic nebula.

@@ -3,8 +3,8 @@ import type {
   RelicId, Resources, SaveData, StatKey, SwordStats, WeaponId, WorldFlags, PlayerSave, TombstoneSave, ToolKey,
 } from '../core/types';
 import {
-  SAVE_VERSION, WORLD_H, PLAYER_MAX_Y, CAMP_SURFACE_ROW, WORLD_W, TILE_COUNT, HOTBAR_SIZE, SKY_ROWS,
-  LEGACY_WORLD_W, LEGACY_WORLD_H, LEGACY3_WORLD_W, LEGACY3_WORLD_H, LEGACY7_WORLD_H, VERDANT_W, OUTER_BIOME_W,
+  SAVE_VERSION, LEGACY_LAYOUT_SAVE_VERSION, SPAWN_X, SPAWN_Y, WORLD_H, PLAYER_MAX_Y, WORLD_W, TILE_COUNT, HOTBAR_SIZE, SKY_ROWS,
+  LEGACY_WORLD_W, LEGACY_WORLD_H, LEGACY3_WORLD_W, LEGACY3_WORLD_H, LEGACY7_WORLD_H,
 } from '../core/types';
 
 // Number of Fallen Stars in the world: ten in the Verdant wilds and ten in every outer biome,
@@ -290,7 +290,7 @@ export function createDefaultSave(seed: number = DEFAULT_MAP_SEED): SaveData {
     flags: createDefaultFlags(),
     mastery: { xp: 0, level: 1 },
     classMastery: createDefaultClassMasteries(),
-    player: { x: 12.5, y: WORLD_H - CAMP_SURFACE_ROW, hp: 100 },
+    player: { x: SPAWN_X, y: SPAWN_Y, hp: 100 },
     hasAwakening: false,
     hasThrusters: false,
     collectedStars: [],
@@ -814,7 +814,10 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const legacyV6 = raw.version === 6;
   // Version 7 worlds were 16 rows shorter: the ground sits SKY_ROWS lower now, so lift its edits.
   const legacyV7 = raw.version === 7;
-  if (raw.version !== SAVE_VERSION && !legacyInventory && !legacy512World && !legacyV5 && !legacyV6 && !legacyV7) return base;
+  // Version 10 is the world before the relayout: its character data is kept, its world data is not.
+  const legacyV10 = raw.version === LEGACY_LAYOUT_SAVE_VERSION;
+  const legacyLayout = raw.version !== SAVE_VERSION;
+  if (raw.version !== SAVE_VERSION && !legacyInventory && !legacy512World && !legacyV5 && !legacyV6 && !legacyV7 && !legacyV10) return base;
   const chestWorld: boolean | 'v5' = legacyWorld ? true : legacy512World ? 'v5' : false;
 
   const rawSword = isRecord(raw.sword) ? raw.sword : {};
@@ -1048,6 +1051,19 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     bag,
     chests,
   };
+  // Version 11 moved the home camp to the middle of the world, added an ocean at each end and made
+  // every stratum taller. Saves from an older layout keep their character and progress flags but
+  // restart in the new sanctuary: tile edits, chests, exploration, collected stars and the tombstone
+  // all point at old coordinates, so they are cleared.
+  if (legacyLayout) {
+    save.player.x = SPAWN_X;
+    save.player.y = SPAWN_Y;
+    save.tileDiff = [];
+    save.chests = [];
+    save.tombstone = null;
+    save.explored = '';
+    save.collectedStars = [];
+  }
   syncInventoryResources(save);
   return save;
 }
