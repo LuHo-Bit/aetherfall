@@ -75,6 +75,7 @@ export function slotMeta(state: SaveData, stack: InvStack): SlotMeta {
 }
 
 function orbIcon(orb: string): string {
+  if (orb === 'soulPrism') return ICONS.soul;
   return ICONS[`orb${orb.charAt(0).toUpperCase() + orb.slice(1)}`] ?? ICONS.orb;
 }
 
@@ -83,7 +84,8 @@ function walletHTML(game: Game): string {
   const chips = [
     `<span class="wallet-chip" title="Gold">${ICONS.gold}<b>${formatNumber(state.resources.gold)}</b><small>Gold</small></span>`,
     `<span class="wallet-chip" title="Refinement Stones">${ICONS.stone}<b>${state.resources.stones}</b><small>Stones</small></span>`,
-    ...ORB_WALLET.map((orb) =>
+    // The Corrupted Orb chip appears after The Shattering or once the player holds one.
+    ...ORB_WALLET.filter((orb) => orb !== 'corrupted' || state.flags.shattering || state.orbs[orb] > 0).map((orb) =>
       `<span class="wallet-chip" title="${ORB_INFO[orb].name} — ${ORB_INFO[orb].effect}">${orbIcon(orb)}<b>${state.orbs[orb]}</b><small>${ORB_INFO[orb].short}</small></span>`),
   ];
   return `<div class="wallet-row">${chips.join('')}<span class="wallet-note">Gold, stones and orbs live in your wallet and never use inventory slots.</span></div>`;

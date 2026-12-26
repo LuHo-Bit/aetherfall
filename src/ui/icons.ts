@@ -97,3 +97,4 @@ ICONS.pickaxeIron = tintedPickaxe('#c7d2e0', '#f4f9ff', '#7c8a9c', '#e6eef8', '#
 ICONS.pickaxeAstral = ICONS.pickaxe;
 ICONS.pickaxeStarMetal = tintedPickaxe('#ffd36b', '#fff3c0', '#bf8a2e', '#fff0b8', '#fffbe0');
 ICONS.pickaxeIgnis = tintedPickaxe('#ff8a5a', '#ffd6b8', '#a83a24', '#ffc09a', '#ffd36b');
+ICONS.orbCorrupted = `<svg viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="20" fill="#2a0f3d" stroke="#ff5cc8" stroke-width="3"/><path d="M32 12C42 16 48 23 48 32C48 42 42 48 32 52" fill="#4b1b63"/><path d="M22 30L28 34L24 41L31 40L35 47L40 39L46 36L39 32L40 24L33 29L22 30Z" fill="#ff7ad9"/><circle cx="27" cy="27" r="3" fill="#ffe6fb"/><path d="M20 19L27 25" stroke="#ffd36b" stroke-width="2.2" stroke-linecap="round"/></svg>`;

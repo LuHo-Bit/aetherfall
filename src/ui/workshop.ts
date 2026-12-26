@@ -6,6 +6,7 @@ import {
   REFINE_STEPS, STONE_PRICE, ORB_INFO, ORB_ORDER, UPGRADE_BONUS,
   computeSwordStats, computePickaxeStats, describeAffix, masteryXpForLevel, masteryBonusFor,
   SOUL_TRANSFER_TAX, masteryAtXp, masteryTotalXp, masteryXpForLevels, soulTransferCost,
+  CORRUPTED_ORB_PRICE, CORRUPTED_DESTROY_CHANCE,
   type RefineStep,
 } from '../systems/items';
 import {
@@ -55,7 +56,7 @@ function affixChips(item: ItemInstance): string {
   for (const key of ['prefix', 'suffix'] as const) {
     const a = item.affixes[key];
     if (a) {
-      const cls = a.god ? 'god' : key;
+      const cls = a.cosmic ? 'cosmic' : a.god ? 'god' : key;
       chips.push(`<span class="affix-chip ${cls}"><small>${key === 'prefix' ? 'Prefix' : 'Suffix'}</small>${a.name} · ${describeAffix(a)}</span>`);
     }
   }
@@ -287,7 +288,9 @@ function attuneTab(game: Game, view: WorkshopViewState): string {
   const bothFull = !!prefix && !!suffix;
   const empty = !prefix && !suffix;
 
-  const orbCards = ORB_ORDER.map((orb) => {
+  // The Corrupted Orb wakes only after The Shattering (GDD §7.3).
+  const benchOrbs = state.flags.shattering ? ORB_ORDER : ORB_ORDER.filter((o) => o !== 'corrupted');
+  const orbCards = benchOrbs.map((orb) => {
     const info = ORB_INFO[orb];
     const count = state.orbs[orb];
     let blocked = false;
@@ -295,8 +298,9 @@ function attuneTab(game: Game, view: WorkshopViewState): string {
     if (orb === 'augmentation' && bothFull) blocked = true;
     if (orb === 'scouring' && empty) blocked = true;
     if (orb === 'exalted' && prefix?.god) blocked = true;
+    if (orb === 'corrupted' && prefix?.cosmic && suffix?.cosmic) blocked = true;
     return `
-      <div class="orb-card">
+      <div class="orb-card ${orb === 'corrupted' ? 'corrupt-card' : ''}">
         ${ICONS[`orb${orb.charAt(0).toUpperCase() + orb.slice(1)}`] ?? ICONS.orb}
         <div>
           <div class="orb-name">${info.name} <span class="orb-count">×${count}</span></div>
@@ -316,8 +320,13 @@ function attuneTab(game: Game, view: WorkshopViewState): string {
         </div>
         ${banner(view.result)}
         <div class="orb-list">${orbCards}</div>
+        ${state.flags.shattering ? `
+        <div class="corrupt-row">
+          <button class="btn ${state.resources.gold >= CORRUPTED_ORB_PRICE ? 'btn-gold' : 'btn-ghost'} btn-small" type="button" data-action="buy-corrupted" ${state.resources.gold >= CORRUPTED_ORB_PRICE ? '' : 'disabled'}>${ICONS.gold} Buy Corrupted Orb — ${formatNumber(CORRUPTED_ORB_PRICE)} gold</button>
+          <span class="corrupt-note">Elara's corruption has advanced since The Shattering. Each Corrupted Orb grants a cosmic God Stat, and has a ${Math.round(CORRUPTED_DESTROY_CHANCE * 100)}% chance to destroy the weapon.</span>
+        </div>` : ''}
         <div class="failure-note" style="margin-top:2px">
-          <b>Elara, the Void-Weaver:</b> &ldquo;${state.flags.bloom ? 'The threads are brighter since the Bloom. Your blade can hold more than you know.' : 'I stared into the Astral Scar so your blade would not have to. Choose an orb.'}&rdquo;
+          <b>Elara, the Void-Weaver:</b> &ldquo;${state.flags.shattering ? 'The seal is open. The Cosmos leaks into every thread I weave — and it wants a price. Give it your blade, or give it your gold.' : 'I stared into the Astral Scar so your blade would not have to. Choose an orb.'}&rdquo;
         </div>
       </div>
     </div>`;
@@ -334,9 +343,11 @@ function soulsTab(game: Game, view: WorkshopViewState): string {
   const srcName = WEAPON_CLASS_BY_ID[srcCls].name;
   const dstName = WEAPON_CLASS_BY_ID[dstCls].name;
   const maxLevels = Math.max(0, src.level - 1);
-  const pick = view.soulLevels ?? 1;
-  const allSpare = pick === 0;
-  const levels = maxLevels <= 0 ? 0 : allSpare ? maxLevels : Math.max(1, Math.min(pick, maxLevels));
+  const rawPick = view.soulLevels ?? 1;
+  // A chosen amount larger than the spare levels (for example after a transfer) acts as "all spare",
+  // so the buttons always show exactly one selected amount.
+  const allSpare = rawPick === 0 || (maxLevels > 0 && rawPick > maxLevels);
+  const levels = maxLevels <= 0 ? 0 : allSpare ? maxLevels : Math.max(1, Math.min(rawPick, maxLevels));
 
   const classBtn = (c: WeaponClass, role: 'source' | 'target'): string => {
     const cm = game.getClassMastery(c);

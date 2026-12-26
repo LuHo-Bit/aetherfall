@@ -1296,7 +1296,13 @@ export class UI {
         break;
       }
       case 'orb': {
-        const res = g.applyOrb(data.orb as 'transmutation' | 'augmentation' | 'scouring' | 'exalted');
+        const res = g.applyOrb(data.orb as 'transmutation' | 'augmentation' | 'scouring' | 'exalted' | 'corrupted');
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'buy-corrupted': {
+        const res = g.buyCorruptedOrb();
         if (res) this.view.result = res;
         this.renderWorkshop();
         break;
@@ -1397,6 +1403,10 @@ export class UI {
       case 'soul-transfer': {
         const res = g.transferSouls(this.view.soulSource ?? 'melee', this.view.soulTarget ?? 'ranged', this.view.soulLevels ?? 1);
         if (res) this.view.result = res;
+        // After a transfer, keep the level picker on a valid option ("1 level" when the old pick no longer exists).
+        const pick = this.view.soulLevels ?? 1;
+        const max = Math.max(0, g.getClassMastery(this.view.soulSource ?? 'melee').level - 1);
+        if (pick > 0 && pick > max) this.view.soulLevels = 1;
         this.renderWorkshop();
         break;
       }

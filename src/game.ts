@@ -19,6 +19,7 @@ import {
   addMasteryXp, applyOrb as applyOrbToItem,
   masteryXpForLevels, masteryTotalXp, masteryAtXp, soulTransferCost, SOUL_TRANSFER_TAX,
   REFINE_STEPS, STONE_PRICE, ORB_INFO, ORB_WALLET, UPGRADE_BONUS, sumAffix,
+  CORRUPTED_ORB_PRICE, CORRUPTED_DESTROY_CHANCE,
   type OrbResult,
 } from './systems/items';
 import { loadSave, writeSave, clearSave } from './systems/save';
@@ -3015,6 +3016,14 @@ export class Game {
           : kind === 'mossling'
             ? [['transmutation', 0.10], ['augmentation', 0.06], ['scouring', 0.04], ['exalted', 0.02], ['soulPrism', 0.045]]
             : [['transmutation', 0.08], ['augmentation', 0.05], ['scouring', 0.035], ['exalted', 0.015], ['soulPrism', 0.035]];
+    // GDD §7.3: Hardmode orbs start to drop once The Shattering breaks the seal.
+    if (this.state.flags.shattering) {
+      const bonus = kind === 'golem' ? 0.05
+        : kind === 'bloomling' || kind === 'brambleback' ? 0.03
+          : kind === 'thornspitter' || kind === 'wisp' ? 0.025
+            : kind === 'mossling' ? 0.02 : 0.018;
+      rates.push(['corrupted', bonus]);
+    }
     let acc = 0;
     for (const [orb, p] of rates) {
       acc += p;
@@ -4199,6 +4208,32 @@ export class Game {
       return { tone: 'fail', text: `No ${info.name} left. More drop from forest creatures and the Warden.` };
     }
     const target = itemId && this.ownsWeapon(itemId) ? this.weaponItem(itemId) : state.sword;
+    if (orb === 'corrupted') {
+      if (!state.flags.shattering) {
+        this.audio.sfx('orbFail');
+        return { tone: 'fail', text: 'The Corrupted Orb is dormant. Only The Shattering wakes it.' };
+      }
+      if (target.affixes.prefix?.cosmic && target.affixes.suffix?.cosmic) {
+        this.audio.sfx('orbFail');
+        return { tone: 'fail', text: 'Both affix slots already hold cosmic power. Nothing is left to corrupt.' };
+      }
+      // GDD §4.1: a Corrupted Orb has a 20% chance to destroy the weapon before it grants its God Stat.
+      if (Math.random() < CORRUPTED_DESTROY_CHANCE) {
+        state.orbs.corrupted -= 1;
+        const name = target.name;
+        const lastWeapon = this.destroyWeapon(target.id as WeaponId);
+        this.audio.sfx('upgradeFail');
+        this.afterWorkshopChange();
+        this.saveGame(false);
+        this.workshopDirty = false;
+        return {
+          tone: 'fail',
+          text: lastWeapon
+            ? `<b>The Corrupted Orb turns on you!</b> ${name} shatters into dust. It was your last weapon, so a plain +0 copy is left in your pack.`
+            : `<b>The Corrupted Orb turns on you!</b> ${name} shatters into dust and is destroyed.`,
+        };
+      }
+    }
     const res: OrbResult = applyOrbToItem(target, orb);
     if (!res.ok) {
       this.audio.sfx('orbFail');
@@ -4209,7 +4244,53 @@ export class Game {
     this.afterWorkshopChange();
     this.saveGame(false);
     this.workshopDirty = false;
-    return { tone: orb === 'exalted' ? 'gold' : 'success', text: res.message };
+    return { tone: orb === 'exalted' || orb === 'corrupted' ? 'gold' : 'success', text: res.message };
+  }
+
+  // The Corrupted Orb's 20% backlash: strips the weapon from every slot and forgets its record.
+  // Returns true when it was the player's last weapon: a plain +0 copy is left so they stay armed.
+  private destroyWeapon(id: WeaponId): boolean {
+    const state = this.state;
+    const wasEquipped = state.sword.id === id;
+    const strip = (slots: (InvStack | null)[]): void => {
+      for (let i = 0; i < slots.length; i++) if (slots[i]?.key === id) slots[i] = null;
+    };
+    strip(state.hotbar);
+    strip(state.pack);
+    for (const c of state.chests) strip(c.slots);
+    const otherId = WEAPON_IDS.find((w) => w !== id && this.ownsWeapon(w));
+    if (otherId) {
+      delete (state.weapons as Partial<Record<WeaponId, ItemInstance>>)[id];
+      syncInventoryResources(state);
+      if (wasEquipped) this.equipWeapon(otherId);
+      return false;
+    }
+    state.weapons[id] = createWeapon(id);
+    state.sword = state.weapons[id];
+    invAdd(state.hotbar, state.pack, this.bagCapacity(), id, 1, true);
+    syncInventoryResources(state);
+    this.refreshPlayerStats();
+    return true;
+  }
+
+  // Hardmode shop (GDD §8.4): after The Shattering, Elara sells Corrupted Orbs for gold.
+  buyCorruptedOrb(): WorkshopResult {
+    const state = this.state;
+    if (!state.flags.shattering) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: 'Elara only sells Corrupted Orbs after The Shattering.' };
+    }
+    if (state.resources.gold < CORRUPTED_ORB_PRICE) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `Not enough gold. A Corrupted Orb costs ${formatNumber(CORRUPTED_ORB_PRICE)} gold.` };
+    }
+    state.resources.gold -= CORRUPTED_ORB_PRICE;
+    state.orbs.corrupted += 1;
+    this.audio.sfx('buy');
+    this.afterWorkshopChange();
+    this.saveGame(false);
+    this.workshopDirty = false;
+    return { tone: 'success', text: `Bought 1 Corrupted Orb for ${formatNumber(CORRUPTED_ORB_PRICE)} gold. Apply it at the bench: cosmic power, and a 20% chance the weapon is destroyed.` };
   }
 
   // GDD 5.5: the Nameless Medium moves Mastery levels from one weapon class to another for a 25% XP toll.

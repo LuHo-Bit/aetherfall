@@ -64,6 +64,9 @@ export interface AffixDef {
   stat: StatKey;
   min: number;
   max: number;
+  // Hardmode cosmic affixes only come from a Corrupted Orb.
+  cosmic?: boolean;
+  god?: boolean;
 }
 
 export const AFFIX_DEFS: AffixDef[] = [
@@ -77,6 +80,18 @@ export const AFFIX_DEFS: AffixDef[] = [
   { id: 'prospector', name: 'of the Prospector', kind: 'suffix', stat: 'miningPct', min: 10, max: 18 },
   { id: 'aegis', name: 'of the Aegis', kind: 'suffix', stat: 'lifeFlat', min: 10, max: 22 },
   { id: 'volatile', name: 'Explosive', kind: 'suffix', stat: 'critPct', min: 5, max: 9 },
+];
+
+// GDD §7.3 Cosmic Affixes (Hardmode): overpowered affixes that only a Corrupted Orb can grant.
+// Every one is a God Stat. The Corrupted Orb has a 20% chance to destroy the weapon instead.
+export const COSMIC_AFFIX_DEFS: AffixDef[] = [
+  { id: 'voidborn', name: 'Void-Born', kind: 'prefix', stat: 'damagePct', min: 35, max: 50, cosmic: true, god: true },
+  { id: 'starfall', name: 'Starfall', kind: 'prefix', stat: 'speedPct', min: 20, max: 30, cosmic: true, god: true },
+  { id: 'eclipse', name: 'Eclipse', kind: 'prefix', stat: 'critPct', min: 22, max: 32, cosmic: true, god: true },
+  { id: 'cosmos', name: 'of the Cosmos', kind: 'suffix', stat: 'damagePct', min: 20, max: 30, cosmic: true, god: true },
+  { id: 'abyss', name: 'of the Abyss', kind: 'suffix', stat: 'lifeFlat', min: 60, max: 100, cosmic: true, god: true },
+  { id: 'comet', name: 'of the Comet', kind: 'suffix', stat: 'movePct', min: 15, max: 25, cosmic: true, god: true },
+  { id: 'ruin', name: 'of the Ruin', kind: 'suffix', stat: 'miningPct', min: 30, max: 50, cosmic: true, god: true },
 ];
 
 export const ORB_INFO: Record<OrbType, { name: string; short: string; effect: string; color: string }> = {
@@ -104,6 +119,12 @@ export const ORB_INFO: Record<OrbType, { name: string; short: string; effect: st
     effect: 'Sets the prefix to a high-tier God Stat (+25% Damage).',
     color: '#ffd36b',
   },
+  corrupted: {
+    name: 'Corrupted Orb',
+    short: 'Corrupted',
+    effect: 'Hardmode. Grants a cosmic God Stat. 20% chance to destroy the weapon.',
+    color: '#ff5cc8',
+  },
   soulPrism: {
     name: 'Prism of Souls',
     short: 'Soul Prism',
@@ -112,10 +133,14 @@ export const ORB_INFO: Record<OrbType, { name: string; short: string; effect: st
   },
 };
 
-// Orbs that rewrite weapon affixes at Elara's orb bench.
-export const ORB_ORDER: OrbType[] = ['transmutation', 'augmentation', 'scouring', 'exalted'];
+// Orbs that rewrite weapon affixes at Elara's orb bench. The Corrupted Orb only wakes after The Shattering.
+export const ORB_ORDER: OrbType[] = ['transmutation', 'augmentation', 'scouring', 'exalted', 'corrupted'];
 // Every wallet orb: the bench orbs plus the Prism of Souls (Soul Transference).
 export const ORB_WALLET: OrbType[] = [...ORB_ORDER, 'soulPrism'];
+// Elara's price for a Corrupted Orb once The Shattering has advanced her corruption.
+export const CORRUPTED_ORB_PRICE = 350;
+// GDD §4.1: the Corrupted Orb has a 20% chance to destroy the item.
+export const CORRUPTED_DESTROY_CHANCE = 0.2;
 
 export function createDefaultSword(): ItemInstance {
   return {
@@ -169,7 +194,7 @@ export function createDefaultPickaxes(): Record<PickaxeId, ItemInstance> {
 }
 
 export function createDefaultOrbs(): OrbCounts {
-  return { transmutation: 2, augmentation: 2, scouring: 1, exalted: 1, soulPrism: 0 };
+  return { transmutation: 2, augmentation: 2, scouring: 1, exalted: 1, corrupted: 0, soulPrism: 0 };
 }
 
 // Starting carried items. They are placed into real inventory slots by createDefaultSave and by
@@ -502,12 +527,30 @@ export function applyOrb(item: ItemInstance, orb: OrbType): OrbResult {
           : 'A God Stat brands the blade: God-Touched (+25% Damage).',
       };
     }
+    case 'corrupted': {
+      const prefix = item.affixes.prefix;
+      const suffix = item.affixes.suffix;
+      if (prefix?.cosmic && suffix?.cosmic) {
+        return { ok: false, message: 'Both affix slots already hold cosmic power. Nothing is left to corrupt.' };
+      }
+      // The first free-or-mortal slot takes the cosmic God Stat; a cosmic slot is never overwritten.
+      const slot: 'prefix' | 'suffix' = !prefix?.cosmic ? 'prefix' : 'suffix';
+      const pool = COSMIC_AFFIX_DEFS.filter((d) => d.kind === slot);
+      const def = pool[Math.floor(Math.random() * pool.length)];
+      const before = item.affixes[slot]?.name;
+      item.affixes[slot] = { id: def.id, name: def.name, kind: slot, stat: def.stat, value: rollValue(def.min, def.max), god: true, cosmic: true };
+      const affix = item.affixes[slot]!;
+      return {
+        ok: true,
+        message: `${before ? `The ${before} ${slot} is twisted into` : 'A cosmic God Stat brands the'} <b>${affix.name}</b> (${describeAffix(affix)}). The weapon survived corruption.`,
+      };
+    }
     case 'soulPrism':
       return { ok: false, message: 'The Prism of Souls is fuel for Soul Transference at the Nameless Medium, not for attuning.' };
   }
 }
 
-const ZERO_ORBS: OrbCounts = { transmutation: 0, augmentation: 0, scouring: 0, exalted: 0, soulPrism: 0 };
+const ZERO_ORBS: OrbCounts = { transmutation: 0, augmentation: 0, scouring: 0, exalted: 0, corrupted: 0, soulPrism: 0 };
 const AFFIX_STATS: StatKey[] = ['damagePct', 'speedPct', 'critPct', 'movePct', 'lifeFlat', 'miningPct'];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -549,6 +592,7 @@ function cleanAffix(raw: unknown, kind: 'prefix' | 'suffix'): Affix | null {
     value: cleanInt(raw.value, 0, 0, 200),
   };
   if (raw.god === true) affix.god = true;
+  if (raw.cosmic === true) affix.cosmic = true;
   return affix;
 }
 

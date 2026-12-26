@@ -245,6 +245,8 @@ export interface Affix {
   stat: StatKey;
   value: number;
   god?: boolean;
+  // Hardmode cosmic affix from a Corrupted Orb (GDD §7.3).
+  cosmic?: boolean;
 }
 
 export type WeaponClass = 'melee' | 'ranged' | 'magic' | 'summoner' | 'rogue' | 'tinkerer';
@@ -276,7 +278,7 @@ export interface ItemInstance {
   };
 }
 
-export type OrbType = 'transmutation' | 'augmentation' | 'scouring' | 'exalted' | 'soulPrism';
+export type OrbType = 'transmutation' | 'augmentation' | 'scouring' | 'exalted' | 'corrupted' | 'soulPrism';
 
 // Forge relics: permanent gear crafted from the new ores (see systems/relics.ts).
 export type RelicId = 'cinderBand' | 'rimeglassCharm' | 'sporewardCrown' | 'voidpulseLens' | 'starforgedSignet' | 'abyssalLodestone' | 'emberheart' | 'prismaticCrown' | 'shatterheart';
