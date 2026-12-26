@@ -28,6 +28,9 @@ export class Input {
     if (this.bound) return;
     this.bound = true;
     window.addEventListener('keydown', (e) => {
+      // Typing in a text field (chat, seed input, cheat menu) must not move the player or fire hotkeys.
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
       const code = e.code;
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(code)) e.preventDefault();
       if (!this.keys.has(code)) this.pressed.add(code);

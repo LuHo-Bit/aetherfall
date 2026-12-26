@@ -56,6 +56,7 @@
 
         <div class="hud-top-right">
           <div class="icon-buttons">
+            <button class="icon-btn hidden" id="btn-cheat" type="button" title="Cheat menu" aria-label="Open cheat menu"></button>
             <button class="icon-btn" id="btn-map" type="button" title="World Map (N)" aria-label="Open World Map"></button>
             <button class="icon-btn" id="btn-help" type="button" title="Help &amp; controls" aria-label="Help and controls"></button>
             <button class="icon-btn" id="btn-sound" type="button" title="Toggle sound" aria-label="Toggle sound"></button>
@@ -141,7 +142,13 @@
             <span class="key">B</span><span class="label">Forge</span>
             <span class="key">I</span><span class="label">Inventory</span>
             <span class="key">N</span><span class="label">Map</span>
+            <span class="key">Enter</span><span class="label">Chat</span>
           </div>
+        </div>
+
+        <div id="chat" class="chat hidden" aria-label="Chat">
+          <div id="chat-log" class="chat-log" aria-live="polite"></div>
+          <input id="chat-input" class="chat-input" type="text" maxlength="120" placeholder="Type a message and press Enter…" autocomplete="off" spellcheck="false" aria-label="Chat message" />
         </div>
 
         <div id="tile-tip" class="tile-tip hidden"></div>
@@ -210,6 +217,7 @@
       <div id="map" class="overlay hidden"></div>
       <div id="pause" class="overlay hidden"></div>
       <div id="help" class="overlay hidden"></div>
+      <div id="cheat" class="overlay hidden"></div>
       <div id="victory" class="overlay hidden"></div>
 
       <div id="death-screen">

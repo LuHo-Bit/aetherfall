@@ -10,6 +10,7 @@ import {
 } from '../systems/items';
 import type { ConsumableKey, HomeRecipeId } from '../systems/provisions';
 import { OUTER_RELICS, equippedRelics, hasRelic } from '../systems/relics';
+import { renderCheatHTML, type CheatKey, type CheatQuick, type CheatSel } from './cheat';
 import { DEEPSTONE_VAULT_CHEST } from '../world/world';
 import { randomSeed } from '../world/mapgen';
 import { ICONS } from './icons';
@@ -25,6 +26,10 @@ import { invKeyDef, isPickaxeKey } from '../systems/storage';
 import { isWeaponId } from '../systems/weapons';
 import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, isPickaxeId } from '../systems/tools';
 import type { SlotKind } from '../systems/inventory';
+
+function escapeHTML(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 
 export interface VictoryData {
   boss: 'warden' | 'king' | 'engine';
@@ -155,6 +160,13 @@ export class UI {
   private storageEl!: HTMLElement;
   private mapEl!: HTMLElement;
   private pauseEl!: HTMLElement;
+  private cheatEl!: HTMLElement;
+  private chatEl!: HTMLElement;
+  private chatLogEl!: HTMLElement;
+  private chatInputEl!: HTMLInputElement;
+  private chatOpen = false;
+  private chatLog: { who: 'you' | 'system'; text: string }[] = [];
+  private cheatSel: CheatSel = { mob: 'mossling', variant: '', item: 'wood', qty: 10, tp: 'sanctuary' };
   private helpEl!: HTMLElement;
   private victoryEl!: HTMLElement;
   private deathEl!: HTMLElement;
@@ -195,7 +207,8 @@ export class UI {
   constructor(game: Game) {
     this.game = game;
     for (const id of [
-      'title-screen', 'hud', 'workshop', 'storage', 'map', 'pause', 'help', 'victory', 'death-screen', 'fade',
+      'title-screen', 'hud', 'workshop', 'storage', 'map', 'pause', 'help', 'cheat', 'victory', 'death-screen', 'fade',
+      'chat', 'chat-log', 'chat-input', 'btn-cheat',
       'hotbar', 'item-tooltip', 'minimap', 'sigil', 'btn-map', 'btn-help', 'btn-sound', 'btn-menu', 'minimap-zoom',
       'btn-new', 'btn-new-label', 'btn-new-ico', 'btn-continue', 'title-save-meta',
       'seed-input', 'btn-seed-random',
@@ -216,6 +229,10 @@ export class UI {
     this.mapEl = this.els['map'];
     this.pauseEl = this.els['pause'];
     this.helpEl = this.els['help'];
+    this.cheatEl = this.els['cheat'];
+    this.chatEl = this.els['chat'];
+    this.chatLogEl = this.els['chat-log'];
+    this.chatInputEl = this.els['chat-input'] as HTMLInputElement;
     this.victoryEl = this.els['victory'];
     this.deathEl = this.els['death-screen'];
     this.fadeEl = this.els['fade'];
@@ -230,6 +247,7 @@ export class UI {
     this.els['btn-help'].innerHTML = ICONS.help;
     this.els['btn-sound'].innerHTML = ICONS.soundOn;
     this.els['btn-menu'].innerHTML = ICONS.menu;
+    this.els['btn-cheat'].innerHTML = ICONS.gear;
     this.els['btn-new-ico'].innerHTML = ICONS.arrow;
 
     this.bindEvents();
@@ -278,6 +296,36 @@ export class UI {
     this.els['btn-help'].addEventListener('click', () => { g.openHelp(); });
     this.els['btn-sound'].addEventListener('click', () => { g.toggleSound(); });
     this.els['btn-menu'].addEventListener('click', () => { g.openPause(); });
+    this.els['btn-cheat'].addEventListener('click', () => { g.openCheat(); });
+    this.chatInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        const text = this.chatInputEl.value.trim();
+        this.chatInputEl.value = '';
+        this.closeChat();
+        if (text) g.submitChat(text);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeChat();
+      }
+    });
+    this.cheatEl.addEventListener('click', (e) => {
+      const btn = (e.target as Element).closest('[data-action]') as HTMLElement | null;
+      if (!btn || (btn as HTMLButtonElement).disabled) return;
+      this.onCheatAction(btn.dataset.action ?? '', btn.dataset);
+    });
+    this.cheatEl.addEventListener('change', (e) => {
+      const el = e.target as HTMLSelectElement;
+      const sel = el.dataset?.cheatSel;
+      if (!sel) return;
+      if (sel === 'mob') this.cheatSel.mob = el.value;
+      else if (sel === 'variant') this.cheatSel.variant = el.value;
+      else if (sel === 'item') this.cheatSel.item = el.value;
+      else if (sel === 'qty') this.cheatSel.qty = Number(el.value) || 1;
+      else if (sel === 'tp') this.cheatSel.tp = el.value;
+    });
     this.els['quest-btn'].addEventListener('click', () => { g.questAction(this.questTab); });
 
     this.hotbarEl.addEventListener('click', (e) => {
@@ -358,6 +406,73 @@ export class UI {
     }, { passive: true });
   }
 
+  // ---------- Chat ----------
+
+  get isChatOpen(): boolean { return this.chatOpen; }
+
+  openChat(): void {
+    if (this.game.mode !== 'playing' || this.chatOpen) return;
+    this.chatOpen = true;
+    this.chatEl.classList.remove('hidden');
+    this.renderChat();
+    this.chatInputEl.value = '';
+    this.chatInputEl.focus();
+  }
+
+  closeChat(): void {
+    if (!this.chatOpen) return;
+    this.chatOpen = false;
+    this.chatEl.classList.add('hidden');
+    this.chatInputEl.blur();
+  }
+
+  // Adds a line to the local chat log. Chat is local to this browser; it never leaves the page.
+  chatPush(who: 'you' | 'system', text: string): void {
+    this.chatLog.push({ who, text });
+    if (this.chatLog.length > 60) this.chatLog.shift();
+    this.renderChat();
+  }
+
+  private renderChat(): void {
+    this.chatLogEl.innerHTML = this.chatLog.map((m) =>
+      `<div class="chat-msg ${m.who}"><b>${m.who === 'you' ? 'You' : 'System'}</b> ${escapeHTML(m.text)}</div>`).join('');
+    this.chatLogEl.scrollTop = this.chatLogEl.scrollHeight;
+  }
+
+  // ---------- Cheat menu ----------
+
+  openCheat(): void {
+    this.cheatEl.innerHTML = renderCheatHTML(this.game, this.cheatSel);
+    this.cheatEl.classList.remove('hidden');
+  }
+
+  closeCheat(): void {
+    this.cheatEl.classList.add('hidden');
+    this.cheatEl.innerHTML = '';
+  }
+
+  private onCheatAction(action: string, data: DOMStringMap): void {
+    const g = this.game;
+    if (action === 'close-cheat') { g.closeCheat(); return; }
+    let msg = '';
+    if (action === 'cheat-toggle') {
+      msg = g.cheatToggle(data.cheat as CheatKey);
+    } else if (action === 'cheat-spawn-mob') {
+      msg = g.cheatSpawnMob(this.cheatSel.mob, this.cheatSel.variant);
+    } else if (action === 'cheat-spawn-item') {
+      msg = g.cheatSpawnItem(this.cheatSel.item, this.cheatSel.qty);
+    } else if (action === 'cheat-teleport') {
+      msg = g.cheatTeleport(this.cheatSel.tp);
+    } else if (action === 'cheat-quick') {
+      msg = g.cheatQuick(data.quick as CheatQuick);
+    } else {
+      return;
+    }
+    this.cheatEl.innerHTML = renderCheatHTML(g, this.cheatSel);
+    const status = this.cheatEl.querySelector<HTMLElement>('#cheat-status');
+    if (status) status.textContent = msg;
+  }
+
   // ---------- Title ----------
 
   getSeedInputValue(): string {
@@ -385,6 +500,9 @@ export class UI {
     this.mapCanvasEl = null;
     this.pauseEl.classList.add('hidden');
     this.helpEl.classList.add('hidden');
+    this.cheatEl.classList.add('hidden');
+    this.chatEl.classList.add('hidden');
+    this.chatOpen = false;
     this.victoryEl.classList.add('hidden');
     this.deathEl.classList.remove('show');
     this.hotbarEl.innerHTML = '';
@@ -429,6 +547,9 @@ export class UI {
     this.mapCanvasEl = null;
     this.pauseEl.classList.add('hidden');
     this.helpEl.classList.add('hidden');
+    this.cheatEl.classList.add('hidden');
+    this.chatEl.classList.add('hidden');
+    this.chatOpen = false;
     this.victoryEl.classList.add('hidden');
     this.deathEl.classList.remove('show');
     this.tooltipEl.classList.remove('show');
@@ -441,6 +562,8 @@ export class UI {
     const g = this.game;
     const state = g.state;
     const p = g.player;
+    // The cheat menu button appears once Sturfmode is unlocked.
+    this.els['btn-cheat'].classList.toggle('hidden', !g.cheats.unlocked);
 
     // Vitals
     const hpPct = clamp(p.hp / p.maxHp, 0, 1) * 100;

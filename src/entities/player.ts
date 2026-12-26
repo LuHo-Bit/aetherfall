@@ -80,6 +80,9 @@ export class Player {
   // Multiplier on incoming damage (Blood Oath keystone raises it). Set by the Game on stat refresh.
   damageTakenMult = 1;
   dead = false;
+  // Cheat toggles (Sturfmode): god mode ignores damage; fly mode replaces gravity with direct vertical control.
+  godMode = false;
+  flyMode = false;
 
   // Timers
   invuln = 0;
@@ -822,6 +825,7 @@ export class Player {
   // Returns 'dodged' for dash i-frames, 'ignored' for other invulnerability, 'absorbed' when a shield takes the hit, 'hit', or 'dead'.
   takeDamage(amount: number, sourceX: number): 'hit' | 'dodged' | 'ignored' | 'absorbed' | 'dead' {
     if (this.dead) return 'ignored';
+    if (this.godMode) return 'ignored';
     if (this.dashIFrames > 0) return 'dodged';
     if (this.invuln > 0) return 'ignored';
     if (amount <= 0) return 'ignored';
@@ -976,7 +980,7 @@ export class Player {
     if (jumpPressed) this.jumpBuffer = 0.12;
     else this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
 
-    if (canControl && this.jumpBuffer > 0 && this.dashTimer <= 0) {
+    if (canControl && this.jumpBuffer > 0 && this.dashTimer <= 0 && !this.flyMode) {
       if (onRope) {
         // On a rope Space hops off it. W and the up arrow climb instead of jumping.
         this.jumpBuffer = 0;
@@ -1060,7 +1064,18 @@ export class Player {
     // water pushes it back to the surface, and it bobs there. Hold S to dive, hold jump to swim up.
     // Magma is thick: heavy drag and a slow sink, with only a weak stroke from holding jump.
     if (this.dashTimer <= 0) {
-      if (onRope) {
+      if (this.flyMode) {
+        // Cheat flight: Space or W rises, S sinks, no gravity. The body still collides with tiles.
+        const up = canControl && input.anyDown('Space', 'KeyW', 'ArrowUp');
+        const down = canControl && input.anyDown('KeyS', 'ArrowDown');
+        const flySpeed = 11;
+        this.vy = moveToward(this.vy, ((up ? 1 : 0) - (down ? 1 : 0)) * flySpeed, 95 * dt);
+        this.grounded = false;
+        this.onPlatform = false;
+        this.jumpsUsed = 0;
+        this.jumpCutArmed = false;
+        this.jumpBuffer = 0;
+      } else if (onRope) {
         // The rope holds the body: gravity is off. W climbs up, S slides down, no key hangs still.
         const climbUp = canControl && input.anyDown('KeyW', 'ArrowUp');
         if (climbUp) this.vy = moveToward(this.vy, ROPE_CLIMB_UP, 90 * dt);

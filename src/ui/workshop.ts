@@ -166,7 +166,8 @@ function refineTab(game: Game, view: WorkshopViewState): string {
   const maxed = lvl >= 9;
   const step: RefineStep | null = maxed ? null : REFINE_STEPS[lvl];
   const res = state.resources;
-  const canAfford = !!step && res.stones >= step.stones && res.gold >= step.gold;
+  const free = game.cheats.freeCraft;
+  const canAfford = !!step && (free || (res.stones >= step.stones && res.gold >= step.gold));
   const ratePct = step ? Math.round(step.rate * 100) : 100;
   const risky = !!step && step.rate < 1;
   const failureText = step && step.rate < 1
@@ -430,13 +431,14 @@ function tableTab(game: Game, view: WorkshopViewState): string {
   const state = game.state;
   const res = state.resources;
   const activeCls = game.weaponClass();
+  const free = game.cheats.freeCraft;
   const selCls: WeaponClass = view.skillClass ?? activeCls;
   const classCards = WEAPON_CLASSES.map((c) => {
     const defs = WEAPON_IDS.map((id) => WEAPON_DEFS[id]).filter((d) => d.class === c.id);
     const cards = defs.map((def) => {
       const equipped = state.sword.id === def.id;
       const forged = game.ownsWeapon(def.id);
-      const canAfford = res.gold >= def.gold && def.recipe.every(([k, n]) => res[k] >= n);
+      const canAfford = free || (res.gold >= def.gold && def.recipe.every(([k, n]) => res[k] >= n));
       const chips = def.recipe.map(([k, n]) => {
         const idef = ITEM_DEFS[k];
         const have = res[k] ?? 0;
@@ -468,7 +470,7 @@ function tableTab(game: Game, view: WorkshopViewState): string {
   const pickaxeCards = PICKAXE_IDS.map((id) => {
     const def = PICKAXE_DEFS[id];
     const owned = game.ownsPickaxe(id);
-    const canAfford = res.gold >= def.gold && def.recipe.every(([k, n]) => res[k] >= n);
+    const canAfford = free || (res.gold >= def.gold && def.recipe.every(([k, n]) => res[k] >= n));
     const chips = def.recipe.map(([k, n]) => {
       const idef = ITEM_DEFS[k];
       const have = res[k] ?? 0;
@@ -560,10 +562,11 @@ function craftTab(game: Game, view: WorkshopViewState): string {
   const state = game.state;
   const res = state.resources;
   const flags = state.flags;
+  const free = game.cheats.freeCraft;
   const haveGears = res.gears >= RECIPE.gears;
   const haveWood = res.wood >= RECIPE.wood;
   const haveStar = res.fallenStars >= RECIPE.fallenStars;
-  const canForge = haveGears && haveWood && haveStar && res.awakening < 1 && !flags.wardenDefeated;
+  const canForge = (free || (haveGears && haveWood && haveStar)) && res.awakening < 1 && !flags.wardenDefeated;
   const mastery = game.weaponMastery();
   const need = masteryXpForLevel(mastery.level);
   const xpPct = Math.min(100, (mastery.xp / need) * 100);
@@ -578,10 +581,10 @@ function craftTab(game: Game, view: WorkshopViewState): string {
   const forgeDisabled = flags.wardenDefeated || res.awakening > 0 || !canForge;
 
   // Engine Sigil: the endgame summon for The World Engine, open once the Desert King has fallen.
-  const engineItemsOk = res.ignisOre >= ENGINE_RECIPE.ignisOre
+  const engineItemsOk = free || (res.ignisOre >= ENGINE_RECIPE.ignisOre
     && res.abyssalOre >= ENGINE_RECIPE.abyssalOre
     && res.prismShards >= ENGINE_RECIPE.prismShards
-    && res.gold >= ENGINE_RECIPE.gold;
+    && res.gold >= ENGINE_RECIPE.gold);
   const engineCanForge = flags.desertKingDefeated && !flags.worldEngineDefeated
     && res.engineSigil < 1 && engineItemsOk;
   const engineLabel = !flags.desertKingDefeated
@@ -619,7 +622,7 @@ function craftTab(game: Game, view: WorkshopViewState): string {
     const owned = hasRelic(state.relics, relic.id);
     const lackGold = res.gold < relic.gold;
     const lackItems = relic.cost.some(([k, n]) => res[k] < n);
-    const disabled = owned || lackGold || lackItems;
+    const disabled = owned || (!free && (lackGold || lackItems));
     const goldChip = `<span class="ing ${lackGold ? 'lack' : 'ok'}">${ICONS.gold}<span>Gold <small>${formatNumber(res.gold)}/${formatNumber(relic.gold)}</small></span></span>`;
     const chips = relic.cost.map(([key, need]) => {
       const def = ITEM_DEFS[key];
@@ -667,9 +670,9 @@ function craftTab(game: Game, view: WorkshopViewState): string {
           <div class="box-title">${ICONS.plank} Field Supplies</div>
           <div class="box-sub">Turn spare wood into wooden platforms and campfires, and vines into rope. Place with right-click; campfires heal you when you stand nearby and let you rest with <b>E</b>. Hang a rope on a block face, then hold <b>W</b> to climb and <b>S</b> to slide down.</div>
           <div class="quick-craft-row">
-            <button class="btn btn-ghost btn-small" type="button" data-action="craft-planks" ${res.wood >= 4 ? '' : 'disabled'}>${ICONS.plank} Planks +8 <span style="color:var(--muted)">· 4 wood</span></button>
-            <button class="btn btn-ghost btn-small" type="button" data-action="craft-campfire" ${res.wood >= 3 ? '' : 'disabled'}>${ICONS.campfire} Campfire +1 <span style="color:var(--muted)">· 3 wood</span></button>
-            <button class="btn btn-ghost btn-small" type="button" data-action="craft-ropes" ${res.vines >= 1 ? '' : 'disabled'}>${ICONS.rope} Rope +1 <span style="color:var(--muted)">· 1 vine</span></button>
+            <button class="btn btn-ghost btn-small" type="button" data-action="craft-planks" ${free || res.wood >= 4 ? '' : 'disabled'}>${ICONS.plank} Planks +8 <span style="color:var(--muted)">· 4 wood</span></button>
+            <button class="btn btn-ghost btn-small" type="button" data-action="craft-campfire" ${free || res.wood >= 3 ? '' : 'disabled'}>${ICONS.campfire} Campfire +1 <span style="color:var(--muted)">· 3 wood</span></button>
+            <button class="btn btn-ghost btn-small" type="button" data-action="craft-ropes" ${free || res.vines >= 1 ? '' : 'disabled'}>${ICONS.rope} Rope +1 <span style="color:var(--muted)">· 1 vine</span></button>
           </div>
           <div class="sub-action" style="margin-top:10px;text-align:left">You carry ${res.planks} planks, ${res.campfires} campfire${res.campfires === 1 ? '' : 's'}, ${res.ropes} rope and ${res.vines} vine${res.vines === 1 ? '' : 's'}.</div>
         </div>
@@ -740,7 +743,8 @@ function provisionsTab(game: Game, view: WorkshopViewState): string {
   const packLabel = `${used}/${cap} slots${overflow > 0 ? ` (+${overflow} over)` : ''}`;
 
   const recipeCard = (recipe: ProvisionRecipe): string => {
-    const lacking = recipe.cost.some(([k, n]) => res[k] < n);
+    const free = game.cheats.freeCraft;
+    const lacking = !free && recipe.cost.some(([k, n]) => res[k] < n);
     const costChips = recipe.cost.map(([key, need]) => {
       const def = ITEM_DEFS[key];
       const ok = res[key] >= need;
@@ -773,7 +777,7 @@ function provisionsTab(game: Game, view: WorkshopViewState): string {
     }
     const lackGold = res.gold < recipe.gold;
     const lackItems = recipe.cost.some(([k, n]) => res[k] < n);
-    const disabled = owned || !!blocked || lackGold || lackItems;
+    const disabled = owned || !!blocked || (!game.cheats.freeCraft && (lackGold || lackItems));
     const goldChip = recipe.gold > 0
       ? `<span class="ing ${lackGold ? 'lack' : 'ok'}">${ICONS.gold}<span>Gold <small>${formatNumber(res.gold)}/${formatNumber(recipe.gold)}</small></span></span>`
       : '';

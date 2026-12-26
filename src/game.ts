@@ -6,7 +6,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H, PLAYER_MAX_Y,
   SPAWN_X, SPAWN_Y, RECIPE, ENGINE_RECIPE,
-  HOTBAR_SIZE, POT_X, ALEMBIC_X, MEDIUM_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW,
+  HOTBAR_SIZE, POT_X, ALEMBIC_X, MEDIUM_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW, ZENITH_ROWS, SOLID_TILES,
   DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
   type SaveData, type InvKey, type InvStack, type OrbCounts, type ItemKey, type ChestSave, type RelicId,
@@ -55,7 +55,7 @@ import type { StorageNote } from './ui/storage';
 import type { SwordStats, PickaxeStats, OrbType, WeaponId, WeaponClass, ClassMastery, PickaxeId, RefineTarget, ItemInstance } from './core/types';
 import {
   ITEM_DEFS, ITEM_ORDER, STACK_MAX, CHEST_SLOTS, createChestSlots, findChest, chestAdd, chestTotals, chestUsed,
-  bagCapacity as computeBagCapacity, invKeyName, isPickaxeKey, stackMaxFor,
+  bagCapacity as computeBagCapacity, invKeyName, isInvKey, isPickaxeKey, stackMaxFor,
 } from './systems/storage';
 import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, isPickaxeId, pickaxeForHardness } from './systems/tools';
 import {
@@ -66,13 +66,14 @@ import {
 import {
   PROVISION_BY_ID, HOME_BY_ID, CONSUMABLE_META, type ConsumableKey, type HomeRecipeId,
 } from './systems/provisions';
-import { ACCESSORY_SLOTS, RELIC_BY_ID, equippedRelics, hasRelic, isRelicKey, OUTER_RELICS } from './systems/relics';
+import { ACCESSORY_SLOTS, RELICS, RELIC_BY_ID, equippedRelics, hasRelic, isRelicKey, OUTER_RELICS } from './systems/relics';
+import { CHEAT_UNLOCK_LINE, type CheatKey, type CheatQuick, type CheatState } from './ui/cheat';
 import {
   WEAPON_DEFS, WEAPON_IDS, SKILL_TREES, WEAPON_CLASS_BY_ID, weaponDef, weaponClassOf, isWeaponId,
   allocateSkillNode, rankOf, isNodeUnlocked, trimSkillRanks, createDefaultClassMastery, createDefaultClassMasteries,
 } from './systems/weapons';
 
-export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition' | 'inventory' | 'chest' | 'map';
+export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition' | 'inventory' | 'chest' | 'map' | 'cheat';
 type Zone = 'sanctuary' | 'wilds';
 
 interface PromptInfo { key?: string; text: string; locked?: boolean; }
@@ -132,6 +133,8 @@ export class Game {
   // State
   state: SaveData = createDefaultSave();
   mode: GameMode = 'title';
+  // Cheat menu state (Sturfmode). Only `unlocked` is persisted, in localStorage.
+  cheats: CheatState = { unlocked: false, god: false, fly: false, freeCraft: false, oneHit: false, alwaysRefine: false };
   loadedSave: SaveData | null = null;
   hasSave = false;
   hasStarted = false;
@@ -244,6 +247,7 @@ export class Game {
     const loaded = loadSave();
     this.loadedSave = loaded;
     this.hasSave = !!loaded;
+    try { this.cheats.unlocked = localStorage.getItem('aetherfall-cheat-unlocked') === '1'; } catch { /* storage can be blocked */ }
 
     // Lights (fixed, stylised diorama lighting)
     this.scene.add(new THREE.AmbientLight('#8fa9c9', 0.42));
@@ -805,10 +809,14 @@ export class Game {
         }
         break;
       case 'playing':
+        if (inp.wasPressed('Enter') || inp.wasPressed('NumpadEnter')) { this.ui.openChat(); break; }
         if (inp.wasPressed('Escape')) { this.openPause(); break; }
         if (inp.wasPressed('KeyI') || inp.wasPressed('Tab')) { this.openInventory(); break; }
         if (inp.wasPressed('KeyN')) { this.openMap(); break; }
         if (inp.wasPressed('KeyM')) { this.toggleSound(); break; }
+        break;
+      case 'cheat':
+        if (inp.wasPressed('Escape')) this.closeCheat();
         break;
       case 'workshop':
         if (inp.wasPressed('Escape')) this.closeWorkshop();
@@ -1258,7 +1266,8 @@ export class Game {
   // Atomically spends materials and adds crafted items. Nothing changes when the cost is short or
   // the result will not fit in the pack/hotbar.
   private inventoryTx(spend: [ItemKey, number][], gains: [InvKey, number][] = []): boolean {
-    const result = invTransaction(this.state.hotbar, this.state.pack, this.bagCapacity(), spend, gains);
+    // No Crafting Cost cheat: the ingredients are never taken, but the result still needs room.
+    const result = invTransaction(this.state.hotbar, this.state.pack, this.bagCapacity(), this.cheats.freeCraft ? [] : spend, gains);
     if (!result) return false;
     this.state.hotbar = result.hotbar;
     this.state.pack = result.pack;
@@ -1297,7 +1306,9 @@ export class Game {
 
   // Stats of the equipped weapon, including its class mastery and allocated skill nodes.
   weaponStats(): SwordStats {
-    return computeSwordStats(this.state.sword, this.weaponMastery(), equippedRelics(this.state.accessories));
+    const st = computeSwordStats(this.state.sword, this.weaponMastery(), equippedRelics(this.state.accessories));
+    if (this.cheats.oneHit) st.damage *= 50;
+    return st;
   }
 
   // The saved refinement record for one weapon type (rebuilt fresh if a save is missing it).
@@ -1750,7 +1761,7 @@ export class Game {
 
   get overlayOpen(): boolean {
     return this.mode === 'workshop' || this.mode === 'paused' || this.mode === 'help' || this.mode === 'victory'
-      || this.mode === 'inventory' || this.mode === 'chest' || this.mode === 'map';
+      || this.mode === 'inventory' || this.mode === 'chest' || this.mode === 'map' || this.mode === 'cheat';
   }
 
   getPrompt(): PromptInfo | null {
@@ -3513,6 +3524,7 @@ export class Game {
 
   openPause(): void {
     if (this.mode !== 'playing' || this.pendingVictory) return;
+    this.ui.closeChat();
     this.mode = 'paused';
     this.audio.unlock();
     this.audio.sfx('open');
@@ -3530,6 +3542,7 @@ export class Game {
 
   openHelp(): void {
     if (this.mode !== 'playing' && this.mode !== 'paused') return;
+    this.ui.closeChat();
     this.helpReturnMode = this.mode;
     this.mode = 'help';
     this.audio.sfx('open');
@@ -3548,6 +3561,222 @@ export class Game {
       this.mode = 'playing';
     }
     this.input.reset();
+  }
+
+  // ---------- Chat & cheats (Sturfmode) ----------
+
+  submitChat(raw: string): void {
+    const text = raw.trim();
+    if (!text) return;
+    this.ui.chatPush('you', text);
+    if (text.toLowerCase() === 'sturfmode') {
+      if (this.cheats.unlocked) this.openCheat();
+      else this.unlockCheats();
+    }
+  }
+
+  unlockCheats(): void {
+    this.cheats.unlocked = true;
+    try { localStorage.setItem('aetherfall-cheat-unlocked', '1'); } catch { /* storage can be blocked */ }
+    this.ui.chatPush('system', CHEAT_UNLOCK_LINE);
+    this.ui.toast('Sturfmode accepted — cheat menu unlocked.', 'good', 2600);
+    this.openCheat();
+  }
+
+  openCheat(): void {
+    if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
+    this.ui.closeChat();
+    this.mode = 'cheat';
+    this.audio.unlock();
+    this.audio.sfx('open');
+    this.ui.openCheat();
+    this.input.reset();
+  }
+
+  closeCheat(): void {
+    if (this.mode !== 'cheat') return;
+    this.mode = 'playing';
+    this.ui.closeCheat();
+    this.audio.sfx('close');
+    this.input.reset();
+  }
+
+  // Applies the cheat toggle side effects to the player.
+  private applyCheats(): void {
+    this.player.godMode = this.cheats.god;
+    this.player.flyMode = this.cheats.fly;
+    this.refreshPlayerStats();
+  }
+
+  cheatToggle(key: CheatKey): string {
+    this.cheats[key] = !this.cheats[key];
+    this.applyCheats();
+    const names: Record<CheatKey, string> = {
+      god: 'God Mode', fly: 'Flight', freeCraft: 'No Crafting Cost', oneHit: 'One-Hit Kill', alwaysRefine: 'Refine Never Fails',
+    };
+    return `${names[key]}: ${this.cheats[key] ? 'ON' : 'OFF'}${key === 'fly' && this.cheats.fly ? '. Close the menu, then use Space/W and S to fly.' : '.'}`;
+  }
+
+  cheatSpawnMob(kind: string, variant: string): string {
+    const allowed: EnemyKind[] = [...WILD_KINDS, 'drone', 'golem'];
+    if (!allowed.includes(kind as EnemyKind)) return 'Unknown creature.';
+    const v = (['desert', 'snow', 'mire', 'astral'] as string[]).includes(variant) ? variant as EnemyVariantId : null;
+    const p = this.player;
+    const x = clamp(p.x + (p.facing >= 0 ? 3.2 : -3.2), 2, WORLD_W - 2);
+    this.spawnEnemy(kind as EnemyKind, x, p.y + 0.6, v);
+    this.audio.sfx('open');
+    return `Spawned a ${kind}${v ? ` (${v} look)` : ''} near you.`;
+  }
+
+  cheatSpawnItem(key: string, count: number): string {
+    if (!isInvKey(key)) return 'Unknown item.';
+    const n = Math.max(1, Math.min(999, Math.round(Number(count) || 1)));
+    const added = invAdd(this.state.hotbar, this.state.pack, this.bagCapacity(), key, n, true);
+    syncInventoryResources(this.state);
+    this.refreshPlayerStats();
+    this.saveGame(false);
+    if (added <= 0) return 'No room for that item.';
+    return `Gave ${added} × ${invKeyName(key)}.`;
+  }
+
+  cheatQuick(action: CheatQuick): string {
+    const state = this.state;
+    const res = state.resources;
+    const cap = this.bagCapacity();
+    let msg = '';
+    if (action === 'heal') {
+      this.player.hp = this.player.maxHp;
+      msg = 'Healed to full.';
+    } else if (action === 'gold') {
+      res.gold += 1000;
+      msg = '+1,000 gold.';
+    } else if (action === 'stones') {
+      res.stones += 100;
+      msg = '+100 Refinement Stones.';
+    } else if (action === 'orbs') {
+      for (const orb of ORB_WALLET) state.orbs[orb] += 10;
+      msg = '+10 of every orb.';
+    } else if (action === 'prisms') {
+      state.orbs.soulPrism += 10;
+      msg = '+10 Prisms of Souls.';
+    } else if (action === 'relics') {
+      let n = 0;
+      for (const relic of RELICS) {
+        if (!hasRelic(state.relics, relic.id)) state.relics.push(relic.id);
+        const carried = state.accessories.some((s) => s?.key === relic.id)
+          || state.hotbar.some((s) => s?.key === relic.id) || state.pack.some((s) => s?.key === relic.id)
+          || state.chests.some((c) => c.slots.some((s) => s?.key === relic.id));
+        if (carried) continue;
+        const free = state.accessories.indexOf(null);
+        if (free >= 0) state.accessories[free] = { key: relic.id, count: 1 };
+        else invAdd(state.hotbar, state.pack, cap, relic.id, 1, true);
+        n++;
+      }
+      syncInventoryResources(state);
+      msg = n > 0 ? `All relics forged; ${n} new relic item${n === 1 ? '' : 's'} added (worn ones are active).` : 'You already own every relic.';
+    } else if (action === 'gear') {
+      let n = 0;
+      for (const id of WEAPON_IDS) {
+        if (this.ownsWeapon(id)) continue;
+        state.weapons[id] = createWeapon(id);
+        invAdd(state.hotbar, state.pack, cap, id, 1, true);
+        n++;
+      }
+      for (const id of PICKAXE_IDS) {
+        if (this.ownsPickaxe(id)) continue;
+        state.pickaxes[id] = createDefaultPickaxe(id);
+        invAdd(state.hotbar, state.pack, cap, id, 1, true);
+        n++;
+      }
+      syncInventoryResources(state);
+      msg = n > 0 ? `Added ${n} weapon/pickaxe item${n === 1 ? '' : 's'} to your inventory.` : 'You already own every weapon and pickaxe.';
+    } else if (action === 'mastery') {
+      for (const cls of Object.keys(state.classMastery) as WeaponClass[]) {
+        const m = state.classMastery[cls];
+        m.level = 20;
+        m.xp = 0;
+      }
+      state.mastery.level = state.classMastery.melee.level;
+      state.mastery.xp = 0;
+      msg = 'All weapon classes set to Mastery Lv 20.';
+    } else if (action === 'kill') {
+      let n = 0;
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        e.takeDamage(999999, 1, false, this.enemyCtx);
+        n++;
+      }
+      msg = n > 0 ? `Struck down ${n} creature${n === 1 ? '' : 's'}.` : 'No creatures nearby.';
+    } else if (action === 'reveal') {
+      this.exploredMask.fill(0xff);
+      this.explorationVersion += 1;
+      msg = 'The whole map is revealed.';
+    } else {
+      return 'Unknown cheat.';
+    }
+    this.refreshPlayerStats();
+    this.saveGame(false);
+    return msg;
+  }
+
+  // Feet height on the first solid floor at or below fromRow with open air above it.
+  private standYFrom(col: number, fromRow: number): number | null {
+    const c = clamp(Math.floor(col), 1, WORLD_W - 2);
+    for (let row = Math.max(0, fromRow); row < WORLD_H - 1; row++) {
+      if (!SOLID_TILES[this.world.getTile(c, row)] && SOLID_TILES[this.world.getTile(c, row + 1)]) return rowTopY(row + 1);
+    }
+    return null;
+  }
+
+  // Nearest sky island column above the low-gravity line, searching outward from the player.
+  private skyIslandSpot(): { x: number; y: number } | null {
+    const base = clamp(Math.floor(this.player.x), 2, WORLD_W - 3);
+    for (let d = 0; d < 900; d++) {
+      for (const dir of d === 0 ? [1] : [1, -1]) {
+        const col = base + dir * d;
+        if (col < 2 || col > WORLD_W - 3) continue;
+        for (let row = 0; row <= ZENITH_ROWS; row++) {
+          if (SOLID_TILES[this.world.getTile(col, row)]) return { x: col + 0.5, y: rowTopY(row) + 0.05 };
+        }
+      }
+    }
+    return null;
+  }
+
+  cheatTeleport(id: string): string {
+    const p = this.player;
+    let x = p.x;
+    let y: number | null = null;
+    let name = '';
+    if (id === 'zenith') {
+      const spot = this.skyIslandSpot();
+      if (!spot) return 'No sky island found near you. Try from another place.';
+      x = spot.x;
+      y = spot.y;
+      name = 'the Zenith sky islands';
+    } else if (id === 'caverns' || id === 'core') {
+      const fromRow = id === 'core' ? CORE_TOP_ROW : CAVERN_TOP_ROW;
+      x = CAVE_BOSS_SPAWN.x;
+      name = id === 'core' ? 'the Core' : 'the Caverns';
+      y = this.standYFrom(x, fromRow);
+      if (y === null) return `No floor found in ${name}.`;
+    } else {
+      const biome = id === 'sanctuary' ? null : BIOMES.find((b) => b.id === id);
+      if (id !== 'sanctuary' && !biome) return 'Unknown place.';
+      x = biome ? biome.c0 + Math.floor((biome.c1 - biome.c0) / 2) : SPAWN_X;
+      name = biome ? biome.name : 'the Sanctuary camp';
+      y = this.standYFrom(x, 0);
+      if (y === null) return `No ground found in ${name}.`;
+    }
+    p.x = clamp(x, 2, WORLD_W - 2);
+    p.y = y;
+    p.vx = 0;
+    p.vy = 0;
+    p.grounded = false;
+    this.stopMining();
+    this.revealAtPlayer(true);
+    this.saveGame(false);
+    return `Teleported to ${name}.`;
   }
 
   // ---------- Map exploration (fog of war) ----------
@@ -3604,6 +3833,7 @@ export class Game {
       this.ui.toast('No time to read the map — finish the fight first!', 'danger', 2200);
       return;
     }
+    this.ui.closeChat();
     this.mode = 'map';
     this.audio.unlock();
     this.audio.sfx('open');
@@ -3627,6 +3857,7 @@ export class Game {
       return;
     }
     this.stopMining();
+    this.ui.closeChat();
     this.workshopDirty = false;
     this.mode = 'workshop';
     this.audio.unlock();
@@ -3698,6 +3929,7 @@ export class Game {
       this.ui.toast('No time to rummage — finish the fight first!', 'danger', 2200);
       return;
     }
+    this.ui.closeChat();
     this.mode = 'inventory';
     this.storageDirty = false;
     this.cursor = null;
@@ -4187,14 +4419,16 @@ export class Game {
     }
     const step = REFINE_STEPS[lvl];
     const res = state.resources;
-    if (res.stones < step.stones || res.gold < step.gold) {
+    if (!this.cheats.freeCraft && (res.stones < step.stones || res.gold < step.gold)) {
       this.audio.sfx('upgradeFail');
       const lackStone = res.stones < step.stones;
       return { tone: 'fail', text: `Not enough ${lackStone ? 'Refinement Stones' : 'gold'} for a +${lvl + 1} attempt.` };
     }
-    res.stones -= step.stones;
-    res.gold -= step.gold;
-    const success = step.rate >= 1 || Math.random() < step.rate;
+    if (!this.cheats.freeCraft) {
+      res.stones -= step.stones;
+      res.gold -= step.gold;
+    }
+    const success = step.rate >= 1 || this.cheats.alwaysRefine || Math.random() < step.rate;
     let result: WorkshopResult;
     if (success) {
       item.upgradeLevel = lvl + 1;
@@ -4410,7 +4644,7 @@ export class Game {
     if (res.gears < RECIPE.gears) lack.push(`${RECIPE.gears - res.gears} more Ancient Gear${RECIPE.gears - res.gears === 1 ? '' : 's'}`);
     if (res.wood < RECIPE.wood) lack.push(`${RECIPE.wood - res.wood} more Wood`);
     if (res.fallenStars < RECIPE.fallenStars) lack.push(`${RECIPE.fallenStars - res.fallenStars} more Fallen Star`);
-    if (lack.length > 0) {
+    if (!this.cheats.freeCraft && lack.length > 0) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you still need ${lack.join(', ')}.` };
     }
@@ -4447,7 +4681,7 @@ export class Game {
     if (r.abyssalOre < ENGINE_RECIPE.abyssalOre) lack.push(`${ENGINE_RECIPE.abyssalOre - r.abyssalOre} more Abyssal Ore`);
     if (r.prismShards < ENGINE_RECIPE.prismShards) lack.push(`${ENGINE_RECIPE.prismShards - r.prismShards} more Prismatic Shard${ENGINE_RECIPE.prismShards - r.prismShards === 1 ? '' : 's'}`);
     if (r.gold < ENGINE_RECIPE.gold) lack.push(`${formatNumber(ENGINE_RECIPE.gold - r.gold)} more gold`);
-    if (lack.length > 0) {
+    if (!this.cheats.freeCraft && lack.length > 0) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you still need ${lack.join(', ')}.` };
     }
@@ -4455,7 +4689,7 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'Inventory full — make room before forging the Engine Sigil.' };
     }
-    r.gold -= ENGINE_RECIPE.gold;
+    if (!this.cheats.freeCraft) r.gold -= ENGINE_RECIPE.gold;
     this.moveItemToHotbar('engineSigil');
     this.audio.sfx('craft');
     window.setTimeout(() => { if (this.audio.ready) this.audio.sfx('star'); }, 180);
@@ -4493,7 +4727,7 @@ export class Game {
       if (have < need) missing.push(`${need - have} more ${ITEM_DEFS[key]?.name ?? key}`);
     }
     if (res.gold < def.gold) missing.push(`${formatNumber(def.gold - res.gold)} more gold`);
-    if (missing.length > 0) {
+    if (!this.cheats.freeCraft && missing.length > 0) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you still need ${missing.join(', ')}.` };
     }
@@ -4501,7 +4735,7 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'Inventory full — make room in your pack before forging this weapon.' };
     }
-    res.gold -= def.gold;
+    if (!this.cheats.freeCraft) res.gold -= def.gold;
     state.weapons[id] = createWeapon(id);
     // Move the new weapon to the first empty hotbar slot when one is free, like a forged pickaxe.
     const pi = state.pack.findIndex((s) => s?.key === id);
@@ -4554,7 +4788,7 @@ export class Game {
       if (have < need) missing.push(`${need - have} more ${ITEM_DEFS[key]?.name ?? key}`);
     }
     if (res.gold < def.gold) missing.push(`${formatNumber(def.gold - res.gold)} more gold`);
-    if (missing.length > 0) {
+    if (!this.cheats.freeCraft && missing.length > 0) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you still need ${missing.join(', ')}.` };
     }
@@ -4562,7 +4796,7 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'Inventory full — make room before forging this pickaxe.' };
     }
-    res.gold -= def.gold;
+    if (!this.cheats.freeCraft) res.gold -= def.gold;
     state.pickaxes[id] = createDefaultPickaxe(id);
     this.movePickaxeToHotbar(id);
     this.refreshPlayerStats();
@@ -4606,7 +4840,7 @@ export class Game {
   }
 
   craftPlanks(): WorkshopResult {
-    if (this.state.resources.wood < 4) {
+    if (!this.cheats.freeCraft && this.state.resources.wood < 4) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'Not enough wood. Felling a single tree yields plenty.' };
     }
@@ -4623,7 +4857,7 @@ export class Game {
 
   // Terraria's Vine Rope: one vine becomes one rope at the Crafting Table.
   craftRopes(): WorkshopResult {
-    if (this.state.resources.vines < 1) {
+    if (!this.cheats.freeCraft && this.state.resources.vines < 1) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'No vines. Cut the green vines that hang from cave ceilings.' };
     }
@@ -4639,7 +4873,7 @@ export class Game {
   }
 
   craftCampfire(): WorkshopResult {
-    if (this.state.resources.wood < 3) {
+    if (!this.cheats.freeCraft && this.state.resources.wood < 3) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'Not enough wood. Felling a single tree yields plenty.' };
     }
@@ -4670,7 +4904,7 @@ export class Game {
     for (const [key, need] of def.cost) {
       if (res[key] < need) lack.push(`${need - res[key]} more ${ITEM_DEFS[key].name}`);
     }
-    if (lack.length > 0) {
+    if (!this.cheats.freeCraft && lack.length > 0) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you need ${lack.join(', ')}.` };
     }
@@ -4684,7 +4918,7 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'Not enough materials to forge this relic.' };
     }
-    res.gold -= def.gold;
+    if (!this.cheats.freeCraft) res.gold -= def.gold;
     state.relics.push(id);
     if (freeAcc >= 0) state.accessories[freeAcc] = { key: id, count: 1 };
     else invAdd(state.hotbar, state.pack, this.bagCapacity(), id, 1, false);
@@ -4707,7 +4941,7 @@ export class Game {
     for (const [key, need] of recipe.cost) {
       if (res[key] < need) lack.push(`${need - res[key]} more ${ITEM_DEFS[key].name}`);
     }
-    if (lack.length > 0) {
+    if (!this.cheats.freeCraft && lack.length > 0) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough ingredients — you need ${lack.join(', ')}.` };
     }
@@ -4748,7 +4982,7 @@ export class Game {
     for (const [key, need] of recipe.cost) {
       if (res[key] < need) lack.push(`${need - res[key]} more ${ITEM_DEFS[key].name}`);
     }
-    if (lack.length > 0) {
+    if (!this.cheats.freeCraft && lack.length > 0) {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you need ${lack.join(', ')}.` };
     }
@@ -4761,7 +4995,7 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: 'Not enough materials for this upgrade.' };
     }
-    res.gold -= recipe.gold;
+    if (!this.cheats.freeCraft) res.gold -= recipe.gold;
     this.workshopDirty = true;
     if (id === 'chest') {
       this.audio.sfx('craft');
