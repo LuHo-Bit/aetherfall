@@ -41,6 +41,10 @@ export class Background {
   private moodTarget = 0;
   private depth = 0;
   private depthTarget = 0;
+  // Night blend (0 = day, 1 = full night). Eased toward nightTarget.
+  private night = 0;
+  private nightTarget = 0;
+  private static readonly NIGHT_COLOR = new THREE.Color('#12224e');
 
   // Current and target tint for each layer (sky, planet, mountain, forest, mistA, mistB).
   private cur: THREE.Color[];
@@ -171,6 +175,11 @@ export class Background {
     this.moodTarget = bloom ? 1 : 0;
   }
 
+  // 0 = day sky, 1 = night sky. Only the open sky (surface and Zenith) is darkened.
+  setNight(amount: number): void {
+    this.nightTarget = Math.max(0, Math.min(1, amount));
+  }
+
   update(camX: number, camY: number, time: number, dt: number): void {
     // Camera-relative layers with fixed offsets.
     this.sky.position.set(camX, camY, -46);
@@ -208,21 +217,23 @@ export class Background {
     this.depth += (this.depthTarget - this.depth) * k;
     this.mood += (this.moodTarget - this.mood) * Math.min(1, dt * 1.5);
     const m = Math.max(0, Math.min(1, this.mood));
-    const dim = 1 - 0.5 * this.depth;
+    this.night += (this.nightTarget - this.night) * Math.min(1, dt * 1.2);
+    const nt = Math.max(0, Math.min(1, this.night));
+    const dim = (1 - 0.5 * this.depth) * (1 - 0.42 * nt);
     const mats = [this.skyMat, this.planetMat, this.mountainMat, this.forestMat, this.mistMatA, this.mistMatB];
     for (let i = 0; i < 6; i++) {
-      this.tmp.copy(this.cur[i]).lerp(this.bloomColors[i], m).multiplyScalar(dim);
+      this.tmp.copy(this.cur[i]).lerp(this.bloomColors[i], m).multiplyScalar(dim).lerp(Background.NIGHT_COLOR, nt * 0.5);
       mats[i].color.copy(this.tmp);
     }
     // Biome haze eases in and fades with depth (deep strata keep a faint glow only).
     this.tintCur.lerp(this.tintTgt, k);
     this.tintAlphaCur += (this.tintAlphaTgt * (1 - 0.45 * this.depth) - this.tintAlphaCur) * k;
     this.tintMat.color.copy(this.tintCur);
-    this.tintMat.opacity = this.tintAlphaCur;
+    this.tintMat.opacity = this.tintAlphaCur * (1 - 0.6 * nt);
     // Deep areas show less planet and more mist glow; the Zenith keeps the mist thin.
-    this.planetMat.opacity = 1 - 0.35 * this.depth;
-    this.mistMatA.opacity = 0.42 + 0.22 * this.depth;
-    this.mistMatB.opacity = 0.3 + 0.2 * this.depth;
-    this.moteMat.opacity = 0.85 - 0.3 * this.depth;
+    this.planetMat.opacity = (1 - 0.35 * this.depth) * (1 - 0.5 * nt);
+    this.mistMatA.opacity = (0.42 + 0.22 * this.depth) * (1 - 0.35 * nt);
+    this.mistMatB.opacity = (0.3 + 0.2 * this.depth) * (1 - 0.35 * nt);
+    this.moteMat.opacity = 0.85 - 0.3 * this.depth + 0.12 * nt;
   }
 }

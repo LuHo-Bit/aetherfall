@@ -10,7 +10,7 @@ import { stepBody } from '../world/physics';
 import { getShadowTexture, getGlowTexture } from '../world/textures';
 import type { EnemyVariantId } from '../world/biomes';
 
-export type EnemyKind = 'mossling' | 'bloomling' | 'drone' | 'thornspitter' | 'wisp' | 'brambleback' | 'golem';
+export type EnemyKind = 'mossling' | 'bloomling' | 'drone' | 'thornspitter' | 'wisp' | 'brambleback' | 'golem' | 'zombie' | 'skeleton';
 
 export interface EnemyContext {
   world: World;
@@ -18,7 +18,7 @@ export interface EnemyContext {
   audio: AudioEngine;
   player: Player;
   onEnemyKilled(kind: EnemyKind, x: number, y: number, crit: boolean, variant: EnemyVariantId | null): void;
-  spawnProjectile(kind: 'thorn' | 'wispbolt' | 'shard' | 'glass', x: number, y: number, vx: number, vy: number): void;
+  spawnProjectile(kind: 'thorn' | 'wispbolt' | 'shard' | 'glass' | 'bone', x: number, y: number, vx: number, vy: number): void;
   // True once the Desert King has fallen: glass-touched desert creatures reflect a shard when struck.
   glassified: boolean;
 }
@@ -31,6 +31,8 @@ const STATS: Record<EnemyKind, { hp: number; contact: number }> = {
   wisp: { hp: 50, contact: 7 },
   brambleback: { hp: 130, contact: 13 },
   golem: { hp: 460, contact: 16 },
+  zombie: { hp: 90, contact: 11 },
+  skeleton: { hp: 65, contact: 8 },
 };
 
 const DEATH: Record<EnemyKind, { colors: string[]; ring: string }> = {
@@ -41,6 +43,8 @@ const DEATH: Record<EnemyKind, { colors: string[]; ring: string }> = {
   wisp: { colors: ['#c3a4ff', '#8ff7ff', '#ffffff'], ring: '#b28cff' },
   brambleback: { colors: ['#b0764a', '#9bd46a', '#e0b48a', '#ffffff'], ring: '#c98a5a' },
   golem: { colors: ['#6d7ca8', '#ffcf6b', '#c8d6ff', '#ffffff'], ring: '#ffcf6b' },
+  zombie: { colors: ['#6fae72', '#2f4a34', '#d6ffb0', '#ffffff'], ring: '#7fd48a' },
+  skeleton: { colors: ['#e8e4d2', '#b8b29a', '#ff8a6a', '#ffffff'], ring: '#e8e4d2' },
 };
 
 // Biome palettes for the four new surface biomes. Verdant creatures keep their original colours.
@@ -160,6 +164,12 @@ export class Enemy {
         break;
       case 'golem':
         this.buildGolem();
+        break;
+      case 'zombie':
+        this.buildZombie();
+        break;
+      case 'skeleton':
+        this.buildSkeleton();
         break;
       default:
         this.buildCrawler(kind);
@@ -589,6 +599,122 @@ export class Enemy {
     this.group.add(this.glow);
   }
 
+  // Zombie: a slow, hunched walker that shambles after the player and climbs one-tile steps.
+  private buildZombie(): void {
+    this.hw = 0.34; this.h = 0.94;
+    this.group.add(this.bodyGroup);
+    this.shadowMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.15, 0.36),
+      new THREE.MeshBasicMaterial({ map: getShadowTexture(), transparent: true, opacity: 0.65, depthWrite: false, toneMapped: false }),
+    );
+    this.shadowMesh.position.set(0, 0.04, -0.48);
+    this.group.add(this.shadowMesh);
+
+    this.bodyMat = new THREE.MeshStandardMaterial({
+      color: '#5d8f63', roughness: 0.86, flatShading: true, emissive: '#173a20', emissiveIntensity: 0.45,
+    });
+    this.baseEmissive = this.bodyMat.emissive.clone();
+    this.baseIntensity = 0.45;
+    this.accentMat = new THREE.MeshStandardMaterial({
+      color: '#3b3550', roughness: 0.9, flatShading: true, emissive: '#15122a', emissiveIntensity: 0.35,
+    });
+    this.eyeMat = new THREE.MeshStandardMaterial({
+      color: '#f4ffc8', emissive: '#c4ff4a', emissiveIntensity: 2.4, roughness: 0.3, toneMapped: false,
+    });
+
+    for (const sx of [-0.13, 0.13]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.52, 0.2), this.accentMat);
+      leg.position.set(sx, 0.26, 0);
+      this.bodyGroup.add(leg);
+    }
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.48, 0.3), this.bodyMat);
+    torso.position.set(0, 0.76, 0);
+    this.bodyGroup.add(torso);
+    const hem = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 0.32), this.accentMat);
+    hem.position.set(0, 0.56, 0);
+    this.bodyGroup.add(hem);
+    const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 0), this.bodyMat);
+    head.position.set(0, 1.17, 0.02);
+    this.bodyGroup.add(head);
+    for (const ex of [-0.08, 0.08]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), this.eyeMat);
+      eye.position.set(ex, 1.19, 0.2);
+      this.bodyGroup.add(eye);
+    }
+    // Arms stretched forward.
+    for (const sx of [-0.31, 0.31]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.56, 0.14), this.bodyMat);
+      arm.position.set(sx, 0.92, 0.24);
+      arm.rotation.x = -1.15;
+      this.bodyGroup.add(arm);
+    }
+  }
+
+  // Skeleton: a brittle bone archer that keeps its distance and lobs bones in an arc.
+  private buildSkeleton(): void {
+    this.hw = 0.3; this.h = 0.96;
+    this.group.add(this.bodyGroup);
+    this.shadowMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.05, 0.34),
+      new THREE.MeshBasicMaterial({ map: getShadowTexture(), transparent: true, opacity: 0.65, depthWrite: false, toneMapped: false }),
+    );
+    this.shadowMesh.position.set(0, 0.04, -0.48);
+    this.group.add(this.shadowMesh);
+
+    this.bodyMat = new THREE.MeshStandardMaterial({
+      color: '#ece7d6', roughness: 0.72, flatShading: true, emissive: '#3c3a2c', emissiveIntensity: 0.35,
+    });
+    this.baseEmissive = this.bodyMat.emissive.clone();
+    this.baseIntensity = 0.35;
+    this.accentMat = new THREE.MeshStandardMaterial({
+      color: '#7a6238', roughness: 0.6, flatShading: true, emissive: '#2a200e', emissiveIntensity: 0.3,
+    });
+    this.eyeMat = new THREE.MeshStandardMaterial({
+      color: '#ffd6cc', emissive: '#ff4a32', emissiveIntensity: 2.6, roughness: 0.3, toneMapped: false,
+    });
+    this.baseEyeIntensity = 2.6;
+
+    for (const sx of [-0.12, 0.12]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.52, 0.1), this.bodyMat);
+      leg.position.set(sx, 0.26, 0);
+      leg.rotation.z = sx > 0 ? 0.06 : -0.06;
+      this.bodyGroup.add(leg);
+    }
+    const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.16), this.bodyMat);
+    pelvis.position.set(0, 0.54, 0);
+    this.bodyGroup.add(pelvis);
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.5, 0.09), this.bodyMat);
+    spine.position.set(0, 0.82, 0);
+    this.bodyGroup.add(spine);
+    for (let i = 0; i < 3; i++) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.38 - i * 0.04, 0.06, 0.2), this.bodyMat);
+      rib.position.set(0, 0.68 + i * 0.12, 0);
+      this.bodyGroup.add(rib);
+    }
+    const skull = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 1), this.bodyMat);
+    skull.position.set(0, 1.18, 0.02);
+    this.bodyGroup.add(skull);
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.18), this.bodyMat);
+    jaw.position.set(0, 1.05, 0.06);
+    this.bodyGroup.add(jaw);
+    for (const ex of [-0.07, 0.07]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), this.eyeMat);
+      eye.position.set(ex, 1.2, 0.18);
+      this.bodyGroup.add(eye);
+    }
+    for (const sx of [-0.25, 0.25]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.08), this.bodyMat);
+      arm.position.set(sx, 0.92, 0.12);
+      arm.rotation.x = sx > 0 ? -0.9 : -1.15;
+      this.bodyGroup.add(arm);
+    }
+    // Bone bow held on the leading side.
+    const bow = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.03, 5, 12, Math.PI), this.accentMat);
+    bow.position.set(0.3, 0.98, 0.34);
+    bow.rotation.z = -Math.PI / 2;
+    this.bodyGroup.add(bow);
+  }
+
   takeDamage(amount: number, dir: number, crit: boolean, ctx: EnemyContext): boolean {
     if (!this.alive) return false;
     const dmg = Math.round(amount * (crit ? 1.6 : 1));
@@ -680,6 +806,12 @@ export class Enemy {
       case 'golem':
         this.updateGolem(dt, time, ctx);
         break;
+      case 'zombie':
+        this.updateZombie(dt, time, ctx);
+        break;
+      case 'skeleton':
+        this.updateSkeleton(dt, time, ctx);
+        break;
       default:
         this.updateCrawler(dt, time, ctx);
         break;
@@ -734,6 +866,116 @@ export class Enemy {
     this.bodyGroup.rotation.z = clamp(this.vx * 0.025, -0.2, 0.2) * (this.grounded ? 0 : 1);
     const targetRotY = this.facing > 0 ? 0.22 : -0.22;
     this.bodyGroup.rotation.y = lerp(this.bodyGroup.rotation.y, targetRotY, 1 - Math.exp(-dt * 9));
+    if (this.shadowMesh) {
+      (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = this.grounded ? 0.65 : 0.3;
+    }
+  }
+
+  private updateZombie(dt: number, time: number, ctx: EnemyContext): void {
+    const player = ctx.player;
+    const world = ctx.world;
+    const dx = player.x - this.x;
+    const dy = player.centerY - (this.y + 0.47);
+    const distX = Math.abs(dx);
+    const chasing = !player.dead && distX < 16 && Math.abs(dy) < 9;
+
+    if (this.grounded) {
+      if (chasing) {
+        this.facing = dx >= 0 ? 1 : -1;
+        this.vx = moveToward(this.vx, this.facing * 2.0, 14 * dt);
+        // Hop over a one-tile step or a low wall.
+        if (world.solidRect(this.x + this.facing * 0.5 - 0.2, this.y + 0.1, 0.4, 0.6)) {
+          this.vy = 11.4;
+          this.grounded = false;
+        }
+      } else {
+        if (Math.abs(this.x - this.homeX) > 2.8) this.patrolDir = this.homeX > this.x ? 1 : -1;
+        if (world.solidRect(this.x + this.patrolDir * 0.5 - 0.3, this.y + 0.12, 0.6, 0.5)) this.patrolDir *= -1;
+        this.vx = moveToward(this.vx, this.patrolDir * 0.6, 9 * dt);
+        this.facing = this.patrolDir >= 0 ? 1 : -1;
+      }
+    }
+    this.vy = Math.max(-22, this.vy - 30 * dt);
+    stepBody(world, this, dt, { usePlatforms: false, minX: 2.2, maxX: WORLD_W - 2.2 });
+
+    if (!player.dead && Math.abs(player.x - this.x) < 0.72 && Math.abs(player.centerY - (this.y + 0.47)) < 0.8) {
+      player.takeDamage(this.contactDamage, this.x);
+    }
+
+    this.group.position.set(this.x, this.y, 0.92);
+    const step = this.grounded ? Math.abs(Math.sin(time * 5 + this.phase)) * 0.03 : 0.02;
+    this.bodyGroup.position.y = step;
+    this.bodyGroup.rotation.z = this.grounded
+      ? Math.sin(time * 5 + this.phase) * 0.045
+      : clamp(this.vx * 0.02, -0.2, 0.2);
+    const targetRotY = this.facing > 0 ? 0.2 : -0.2;
+    this.bodyGroup.rotation.y = lerp(this.bodyGroup.rotation.y, targetRotY, 1 - Math.exp(-dt * 8));
+    if (this.shadowMesh) {
+      (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = this.grounded ? 0.65 : 0.3;
+    }
+  }
+
+  private updateSkeleton(dt: number, time: number, ctx: EnemyContext): void {
+    const player = ctx.player;
+    const world = ctx.world;
+    const dx = player.centerX - this.x;
+    const dy = player.centerY - (this.y + 0.5);
+    const distX = Math.abs(dx);
+    const sees = !player.dead && distX < 14 && Math.abs(dy) < 7.5
+      && hasLineOfSight(ctx, this.x + this.facing * 0.4, this.y + 0.8, player.centerX, player.centerY);
+
+    if (this.windup > 0) {
+      this.windup -= dt;
+      this.vx = moveToward(this.vx, 0, 24 * dt);
+      if (this.windup <= 0) {
+        this.windup = 0;
+        const sx = this.x + this.facing * 0.42;
+        const sy = this.y + 0.82;
+        const tx = player.centerX - sx;
+        const ty = player.centerY - sy;
+        const g = 5;
+        const tt = clamp(Math.abs(tx) / 9.5, 0.35, 1.05);
+        ctx.spawnProjectile('bone', sx, sy, tx / tt, ty / tt + 0.5 * g * tt);
+        ctx.audio.sfx('shoot');
+        ctx.fx.burst(sx, sy, { count: 5, colors: ['#f2ead0', '#ffffff'], speed: 2.4, life: 0.2, size: 0.14 });
+        this.flash = 0.08;
+      }
+    } else if (this.grounded) {
+      if (sees) {
+        this.facing = dx >= 0 ? 1 : -1;
+        // Hold a shooting distance: back off when close, close in when far.
+        const want = distX < 5 ? -1 : distX > 9.5 ? 1 : 0;
+        this.vx = moveToward(this.vx, this.facing * want * 1.5, 10 * dt);
+        this.attackTimer -= dt;
+        if (this.attackTimer <= 0 && want === 0) {
+          this.attackTimer = 2.5 + Math.random() * 0.6;
+          this.windup = 0.45;
+          ctx.fx.ring(this.x + this.facing * 0.42, this.y + 0.82, '#ffe9b8', 0.9, 0.32, 0.8);
+        }
+      } else {
+        if (Math.abs(this.x - this.homeX) > 2.6) this.patrolDir = this.homeX > this.x ? 1 : -1;
+        if (world.solidRect(this.x + this.patrolDir * 0.6 - 0.3, this.y + 0.12, 0.6, 0.5)) this.patrolDir *= -1;
+        this.vx = moveToward(this.vx, this.patrolDir * 0.8, 9 * dt);
+        this.facing = this.patrolDir >= 0 ? 1 : -1;
+        if (this.attackTimer > 0) this.attackTimer = Math.max(0.8, this.attackTimer - dt);
+      }
+    }
+    this.vy = Math.max(-22, this.vy - 30 * dt);
+    stepBody(world, this, dt, { usePlatforms: false, minX: 2.2, maxX: WORLD_W - 2.2 });
+
+    if (!player.dead && Math.abs(player.x - this.x) < 0.74 && Math.abs(player.centerY - (this.y + 0.48)) < 0.78) {
+      player.takeDamage(this.contactDamage, this.x);
+    }
+
+    this.group.position.set(this.x, this.y, 0.92);
+    this.bodyGroup.position.y = this.grounded ? Math.abs(Math.sin(time * 3.0 + this.phase)) * 0.025 : 0.02;
+    const wind = this.windup > 0 ? clamp(1 - this.windup / 0.45, 0, 1) : 0;
+    this.bodyGroup.rotation.z = lerp(this.bodyGroup.rotation.z, wind * -0.12 * this.facing, 1 - Math.exp(-dt * 12));
+    const targetRotY = this.facing > 0 ? 0.22 : -0.22;
+    this.bodyGroup.rotation.y = lerp(this.bodyGroup.rotation.y, targetRotY, 1 - Math.exp(-dt * 8));
+    this.eyeMat.emissiveIntensity = this.windup > 0
+      ? this.baseEyeIntensity + 1.0 + Math.sin(time * 30) * 1.2
+      : this.baseEyeIntensity;
     if (this.shadowMesh) {
       (this.shadowMesh.material as THREE.MeshBasicMaterial).opacity = this.grounded ? 0.65 : 0.3;
     }

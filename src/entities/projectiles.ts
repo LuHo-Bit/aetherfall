@@ -6,7 +6,7 @@ import type { Player } from './player';
 import { WORLD_W } from '../core/types';
 import { getGlowTexture } from '../world/textures';
 
-export type ProjectileKind = 'spore' | 'radial' | 'despair' | 'thorn' | 'wispbolt' | 'shard' | 'glass';
+export type ProjectileKind = 'spore' | 'radial' | 'despair' | 'thorn' | 'wispbolt' | 'shard' | 'glass' | 'bone';
 
 interface Proj {
   active: boolean;
@@ -45,6 +45,8 @@ const DEFAULTS: Record<ProjectileKind, { r: number; damage: number; life: number
   shard: { r: 0.24, damage: 12, life: 4.5, fuse: 0, gravity: 9, bounces: 0, core: '#ffd89a', glow: '#ff9846' },
   // Living glass: straight-flying shards used by the Desert King and by Glassified desert creatures.
   glass: { r: 0.27, damage: 12, life: 4.5, fuse: 0, gravity: 0, bounces: 0, core: '#e6fdff', glow: '#58e4ff' },
+  // Thrown bones lobbed by skeletons.
+  bone: { r: 0.2, damage: 9, life: 4.5, fuse: 0, gravity: 5, bounces: 0, core: '#f2ead0', glow: '#d9c98f' },
 };
 
 function projCore(kind: ProjectileKind): string {
@@ -56,6 +58,7 @@ function projCore(kind: ProjectileKind): string {
     case 'wispbolt': return '#b79cff';
     case 'shard': return '#ffc46b';
     case 'glass': return '#a8f4ff';
+    case 'bone': return '#f2ead0';
   }
 }
 
@@ -68,6 +71,7 @@ function projTrail(kind: ProjectileKind): string {
     case 'wispbolt': return '#9c7dff';
     case 'shard': return '#ff9b4a';
     case 'glass': return '#5fe6ff';
+    case 'bone': return '#d9c98f';
   }
 }
 

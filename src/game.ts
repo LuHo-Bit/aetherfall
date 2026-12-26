@@ -94,6 +94,14 @@ const STEW_DURATION = 120;
 const SOUP_DURATION = 60;
 const TESLA_DURATION = 60;
 const WILD_KINDS: EnemyKind[] = ['mossling', 'bloomling', 'thornspitter', 'wisp', 'brambleback'];
+const UNDEAD_KINDS: EnemyKind[] = ['zombie', 'skeleton'];
+// Day/night cycle: one full cycle lasts 6 minutes. The day takes 62% of it, the night the rest.
+const DAY_LENGTH = 360;
+const NIGHT_START = 0.62;
+// No creature spawns within this many tiles of the sanctuary camp, so home stays safe.
+const SANCTUARY_SAFE_RADIUS = 72;
+// Cave undead: how many may stalk the player below ground, and how far away they appear.
+const CAVE_UNDEAD_TARGET = 5;
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -223,6 +231,15 @@ export class Game {
   private engineHooks: EngineHooks;
   private projectileHooks: ProjectileHooks;
   private lastFrame = 0;
+  // Lights dim at night on the open surface.
+  private ambientLight!: THREE.AmbientLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private sunLight!: THREE.DirectionalLight;
+  // Day/night clock: 0 = dawn (06:00), NIGHT_START = sunset.
+  private dayClock = 0.2;
+  private nightAmount = 0;
+  private wasNight = false;
+  private caveSpawnTimer = 2;
   private arsenal: Arsenal;
   // Runtime mana for Magic weapons (refills at the start of every journey).
   private mana = 100;
@@ -249,13 +266,14 @@ export class Game {
     this.hasSave = !!loaded;
     try { this.cheats.unlocked = localStorage.getItem('aetherfall-cheat-unlocked') === '1'; } catch { /* storage can be blocked */ }
 
-    // Lights (fixed, stylised diorama lighting)
-    this.scene.add(new THREE.AmbientLight('#8fa9c9', 0.42));
-    const hemi = new THREE.HemisphereLight('#cfeaff', '#2b2447', 1.05);
-    this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight('#fff1d6', 1.35);
-    sun.position.set(36, 60, 42);
-    this.scene.add(sun);
+    // Lights (stylised diorama lighting; they dim at night)
+    this.ambientLight = new THREE.AmbientLight('#8fa9c9', 0.42);
+    this.scene.add(this.ambientLight);
+    this.hemiLight = new THREE.HemisphereLight('#cfeaff', '#2b2447', 1.05);
+    this.scene.add(this.hemiLight);
+    this.sunLight = new THREE.DirectionalLight('#fff1d6', 1.35);
+    this.sunLight.position.set(36, 60, 42);
+    this.scene.add(this.sunLight);
     const campLight = new THREE.PointLight('#ffab5a', 34, 15, 2);
     campLight.position.set(HOME_X0 + 14.5, SPAWN_Y + 1.4, 3.4);
     this.scene.add(campLight);
@@ -438,6 +456,21 @@ export class Game {
       return glass ? 'The Glass Dunes' : b.name;
     }
     return b.name;
+  }
+
+  getDayInfo(): { label: string; night: boolean } {
+    // dayClock 0 is 06:00. Sunset sits at NIGHT_START of the cycle.
+    const totalMin = Math.floor(((this.dayClock * 24 + 6) % 24) * 60);
+    const hh = Math.floor(totalMin / 60);
+    const mm = totalMin % 60;
+    return {
+      label: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+      night: this.isNightTime(),
+    };
+  }
+
+  isNightTime(): boolean {
+    return this.dayClock >= NIGHT_START;
   }
 
   // Depth band and biome of a world position. The Zenith starts above the low-gravity line,
@@ -645,6 +678,10 @@ export class Game {
     this.respawnQueued = false;
     this.autosaveTimer = 0;
     this.wildRespawnTimer = 3;
+    this.dayClock = 0.2;
+    this.nightAmount = 0;
+    this.wasNight = false;
+    this.caveSpawnTimer = 2;
     this.vineGrowTimer = 2;
     this.vineCursor = 0;
     this.resetHazards();
@@ -663,6 +700,7 @@ export class Game {
     this.player.bindWorld(this.world);
     this.rebuildWorldProps();
     this.enemyCtx.glassified = state.flags.glassification;
+    this.updateDayNight(0);
     this.background.setMood(state.flags.bloom);
     this.syncChests();
     // Chest sync can drop stale stores; re-check so the player always keeps at least one pickaxe.
@@ -1027,6 +1065,7 @@ export class Game {
     for (const group of VERDANT_INITIAL_SPAWNS) {
       if (group.kind === 'bloomling' && !this.state.flags.bloom) continue;
       for (const col of group.cols) {
+        if (Math.abs(col + 0.5 - SPAWN_X) < SANCTUARY_SAFE_RADIUS) continue;
         const row = this.world.surfaceRows[col] ?? 22;
         this.spawnEnemy(group.kind, col + 0.5, rowTopY(row) + (group.kind === 'wisp' ? 2.0 : 0));
       }
@@ -1053,7 +1092,9 @@ export class Game {
     const wild = this.enemies.filter((e) => e.alive && WILD_KINDS.includes(e.kind));
     const bloom = this.state.flags.bloom;
     // The wide world holds many more creatures: the Verdant wilds plus the four outer biomes.
-    const target = bloom ? 136 : 130;
+    // The four outer biomes start with 68 creatures each (272), so the cap must sit above that
+    // or no wild creature ever respawns.
+    const target = bloom ? 304 : 300;
     if (wild.length >= target) {
       this.wildRespawnTimer = 5;
       return;
@@ -1079,6 +1120,7 @@ export class Game {
       const above = this.world.getTile(col, row - 1);
       if (above !== Tile.Air && above !== Tile.Plank) return false;
       const x = col + 0.5;
+      if (Math.abs(x - SPAWN_X) < SANCTUARY_SAFE_RADIUS) return false;
       if (Math.abs(x - this.player.x) < 8) return false;
       if (this.world.skyGates.some((g) => Math.abs(g.col - col) <= 2)) return false;
       return !this.enemies.some((e) => e.alive && Math.abs(e.x - x) < 2.2);
@@ -1093,19 +1135,26 @@ export class Game {
     const y = rowTopY(row);
     const roll = Math.random();
     let kind: EnemyKind;
-    if (bloom && biome.id === 'verdant') {
+    const night = this.isNightTime();
+    if (night) {
+      // Night surface: undead join the wild creatures.
+      kind = roll < 0.32 ? 'zombie' : roll < 0.56 ? 'skeleton' : roll < 0.70 ? 'mossling'
+        : roll < 0.82 ? 'thornspitter' : roll < 0.92 ? 'wisp' : 'brambleback';
+    } else if (bloom && biome.id === 'verdant') {
       kind = roll < 0.42 ? 'bloomling' : roll < 0.66 ? 'mossling' : roll < 0.79 ? 'thornspitter' : roll < 0.88 ? 'wisp' : 'brambleback';
     } else {
       kind = roll < 0.55 ? 'mossling' : roll < 0.75 ? 'thornspitter' : roll < 0.9 ? 'wisp' : 'brambleback';
     }
     const spawnY = kind === 'wisp' ? y + 2.1 : y + 0.02;
-    this.spawnEnemy(kind, x, spawnY, variant);
+    this.spawnEnemy(kind, x, spawnY, UNDEAD_KINDS.includes(kind) ? null : variant);
     const palette: Record<string, { colors: string[]; ring: string }> = {
       mossling: { colors: ['#8df2bc', '#d6ffe6', '#ffffff'], ring: '#8df2bc' },
       bloomling: { colors: ['#ff8fd8', '#ffd0f0', '#ffffff'], ring: '#ff8fd6' },
       thornspitter: { colors: ['#9bd46a', '#ffd36b', '#ffffff'], ring: '#9bd46a' },
       wisp: { colors: ['#c3a4ff', '#8ff7ff', '#ffffff'], ring: '#b28cff' },
       brambleback: { colors: ['#b0764a', '#9bd46a', '#ffffff'], ring: '#c98a5a' },
+      zombie: { colors: ['#6fae72', '#2f4a34', '#d6ffb0', '#ffffff'], ring: '#7fd48a' },
+      skeleton: { colors: ['#e8e4d2', '#b8b29a', '#ff8a6a', '#ffffff'], ring: '#e8e4d2' },
     };
     const variantGlow: Record<string, string> = { desert: '#ffb056', snow: '#8fd8ff', mire: '#c08cff', astral: '#ff8ed8' };
     const pal = palette[kind];
@@ -1113,6 +1162,96 @@ export class Game {
     const colors = variant ? [variantGlow[variant], '#ffffff', '#dff6ff'] : pal.colors;
     this.fx.ring(x, spawnY + 0.5, ring, 1.5, 0.4, 0.75);
     this.fx.burst(x, spawnY + 0.5, { count: 8, colors, speed: 3, life: 0.4, size: 0.16, gravity: 2 });
+  }
+
+  // ---------- Day/night cycle ----------
+
+  // Advances the day/night clock, dims the open sky and lights at night, and announces dusk and dawn.
+  private updateDayNight(dt: number): void {
+    this.dayClock = (this.dayClock + dt / DAY_LENGTH) % 1;
+    const night = this.isNightTime();
+    if (night !== this.wasNight) {
+      this.wasNight = night;
+      if (night) {
+        this.ui.toast('Night falls. Zombies and skeletons roam the surface.', 'info', 3600);
+      } else {
+        this.ui.toast('Dawn breaks. Sunlight burns the surface undead.', 'info', 3600);
+        this.burnSurfaceUndead();
+      }
+    }
+    const openSky = this.areaBand === 'surface' || this.areaBand === 'zenith';
+    const dark = night && openSky;
+    this.nightAmount += ((dark ? 1 : 0) - this.nightAmount) * Math.min(1, dt * 0.9);
+    const n = this.nightAmount;
+    this.background.setNight(dark ? 1 : 0);
+    this.ambientLight.intensity = 0.42 * (1 - 0.42 * n);
+    this.hemiLight.intensity = 1.05 * (1 - 0.45 * n);
+    this.sunLight.intensity = 1.35 * (1 - 0.78 * n);
+  }
+
+  // At dawn, undead caught on the open surface burn away. Undead in caves stay.
+  private burnSurfaceUndead(): void {
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (!e.alive || !UNDEAD_KINDS.includes(e.kind)) continue;
+      const area = this.computeArea(e.x, e.y);
+      if (area.band !== 'surface' && area.band !== 'zenith') continue;
+      this.fx.burst(e.x, e.y + 0.5, { count: 16, colors: ['#ffd27a', '#ff8a3c', '#ffffff'], speed: 4, life: 0.5, size: 0.2, gravity: -2 });
+      this.fx.ring(e.x, e.y + 0.5, '#ffb14a', 1.5, 0.4, 0.8);
+      e.destroy(this.scene);
+      this.enemies.splice(i, 1);
+    }
+  }
+
+  // ---------- Cave monsters ----------
+
+  // Zombies and skeletons crawl out of the dark around the player below ground.
+  private updateCaveSpawns(dt: number): void {
+    const band = this.areaBand;
+    if (band !== 'underground' && band !== 'caverns' && band !== 'core') return;
+    this.caveSpawnTimer -= dt;
+    if (this.caveSpawnTimer > 0) return;
+    this.caveSpawnTimer = 2.4;
+    const p = this.player;
+    // Count the creatures already near the player: undead never pile up in one cave room, and a
+    // crowded cave room stops new arrivals.
+    let near = 0;
+    let nearby = 0;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      if (Math.abs(e.x - p.x) < 40 && Math.abs(e.y - p.y) < 30) {
+        nearby++;
+        if (UNDEAD_KINDS.includes(e.kind) && Math.abs(e.x - p.x) < 30 && Math.abs(e.y - p.y) < 22) near++;
+      }
+    }
+    if (near >= CAVE_UNDEAD_TARGET || nearby >= 24) return;
+    const w = this.world;
+    const pRow = yToRow(clamp(p.y, 0, WORLD_H - 0.01));
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const col = Math.floor(p.x + side * (9 + Math.random() * 17));
+      if (col < 3 || col > WORLD_W - 4) continue;
+      const row = clamp(pRow + Math.floor((Math.random() * 2 - 1) * 8), 1, WORLD_H - 3);
+      // Find a solid floor near that row with two open cells above it.
+      let floorRow = -1;
+      for (let r = row - 3; r <= row + 3; r++) {
+        if (r < 1 || r > WORLD_H - 3) continue;
+        if (!w.isSolid(col, r)) continue;
+        if (w.getTile(col, r - 1) !== Tile.Air || w.getTile(col, r - 2) !== Tile.Air) continue;
+        if (w.isReservedCell(col, r - 2) || w.isReservedCell(col, r - 1)) continue;
+        floorRow = r;
+        break;
+      }
+      if (floorRow < 0) continue;
+      const x = col + 0.5;
+      const y = rowTopY(floorRow) + 0.02;
+      if (Math.abs(x - p.x) < 7 || Math.abs(y - p.y) > 12) continue;
+      const kind: EnemyKind = Math.random() < 0.55 ? 'zombie' : 'skeleton';
+      this.spawnEnemy(kind, x, y);
+      this.fx.ring(x, y + 0.5, kind === 'zombie' ? '#8fe08a' : '#efe6c4', 1.4, 0.4, 0.7);
+      this.fx.burst(x, y + 0.5, { count: 8, colors: [kind === 'zombie' ? '#6fae72' : '#ece7d6', '#ffffff', '#2a3a4a'], speed: 3, life: 0.4, size: 0.16, gravity: 2 });
+      return;
+    }
   }
 
   // ---------- Wild gathering nodes (Glowherb & Ember Cap) ----------
@@ -1706,7 +1845,9 @@ export class Game {
       return;
     }
 
+    this.updateDayNight(dt);
     if (!p.dead && !this.bossFightActive && !this.pendingVictory) this.updateWildRespawns(dt);
+    if (!p.dead && !this.pendingVictory) this.updateCaveSpawns(dt);
 
     updateStarPickups(this.starPickups, dt, this.time);
     this.updateGatherRespawns(dt);
@@ -3119,7 +3260,7 @@ export class Game {
         ? [['transmutation', 0.15], ['augmentation', 0.09], ['scouring', 0.05], ['exalted', 0.025], ['soulPrism', 0.07]]
         : kind === 'thornspitter' || kind === 'wisp'
           ? [['transmutation', 0.13], ['augmentation', 0.08], ['scouring', 0.05], ['exalted', 0.02], ['soulPrism', 0.05]]
-          : kind === 'mossling'
+          : kind === 'mossling' || kind === 'zombie' || kind === 'skeleton'
             ? [['transmutation', 0.10], ['augmentation', 0.06], ['scouring', 0.04], ['exalted', 0.02], ['soulPrism', 0.045]]
             : [['transmutation', 0.08], ['augmentation', 0.05], ['scouring', 0.035], ['exalted', 0.015], ['soulPrism', 0.035]];
     // GDD §7.3: Hardmode orbs start to drop once The Shattering breaks the seal.
@@ -3127,7 +3268,7 @@ export class Game {
       const bonus = kind === 'golem' ? 0.05
         : kind === 'bloomling' || kind === 'brambleback' ? 0.03
           : kind === 'thornspitter' || kind === 'wisp' ? 0.025
-            : kind === 'mossling' ? 0.02 : 0.018;
+            : kind === 'mossling' || kind === 'zombie' || kind === 'skeleton' ? 0.02 : 0.018;
       rates.push(['corrupted', bonus]);
     }
     let acc = 0;
@@ -3150,6 +3291,8 @@ export class Game {
       wisp: { xp: 20, goldMin: 12, goldSpan: 7, stones: 1, stoneChance: 0.25, dust: 1, dustChance: 0.6 },
       brambleback: { xp: 34, goldMin: 20, goldSpan: 11, stones: 1, stoneChance: 1, dust: 2, dustChance: 1 },
       golem: { xp: 240, goldMin: 180, goldSpan: 70, stones: 3, stoneChance: 1, dust: 3, dustChance: 1 },
+      zombie: { xp: 24, goldMin: 14, goldSpan: 8, stones: 1, stoneChance: 0.4, dust: 1, dustChance: 0.45 },
+      skeleton: { xp: 26, goldMin: 15, goldSpan: 8, stones: 1, stoneChance: 0.4, dust: 1, dustChance: 0.55 },
     };
     const cfg = table[kind];
     // Creatures of the outer biomes are tougher: more XP and gold, and a chance of a biome material.
@@ -3726,7 +3869,7 @@ export class Game {
   }
 
   cheatSpawnMob(kind: string, variant: string): string {
-    const allowed: EnemyKind[] = [...WILD_KINDS, 'drone', 'golem'];
+    const allowed: EnemyKind[] = [...WILD_KINDS, 'zombie', 'skeleton', 'drone', 'golem'];
     if (!allowed.includes(kind as EnemyKind)) return 'Unknown creature.';
     const v = (['desert', 'snow', 'mire', 'astral'] as string[]).includes(variant) ? variant as EnemyVariantId : null;
     const p = this.player;

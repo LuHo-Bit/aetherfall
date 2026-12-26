@@ -58,15 +58,17 @@ const CAVE_MOUTH_ROW = 23 + SKY_ROWS;
 // Glass spires that can rise on the desert surface when the Glassification is active.
 export const PRISM_SURFACE_OFFSETS = [16, 120, 240, 500, 600, 680, 1200, 1400, 1520, 1600, 1680];
 // World columns: the home camp and its surroundings moved to the middle of the Verdant Expanse.
-export const VERDANT_BLOOM_SPAWN_COLS = [34, 40, 50, 56].map((c) => HOME_X0 + c);
+// Initial creatures stay outside the safe zone around the sanctuary (72 tiles from the camp), so
+// the player starts in peace and the wilds begin further out.
+export const VERDANT_BLOOM_SPAWN_COLS = [82, 94, 106, 120].map((c) => HOME_X0 + c);
 export const VERDANT_INITIAL_SPAWNS: {
   kind: 'mossling' | 'bloomling' | 'thornspitter' | 'wisp' | 'brambleback';
   cols: number[];
 }[] = [
-  { kind: 'mossling', cols: [30, 42, 47, 52, 63].map((c) => HOME_X0 + c) },
-  { kind: 'thornspitter', cols: [41, 57].map((c) => HOME_X0 + c) },
-  { kind: 'wisp', cols: [45, 66].map((c) => HOME_X0 + c) },
-  { kind: 'brambleback', cols: [53].map((c) => HOME_X0 + c) },
+  { kind: 'mossling', cols: [84, 98, 112, 126, 140].map((c) => HOME_X0 + c) },
+  { kind: 'thornspitter', cols: [90, 130].map((c) => HOME_X0 + c) },
+  { kind: 'wisp', cols: [104, 146].map((c) => HOME_X0 + c) },
+  { kind: 'brambleback', cols: [118].map((c) => HOME_X0 + c) },
   { kind: 'bloomling', cols: VERDANT_BLOOM_SPAWN_COLS },
 ];
 

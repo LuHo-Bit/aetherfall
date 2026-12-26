@@ -35,6 +35,8 @@ export const CHEAT_MOBS: { id: EnemyKind; name: string }[] = [
   { id: 'brambleback', name: 'Brambleback' },
   { id: 'drone', name: 'Drone' },
   { id: 'golem', name: 'Deepstone Golem (mini-boss)' },
+  { id: 'zombie', name: 'Zombie' },
+  { id: 'skeleton', name: 'Skeleton' },
 ];
 
 export const CHEAT_VARIANTS: { id: string; name: string }[] = [
