@@ -131,6 +131,13 @@ export function createWeapon(id: WeaponId): ItemInstance {
   };
 }
 
+// One refinement record per weapon type, the same way every pickaxe tier keeps its own record.
+export function createDefaultWeapons(): Record<WeaponId, ItemInstance> {
+  const out = {} as Record<WeaponId, ItemInstance>;
+  for (const id of WEAPON_IDS) out[id] = createWeapon(id);
+  return out;
+}
+
 export function createDefaultPickaxe(id: PickaxeId = 'copperPickaxe'): ItemInstance {
   const def = PICKAXE_DEFS[id];
   return {
@@ -240,6 +247,7 @@ export function createDefaultSave(seed: number = DEFAULT_MAP_SEED): SaveData {
     version: SAVE_VERSION,
     seed,
     sword: createDefaultSword(),
+    weapons: createDefaultWeapons(),
     pickaxes: createDefaultPickaxes(),
     orbs: createDefaultOrbs(),
     relics: [],
@@ -616,9 +624,9 @@ function addTool(hotbar: (InvStack | null)[], pack: (InvStack | null)[], cap: nu
   else invAdd(hotbar, pack, cap, tool, 1, true);
 }
 
-// The sword must always exist somewhere in the carried inventory so a damaged save cannot soft-lock combat.
+// At least one weapon must exist somewhere in the carried inventory so a damaged save cannot soft-lock combat.
 function ensureSword(hotbar: (InvStack | null)[], pack: (InvStack | null)[], cap: number, seenTools: Set<string>): void {
-  if (seenTools.has('sword')) return;
+  if (WEAPON_IDS.some((id) => seenTools.has(id))) return;
   addTool(hotbar, pack, cap, 'sword');
   seenTools.add('sword');
 }
@@ -721,14 +729,24 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const rawAffixes = isRecord(rawSword.affixes) ? rawSword.affixes : {};
   const swordId: WeaponId = typeof rawSword.id === 'string' && (WEAPON_IDS as string[]).includes(rawSword.id)
     ? rawSword.id as WeaponId : 'sword';
-  const sword: ItemInstance = {
-    ...createWeapon(swordId),
-    upgradeLevel: cleanInt(rawSword.upgradeLevel, 0, 0, 9),
-    affixes: {
-      prefix: cleanAffix(rawAffixes.prefix, 'prefix'),
-      suffix: cleanAffix(rawAffixes.suffix, 'suffix'),
-    },
-  };
+  // Every owned weapon keeps its own record. Older saves stored only `sword`: it becomes the one weapon
+  // they own, and a second weapon forged before this change keeps its id here.
+  const rawWeapons = isRecord(raw.weapons) ? raw.weapons : null;
+  const weapons = createDefaultWeapons();
+  for (const id of WEAPON_IDS) {
+    const rawItem = rawWeapons && isRecord(rawWeapons[id]) ? rawWeapons[id] : (rawWeapons ? null : id === swordId ? rawSword : null);
+    if (!rawItem) continue;
+    const aff = isRecord(rawItem.affixes) ? rawItem.affixes : {};
+    weapons[id] = {
+      ...createWeapon(id),
+      upgradeLevel: cleanInt(rawItem.upgradeLevel, 0, 0, 9),
+      affixes: {
+        prefix: cleanAffix(aff.prefix, 'prefix'),
+        suffix: cleanAffix(aff.suffix, 'suffix'),
+      },
+    };
+  }
+  const sword: ItemInstance = weapons[swordId];
   // Version 6 and older kept one pickaxe: it becomes the Astral Pickaxe and keeps its +level.
   const rawPickaxes = isRecord(raw.pickaxes) ? raw.pickaxes : null;
   const oldPickaxe = !rawPickaxes && isRecord(raw.pickaxe) ? raw.pickaxe : null;
@@ -773,6 +791,19 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     inventory = migrateLegacyInventory(raw.hotbar, raw.bagLayout, rem, cap);
   } else {
     inventory = cleanSlotInventory(raw.hotbar, raw.pack, cap);
+  }
+  // Older saves used the single key 'sword' for whatever weapon was equipped. That stack becomes the
+  // weapon it really was, and the starter Astral Greatsword comes back as a second weapon.
+  if (!rawWeapons && swordId !== 'sword') {
+    const rename = (slots: (InvStack | null)[]): void => {
+      for (const s of slots) if (s && s.key === 'sword') s.key = swordId;
+    };
+    rename(inventory.hotbar);
+    rename(inventory.pack);
+    for (const c of chests) rename(c.slots);
+    if (![...inventory.hotbar, ...inventory.pack].some((s) => s?.key === 'sword')) {
+      invAdd(inventory.hotbar, inventory.pack, cap, 'sword', 1, true);
+    }
   }
   // Old saves kept one shared pickaxe: if it was carried, a migrated 'pickaxe' stack in a chest is a duplicate.
   if (!rawPickaxes) {
@@ -873,6 +904,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     version: SAVE_VERSION,
     seed: cleanInt(raw.seed, base.seed, 0, MAX_MAP_SEED),
     sword,
+    weapons,
     pickaxes,
     orbs: cleanOrbs(raw.orbs, base.orbs),
     // Older saves had no relics field: they start with none forged.

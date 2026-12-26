@@ -180,6 +180,10 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
   },
 };
 
+export function isWeaponId(key: unknown): key is WeaponId {
+  return typeof key === 'string' && (WEAPON_IDS as string[]).includes(key);
+}
+
 export function weaponDef(id: string): WeaponDef {
   return WEAPON_DEFS[id as WeaponId] ?? WEAPON_DEFS.sword;
 }

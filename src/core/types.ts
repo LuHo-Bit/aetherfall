@@ -249,8 +249,8 @@ export type WeaponClass = 'melee' | 'ranged' | 'magic' | 'summoner' | 'rogue' | 
 export type WeaponId = 'sword' | 'spear' | 'axe' | 'bow' | 'gun' | 'staff' | 'tome' | 'whip' | 'minionPod' | 'dagger' | 'throwing' | 'wrench' | 'turret';
 // Pickaxe tiers (GDD §6.5). Each tier is its own tool item with its own refinement level.
 export type PickaxeId = 'copperPickaxe' | 'ironPickaxe' | 'astralPickaxe' | 'starMetalPickaxe' | 'ignisPickaxe';
-// What the Ashen Anvil can refine: the equipped weapon or any pickaxe tier.
-export type RefineTarget = 'sword' | PickaxeId;
+// What the Ashen Anvil can refine: any forged weapon or any pickaxe tier.
+export type RefineTarget = WeaponId | PickaxeId;
 export type WeaponKind = 'melee' | 'shot' | 'minion' | 'turret';
 
 // Per-class mastery: XP and level feed the class tree, and `ranks` stores allocated skill nodes.
@@ -324,8 +324,8 @@ export interface Resources {
 export type ItemKey = Exclude<keyof Resources, 'gold' | 'stones'>;
 
 // Tools live in the same slot inventory as every other item (Terraria-style), so they can be moved freely.
-// Every pickaxe tier is its own tool key, plus the single equipped weapon slot ('sword').
-export type ToolKey = PickaxeId | 'sword';
+// Every pickaxe tier and every weapon is its own tool key, so a player can own many weapons at once.
+export type ToolKey = PickaxeId | WeaponId;
 export type InvKey = ItemKey | ToolKey;
 export interface InvStack {
   key: InvKey;
@@ -373,7 +373,10 @@ export interface TombstoneSave {
 export interface SaveData {
   version: number;
   seed: number;
+  // The equipped weapon (always mirrors weapons[sword.id]); kept as `sword` for older saves and code.
   sword: ItemInstance;
+  // One refinement record per weapon type; a weapon is owned while its tool key sits in a slot.
+  weapons: Record<WeaponId, ItemInstance>;
   // One refinement record per pickaxe tier; the tier is owned while its tool key sits in a slot.
   pickaxes: Record<PickaxeId, ItemInstance>;
   orbs: OrbCounts;

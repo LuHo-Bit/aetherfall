@@ -4,7 +4,7 @@ import type { AudioEngine } from '../core/audio';
 import type { Effects } from '../fx/effects';
 import type { LiquidInfo, World } from '../world/world';
 import {
-  WORLD_W, clamp, lerp, easeOutCubic, easeInOutQuad,
+  WORLD_W, clamp, lerp, easeOutCubic, easeInOutQuad, type WeaponId,
 } from '../core/types';
 import { isZenithPosition } from '../world/biomes';
 import { stepBody } from '../world/physics';
@@ -12,7 +12,7 @@ import {
   getCapeTexture, getShadowTexture, getGlowTexture,
 } from '../world/textures';
 
-export type HeldKind = 'pickaxe' | 'sword' | 'other';
+export type HeldKind = 'pickaxe' | 'weapon';
 
 const RUN_SPEED = 6.4;
 const GRAVITY = 34;
@@ -36,9 +36,20 @@ const LIQUID_EXIT_BAND = 0.45;
 const ROPE_CLIMB_UP = 6.6;
 const ROPE_CLIMB_DOWN = 10.5;
 const ROPE_HOP = 0.26;
-const ATTACK_DUR = 0.4;
+// Swing timeline: a short wind-up, a fast strike that lands the hit, then a quick recovery.
+const ATTACK_DUR = 0.3;
+const SWING_WINDUP = 0.04;
+const SWING_END = 0.17;
+const SWING_HIT = 0.065;
 const HURT_INVULN = 0.85;
 const SWORD_REST = -2.25;
+// Rest angle of the weapon in hand, per weapon type.
+const WEAPON_REST: Record<string, number> = {
+  sword: SWORD_REST, spear: SWORD_REST, axe: SWORD_REST, dagger: SWORD_REST, wrench: SWORD_REST,
+  whip: -2.0, throwing: -1.9, minionPod: -1.7, turret: -1.55, gun: -1.45, staff: -2.05, bow: 0, tome: 0.15,
+};
+// Melee weapons sweep a slash arc; the others kick back like a recoil.
+const WEAPON_SWING = new Set<string>(['sword', 'spear', 'axe', 'dagger', 'wrench', 'whip']);
 
 function lerpAngle(a: number, b: number, t: number): number {
   let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -104,9 +115,16 @@ export class Player {
   private swingHitDone = true;
   private swingReady = false;
   private toolSwingT = 1;
-  private heldKind: HeldKind = 'sword';
+  private heldKind: HeldKind = 'weapon';
   private swordAwakened = false;
   private swordLevel = 0;
+  // Every weapon type has its own hand model, tinted to the weapon colour.
+  private weaponGroups = new Map<string, THREE.Group>();
+  private weaponTintMats = new Map<string, THREE.MeshStandardMaterial[]>();
+  private weaponGlows = new Map<string, THREE.Sprite>();
+  private weaponTips = new Map<string, THREE.Object3D>();
+  private activeWeapon: WeaponId = 'sword';
+  private tintColor = '#8ff7ff';
   private pickAwakened = false;
   private pickLevel = 0;
 
@@ -389,7 +407,7 @@ export class Player {
       color: '#7ff7ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide, depthWrite: false, depthTest: false, toneMapped: false,
     });
-    this.slashMesh = new THREE.Mesh(new THREE.RingGeometry(0.86, 1.62, 30, 1, -1.05, 2.1), slashMat);
+    this.slashMesh = new THREE.Mesh(new THREE.RingGeometry(0.7, 1.76, 32, 1, -1.25, 2.5), slashMat);
     this.slashMesh.visible = false;
     this.slashMesh.renderOrder = 15;
     this.slashPivot.add(this.slashMesh);
@@ -397,12 +415,242 @@ export class Player {
       color: '#ffd36b', transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide, depthWrite: false, depthTest: false, toneMapped: false,
     });
-    this.slashMesh2 = new THREE.Mesh(new THREE.RingGeometry(0.6, 1.85, 30, 1, -0.92, 1.84), slashMat2);
+    this.slashMesh2 = new THREE.Mesh(new THREE.RingGeometry(0.52, 1.96, 32, 1, -1.05, 2.1), slashMat2);
     this.slashMesh2.visible = false;
     this.slashMesh2.renderOrder = 14;
     this.slashPivot.add(this.slashMesh2);
 
+    // Register the sword group as the first weapon model, and build the other twelve.
+    this.weaponGroups.set('sword', this.swordGroup);
+    this.weaponTintMats.set('sword', [this.bladeMat]);
+    this.weaponGlows.set('sword', this.bladeGlow);
+    this.weaponTips.set('sword', this.swordTip);
+    this.buildExtraWeaponModels();
+
     scene.add(this.group);
+  }
+
+  // Builds one hand model per weapon type so the item in hand always matches the equipped weapon.
+  private buildExtraWeaponModels(): void {
+    interface Parts {
+      tint: THREE.MeshStandardMaterial; metal: THREE.MeshStandardMaterial; dark: THREE.MeshStandardMaterial;
+      wood: THREE.MeshStandardMaterial; glow: (x: number, y: number, sx: number, sy: number) => THREE.Sprite;
+      tip: (y: number) => void;
+    }
+    const make = (id: WeaponId, rest: number, build: (g: THREE.Group, m: Parts) => void): void => {
+      const g = new THREE.Group();
+      g.position.copy(this.swordGroup.position);
+      g.rotation.z = rest;
+      g.visible = false;
+      const tint = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.9, roughness: 0.3, metalness: 0.45 });
+      const metal = new THREE.MeshStandardMaterial({ color: '#c7d2e0', roughness: 0.35, metalness: 0.7 });
+      const dark = new THREE.MeshStandardMaterial({ color: '#3a4356', roughness: 0.55, metalness: 0.5 });
+      const wood = new THREE.MeshStandardMaterial({ color: '#6b4a33', roughness: 0.8 });
+      const glow = (x: number, y: number, sx: number, sy: number): THREE.Sprite => {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: getGlowTexture(), color: '#ffffff', transparent: true, opacity: 0.3,
+          blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+        }));
+        sp.position.set(x, y, 0.06);
+        sp.scale.set(sx, sy, 1);
+        g.add(sp);
+        return sp;
+      };
+      const tipObj = new THREE.Object3D();
+      const tip = (y: number): void => { tipObj.position.y = y; g.add(tipObj); };
+      build(g, { tint, metal, dark, wood, glow, tip });
+      this.upper.add(g);
+      this.weaponGroups.set(id, g);
+      this.weaponTintMats.set(id, [tint]);
+      this.weaponTips.set(id, tipObj);
+      const gs = g.children.find((c): c is THREE.Sprite => c instanceof THREE.Sprite);
+      if (gs) this.weaponGlows.set(id, gs);
+    };
+
+    // ----- Spear: long shaft with a crystal point -----
+    make('spear', WEAPON_REST.spear, (g, { tint, wood, tip }) => {
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.042, 2.05, 8), wood);
+      shaft.position.y = 0.7; g.add(shaft);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.4, 6), tint);
+      head.position.y = 1.93; g.add(head);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.09, 8), tint);
+      collar.position.y = 1.7; g.add(collar);
+      const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.05, 0.03), tint);
+      ribbon.position.set(0.11, 1.62, 0); ribbon.rotation.z = 0.5; g.add(ribbon);
+      tip(2.12);
+    });
+
+    // ----- Axe: heavy double head on a short haft -----
+    make('axe', WEAPON_REST.axe, (g, { tint, wood, dark, tip }) => {
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.052, 1.28, 8), wood);
+      shaft.position.y = 0.48; g.add(shaft);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.42, 0.1), tint);
+      head.position.set(0.2, 1.03, 0); g.add(head);
+      const edge = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.54, 0.075), tint);
+      edge.position.set(0.44, 1.03, 0); g.add(edge);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.2, 0.13), dark);
+      back.position.set(-0.1, 1.03, 0); g.add(back);
+      const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.24, 8), dark);
+      wrap.position.y = 0.08; g.add(wrap);
+      tip(1.12);
+    });
+
+    // ----- Bow: curved limbs, a string and a nocked arrow -----
+    make('bow', WEAPON_REST.bow, (g, { tint, wood, glow, tip }) => {
+      const R = 0.64, arc = 2.4;
+      const limb = new THREE.Mesh(new THREE.TorusGeometry(R, 0.048, 8, 24, arc), wood);
+      limb.rotation.z = -arc / 2; limb.position.set(-0.34, 0.12, 0); g.add(limb);
+      const ty = Math.sin(arc / 2) * R;
+      const tx = Math.cos(arc / 2) * R - 0.34;
+      const string = new THREE.Mesh(new THREE.BoxGeometry(0.016, ty * 2, 0.016), new THREE.MeshBasicMaterial({ color: '#e6f7ff' }));
+      string.position.set(tx, 0.12, 0); g.add(string);
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.24, 8), new THREE.MeshStandardMaterial({ color: '#2f8f7a', roughness: 0.6 }));
+      grip.position.set(R - 0.34, 0.12, 0); g.add(grip);
+      const arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.86, 6), new THREE.MeshStandardMaterial({ color: '#ffe9b8', emissive: '#7a5a20', emissiveIntensity: 0.4 }));
+      arrow.rotation.z = -Math.PI / 2; arrow.position.set(tx + 0.5, 0.12, 0.03); g.add(arrow);
+      const point = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 4), tint);
+      point.rotation.z = -Math.PI / 2; point.position.set(tx + 1.0, 0.12, 0.03); g.add(point);
+      glow(R - 0.34, 0.24, 1.0, 1.3);
+      tip(tx + 1.05);
+    });
+
+    // ----- Gun: compact carbine with a glowing muzzle -----
+    make('gun', WEAPON_REST.gun, (g, { tint, metal, dark, glow, tip }) => {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.44, 0.11), dark);
+      body.position.y = 0.26; g.add(body);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.056, 0.64, 8), metal);
+      barrel.position.y = 0.8; g.add(barrel);
+      const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.1, 8), tint);
+      muzzle.position.y = 1.13; g.add(muzzle);
+      const sight = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.05), tint);
+      sight.position.set(0.09, 0.52, 0); g.add(sight);
+      const stock = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.24, 0.12), metal);
+      stock.position.set(-0.1, -0.02, 0); stock.rotation.z = 0.3; g.add(stock);
+      glow(0, 1.13, 0.8, 0.8);
+      tip(1.18);
+    });
+
+    // ----- Staff: tall wood shaft with a floating crystal -----
+    make('staff', WEAPON_REST.staff, (g, { tint, wood, glow, tip }) => {
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.052, 1.5, 8), wood);
+      shaft.position.y = 0.56; g.add(shaft);
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.17, 0), tint);
+      crystal.position.y = 1.46; crystal.scale.y = 1.35; g.add(crystal);
+      for (const sx of [-1, 1]) {
+        const prong = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.32, 5), wood);
+        prong.position.set(sx * 0.13, 1.34, 0); prong.rotation.z = sx * -0.35; g.add(prong);
+      }
+      glow(0, 1.46, 1.3, 1.3);
+      tip(1.66);
+    });
+
+    // ----- Tome: a floating book beside the hand -----
+    make('tome', WEAPON_REST.tome, (g, { tint, metal, glow, tip }) => {
+      const book = new THREE.Group();
+      const cover = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.48, 0.08), new THREE.MeshStandardMaterial({ color: '#2f5f8f', roughness: 0.55 }));
+      book.add(cover);
+      const pages = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.43, 0.1), tint);
+      pages.position.z = 0.02; book.add(pages);
+      const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.48, 8), metal);
+      spine.position.x = -0.19; book.add(spine);
+      const rune = new THREE.Mesh(new THREE.OctahedronGeometry(0.085, 0), tint);
+      rune.position.set(0.02, 0, 0.1); book.add(rune);
+      book.position.set(0.26, 0.66, 0.12);
+      book.rotation.set(0.18, -0.25, -0.14);
+      g.add(book);
+      glow(0.26, 0.66, 1.1, 1.2);
+      tip(0.8);
+    });
+
+    // ----- Whip: a coil of living vine on a short grip -----
+    make('whip', WEAPON_REST.whip, (g, { tint, dark, glow, tip }) => {
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.056, 0.3, 8), dark);
+      grip.position.y = 0.1; g.add(grip);
+      for (let i = 0; i < 3; i++) {
+        const coil = new THREE.Mesh(new THREE.TorusGeometry(0.18 - i * 0.02, 0.036, 6, 14), tint);
+        coil.position.set(0.02 * i, 0.4 + i * 0.13, 0); coil.rotation.set(Math.PI / 2, 0, 0.3 * i); g.add(coil);
+      }
+      glow(0, 0.46, 0.95, 1.15);
+      tip(0.72);
+    });
+
+    // ----- Minion pod: a glowing seed pod with two leaves -----
+    make('minionPod', WEAPON_REST.minionPod, (g, { tint, wood, glow, tip }) => {
+      const pod = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), tint);
+      pod.position.y = 0.24; pod.scale.set(1, 1.25, 1); g.add(pod);
+      for (const sx of [-1, 1]) {
+        const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.28, 5), wood);
+        leaf.position.set(sx * 0.13, 0.48, 0); leaf.rotation.z = sx * -0.7; g.add(leaf);
+      }
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.032, 0.26, 6), wood);
+      stem.position.y = -0.02; g.add(stem);
+      glow(0, 0.24, 0.95, 0.95);
+      tip(0.44);
+    });
+
+    // ----- Dagger: a short blade -----
+    make('dagger', WEAPON_REST.dagger, (g, { tint, dark, glow, tip }) => {
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.042, 0.2, 8), dark);
+      grip.position.y = 0.05; g.add(grip);
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.055, 0.075), dark);
+      guard.position.y = 0.16; g.add(guard);
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.46, 0.04), tint);
+      blade.position.y = 0.43; g.add(blade);
+      const point = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 4), tint);
+      point.position.y = 0.74; point.rotation.y = Math.PI / 4; point.scale.z = 0.5; g.add(point);
+      glow(0, 0.46, 0.7, 1.0);
+      tip(0.83);
+    });
+
+    // ----- Throwing knives: a fan of three small blades -----
+    make('throwing', WEAPON_REST.throwing, (g, { tint, glow, tip }) => {
+      const hiltMat = new THREE.MeshStandardMaterial({ color: '#4a3a5c', roughness: 0.7 });
+      [-0.34, 0, 0.34].forEach((a, i) => {
+        const knife = new THREE.Group();
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.03), tint);
+        blade.position.y = 0.3; knife.add(blade);
+        const point = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.11, 4), tint);
+        point.position.y = 0.53; knife.add(point);
+        const hilt = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.15, 0.045), hiltMat);
+        hilt.position.y = 0.07; knife.add(hilt);
+        knife.rotation.z = a; knife.position.set(i * 0.06, 0, 0.035 * i); g.add(knife);
+      });
+      glow(0.06, 0.36, 0.95, 1.0);
+      tip(0.56);
+    });
+
+    // ----- Wrench: heavy club with an open jaw -----
+    make('wrench', WEAPON_REST.wrench, (g, { tint, metal, dark, tip }) => {
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.056, 0.95, 8), metal);
+      handle.position.y = 0.43; g.add(handle);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.11), metal);
+      head.position.y = 0.99; g.add(head);
+      for (const sx of [-1, 1]) {
+        const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.24, 0.11), metal);
+        jaw.position.set(sx * 0.175, 1.18, 0); g.add(jaw);
+      }
+      const bolt = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), tint);
+      bolt.position.set(0, 0.99, 0.07); g.add(bolt);
+      const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.066, 0.2, 8), dark);
+      wrap.position.y = 0.06; g.add(wrap);
+      tip(1.2);
+    });
+
+    // ----- Turret kit: a folded sentry box with a lit lamp -----
+    make('turret', WEAPON_REST.turret, (g, { tint, metal, dark, glow, tip }) => {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.22), dark);
+      box.position.y = 0.18; g.add(box);
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.06, 0.24), metal);
+      lid.position.y = 0.35; g.add(lid);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.078, 10, 8), tint);
+      lamp.position.set(0.05, 0.43, 0.05); g.add(lamp);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.34, 6), metal);
+      barrel.position.set(0.12, 0.64, 0); g.add(barrel);
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.05), metal);
+      handle.position.y = 0.46; handle.rotation.z = 0.2; g.add(handle);
+      glow(0.05, 0.43, 0.8, 0.8);
+      tip(0.7);
+    });
   }
 
   // ---------- Public API ----------
@@ -444,8 +692,10 @@ export class Player {
     this.heldKind = kind;
     const showPick = kind === 'pickaxe';
     this.pickGroup.visible = showPick;
-    this.swordGroup.visible = !showPick;
+    for (const [wid, g] of this.weaponGroups) g.visible = !showPick && wid === this.activeWeapon;
   }
+
+  getActiveWeapon(): WeaponId { return this.activeWeapon; }
 
   face(dir: number): void {
     if (dir > 0) this.facing = 1;
@@ -461,53 +711,43 @@ export class Player {
   get centerX(): number { return this.x; }
   get centerY(): number { return this.y + 0.45; }
 
-  setSwordTier(level: number, awakened: boolean): void {
+  // Shows the hand model for the equipped weapon, tinted to its colour (gold when awakened).
+  setWeaponModel(id: WeaponId, level: number, awakened: boolean, tint: string): void {
+    this.activeWeapon = id;
     this.swordLevel = level;
     this.swordAwakened = awakened;
-    if (awakened) {
-      this.bladeMat.color.set('#fff0bd');
-      this.bladeMat.emissive.set('#ffb347');
-      this.bladeMat.emissiveIntensity = 3.2;
-      this.bladeCoreMat.color.set('#fffbe8');
-      this.bladeCoreMat.emissive.set('#ffe6a6');
-      this.bladeCoreMat.emissiveIntensity = 3.4;
-      this.guardMat.color.set('#ffe09a');
-      this.guardMat.emissive.set('#b07120');
-      this.guardMat.emissiveIntensity = 1.2;
-      this.bladeGlow.material.color.set('#ffc65a');
-      this.aura.material.color.set('#ffc45a');
-      (this.slashMesh.material as THREE.MeshBasicMaterial).color.set('#ffe3a0');
-      (this.slashMesh2.material as THREE.MeshBasicMaterial).color.set('#7ff7ff');
-    } else {
-      const boosted = level >= 6;
-      this.bladeMat.color.set(boosted ? '#c4faff' : '#a8f4ff');
-      this.bladeMat.emissive.set(boosted ? '#4be4ff' : '#2fc9ee');
-      this.bladeMat.emissiveIntensity = 0.9 + level * 0.14;
-      this.bladeCoreMat.color.set('#ffffff');
-      this.bladeCoreMat.emissive.set('#bffaff');
-      this.bladeCoreMat.emissiveIntensity = 1.7 + level * 0.12;
-      this.guardMat.color.set('#e3b25d');
-      this.guardMat.emissive.set('#5a3a10');
-      this.guardMat.emissiveIntensity = 0.5;
-      this.bladeGlow.material.color.set(boosted ? '#6ff2ff' : '#58e8ff');
-      this.aura.material.color.set('#7ff4ff');
-      (this.slashMesh.material as THREE.MeshBasicMaterial).color.set('#7ff7ff');
-      (this.slashMesh2.material as THREE.MeshBasicMaterial).color.set('#bffaff');
+    this.tintColor = tint;
+    for (const [wid, g] of this.weaponGroups) g.visible = this.heldKind !== 'pickaxe' && wid === id;
+    const mats = this.weaponTintMats.get(id) ?? [];
+    for (const m of mats) {
+      if (awakened) {
+        m.color.set('#fff0bd');
+        m.emissive.set('#ffb347');
+        m.emissiveIntensity = 3.0;
+      } else {
+        m.color.set(tint);
+        m.emissive.set(tint);
+        m.emissiveIntensity = 0.9 + level * 0.12;
+      }
     }
-  }
-
-  // Tints the held blade to the equipped weapon's color (sword stays its own cyan).
-  private weaponTint: string | null = null;
-  setWeaponTint(color: string | null): void {
-    this.weaponTint = color;
-    if (color && !this.swordAwakened && color.toLowerCase() !== '#8ff7ff') {
-      this.bladeMat.color.set(color);
-      this.bladeMat.emissive.set(color);
-      this.bladeGlow.material.color.set(color);
-      (this.slashMesh.material as THREE.MeshBasicMaterial).color.set(color);
-      (this.slashMesh2.material as THREE.MeshBasicMaterial).color.set(color);
-      this.aura.material.color.set(color);
+    // The sword keeps its bright core and gold guard when awakened.
+    if (id === 'sword') {
+      if (awakened) {
+        this.bladeCoreMat.color.set('#fffbe8'); this.bladeCoreMat.emissive.set('#ffe6a6'); this.bladeCoreMat.emissiveIntensity = 3.4;
+        this.guardMat.color.set('#ffe09a'); this.guardMat.emissive.set('#b07120'); this.guardMat.emissiveIntensity = 1.2;
+      } else {
+        const boosted = level >= 6;
+        this.bladeCoreMat.color.set('#ffffff'); this.bladeCoreMat.emissive.set('#bffaff'); this.bladeCoreMat.emissiveIntensity = 1.7 + level * 0.12;
+        this.guardMat.color.set('#e3b25d'); this.guardMat.emissive.set('#5a3a10'); this.guardMat.emissiveIntensity = 0.5;
+        this.bladeMat.color.set(boosted ? '#c4faff' : '#a8f4ff');
+        this.bladeMat.emissive.set(boosted ? '#4be4ff' : '#2fc9ee');
+      }
     }
+    const glow = this.weaponGlows.get(id);
+    if (glow) (glow.material as THREE.SpriteMaterial).color.set(awakened ? '#ffc65a' : tint);
+    this.aura.material.color.set(awakened ? '#ffc45a' : tint);
+    (this.slashMesh.material as THREE.MeshBasicMaterial).color.set(awakened ? '#ffe3a0' : tint);
+    (this.slashMesh2.material as THREE.MeshBasicMaterial).color.set(awakened ? '#ffffff' : tint);
   }
 
   setPickaxeTier(level: number, awakened: boolean, tint = '#8ff7ff'): void {
@@ -549,11 +789,12 @@ export class Player {
   private startSwing(): void {
     this.attackCooldown = this.lastAttackInterval;
     this.attackTimer = ATTACK_DUR;
-    this.swingHitAt = 0.12;
+    // The hit lands at the start of the strike, not after the wind-up has played out.
+    this.swingHitAt = SWING_HIT;
     this.swingHitDone = false;
     this.swingReady = false;
     // A small step-in on the ground makes the swing feel driven instead of static.
-    if (this.grounded && this.dashTimer <= 0) this.vx += this.facing * 1.5;
+    if (this.grounded && this.dashTimer <= 0) this.vx += this.facing * 1.8;
     this.audio.sfx(this.lastAttackHeavy ? 'swingHeavy' : 'swing');
   }
 
@@ -967,9 +1208,12 @@ export class Player {
       this.legB.rotation.z = lerp(this.legB.rotation.z, -0.04, 1 - Math.exp(-dt * 10));
     }
 
-    // Upper body lean and bob
-    const targetLean = dashing ? 0.24 : moving ? -0.07 * Math.min(1, speedNorm) : 0;
-    this.upper.rotation.z = lerp(this.upper.rotation.z, targetLean, 1 - Math.exp(-dt * 12));
+    // Upper body lean: the torso also twists into a melee swing so the whole body drives the hit.
+    const swingTwist = this.attackTimer > 0 && WEAPON_SWING.has(this.activeWeapon)
+      ? Math.sin(clamp((ATTACK_DUR - this.attackTimer) / SWING_END, 0, 1) * Math.PI) * -0.22
+      : 0;
+    const targetLean = (dashing ? 0.24 : moving ? -0.07 * Math.min(1, speedNorm) : 0) + swingTwist;
+    this.upper.rotation.z = lerp(this.upper.rotation.z, targetLean, 1 - Math.exp(-dt * 16));
     this.upper.position.y = 0.5 + (moving ? Math.abs(Math.sin(this.runPhase + 0.6)) * 0.025 : Math.sin(t * 2.2 + 0.5) * 0.012);
     this.headGroup.rotation.z = lerp(this.headGroup.rotation.z, moving ? Math.sin(this.runPhase * 2) * 0.02 : Math.sin(t * 1.3) * 0.035, 1 - Math.exp(-dt * 8));
 
@@ -980,45 +1224,65 @@ export class Player {
     this.cape.rotation.x = Math.sin(t * 3.1) * 0.05;
     this.scarfTail.rotation.z = -(this.capeAngle * 0.8 + 0.1) + Math.sin(t * 5.2) * 0.08;
 
-    // Sword / pickaxe poses
-    const restSword = SWORD_REST;
+    // Weapon pose: melee weapons sweep a fast slash arc, the others kick back like a recoil.
+    const restAngle = WEAPON_REST[this.activeWeapon] ?? SWORD_REST;
+    const wGroup = this.weaponGroups.get(this.activeWeapon) ?? this.swordGroup;
+    const swinger = WEAPON_SWING.has(this.activeWeapon);
     if (this.attackTimer > 0) {
       const e = ATTACK_DUR - this.attackTimer;
-      let angle: number;
-      if (e < 0.06) angle = lerp(restSword, -2.8, easeOutCubic(clamp(e / 0.06, 0, 1)));
-      else if (e < 0.24) angle = lerp(-2.8, 1.38, easeOutCubic(clamp((e - 0.06) / 0.18, 0, 1)));
-      else angle = lerp(1.38, restSword, easeInOutQuad(clamp((e - 0.24) / (ATTACK_DUR - 0.24), 0, 1)));
-      this.swordGroup.rotation.z = angle;
-      // Slash arc flash
-      if (e >= 0.055 && e <= 0.26) {
-        const p = clamp((e - 0.055) / 0.205, 0, 1);
-        this.slashMesh.visible = true;
-        const mat = this.slashMesh.material as THREE.MeshBasicMaterial;
-        mat.opacity = (1 - p) * 0.85;
-        this.slashPivot.rotation.z = lerp(-0.55, 0.5, p);
-        const sc = 0.74 + p * 0.5;
-        this.slashPivot.scale.set(sc, sc, 1);
-        if (this.swordAwakened) {
-          this.slashMesh2.visible = true;
-          const mat2 = this.slashMesh2.material as THREE.MeshBasicMaterial;
-          mat2.opacity = (1 - p) * 0.7;
-          this.slashMesh2.rotation.z = lerp(-0.25, 0.3, p);
+      if (swinger) {
+        let angle: number;
+        if (e < SWING_WINDUP) angle = lerp(restAngle, restAngle - 0.6, easeOutCubic(clamp(e / SWING_WINDUP, 0, 1)));
+        else if (e < SWING_END) angle = lerp(restAngle - 0.6, restAngle + 2.55, easeOutCubic(clamp((e - SWING_WINDUP) / (SWING_END - SWING_WINDUP), 0, 1)));
+        else angle = lerp(restAngle + 2.55, restAngle, easeInOutQuad(clamp((e - SWING_END) / (ATTACK_DUR - SWING_END), 0, 1)));
+        wGroup.rotation.z = angle;
+        // The arm reaches forward a little during the strike.
+        const reach = Math.sin(clamp((e - SWING_WINDUP) / (SWING_END - SWING_WINDUP), 0, 1) * Math.PI);
+        wGroup.position.x = 0.27 + 0.12 * reach;
+        // Slash arc flash and a short weapon-tip trail.
+        const arcStart = SWING_WINDUP * 0.6;
+        const arcEnd = SWING_END + 0.05;
+        if (e >= arcStart && e <= arcEnd) {
+          const p = clamp((e - arcStart) / (arcEnd - arcStart), 0, 1);
+          this.slashMesh.visible = true;
+          const mat = this.slashMesh.material as THREE.MeshBasicMaterial;
+          mat.opacity = Math.sin(Math.min(1, p * 1.12) * Math.PI) * 0.95;
+          this.slashPivot.rotation.z = lerp(-0.72, 0.56, p);
+          const sc = 0.76 + p * 0.66;
+          this.slashPivot.scale.set(sc, sc, 1);
+          if (this.swordAwakened) {
+            this.slashMesh2.visible = true;
+            const mat2 = this.slashMesh2.material as THREE.MeshBasicMaterial;
+            mat2.opacity = (1 - p) * 0.85;
+            this.slashMesh2.rotation.z = lerp(-0.3, 0.36, p);
+          } else {
+            this.slashMesh2.visible = false;
+          }
+          this.visual.updateMatrixWorld(true);
+          const tipObj = this.weaponTips.get(this.activeWeapon) ?? this.swordTip;
+          tipObj.getWorldPosition(this.tmpVec);
+          this.fx.trail(this.tmpVec.x, this.tmpVec.y, this.tintColor, 0.13 + this.swordLevel * 0.012, 0.22);
+          if (this.swordAwakened) {
+            this.fx.trail(this.tmpVec.x, this.tmpVec.y, '#ffd36b', 0.28, 0.32);
+            this.fx.trail(this.tmpVec.x, this.tmpVec.y, this.tintColor, 0.16, 0.26);
+          }
         } else {
+          this.slashMesh.visible = false;
           this.slashMesh2.visible = false;
         }
-        if (this.swordAwakened) {
-          this.visual.updateMatrixWorld(true);
-          this.swordTip.getWorldPosition(this.tmpVec);
-          this.fx.trail(this.tmpVec.x, this.tmpVec.y, '#ffd36b', 0.27, 0.32);
-          this.fx.trail(this.tmpVec.x, this.tmpVec.y, '#7ff7ff', 0.15, 0.26);
-        }
       } else {
+        const k = e < 0.055
+          ? easeOutCubic(clamp(e / 0.055, 0, 1))
+          : 1 - easeInOutQuad(clamp((e - 0.055) / (ATTACK_DUR - 0.055), 0, 1));
+        wGroup.rotation.z = restAngle - 0.3 * k;
+        wGroup.position.x = 0.27 - 0.06 * k;
         this.slashMesh.visible = false;
         this.slashMesh2.visible = false;
       }
     } else {
       const sway = Math.sin(t * 2.1) * 0.03;
-      this.swordGroup.rotation.z = lerp(this.swordGroup.rotation.z, restSword + sway + (dashing ? 0.35 : 0), 1 - Math.exp(-dt * 14));
+      wGroup.rotation.z = lerp(wGroup.rotation.z, restAngle + sway + (dashing ? 0.35 : 0), 1 - Math.exp(-dt * 16));
+      wGroup.position.x = lerp(wGroup.position.x, 0.27, 1 - Math.exp(-dt * 18));
       this.slashMesh.visible = false;
       this.slashMesh2.visible = false;
     }
@@ -1033,8 +1297,9 @@ export class Player {
     }
     this.pickGroup.rotation.z = lerp(this.pickGroup.rotation.z, pickAngle, 1 - Math.exp(-dt * 30));
 
-    // Glow / aura pulses
-    const glowMat = this.bladeGlow.material as THREE.SpriteMaterial;
+    // Glow / aura pulses follow the weapon in hand.
+    const activeGlow = this.weaponGlows.get(this.activeWeapon) ?? this.bladeGlow;
+    const glowMat = activeGlow.material as THREE.SpriteMaterial;
     const pulse = 0.5 + 0.5 * Math.sin(t * 4.2);
     if (this.swordAwakened) {
       glowMat.opacity = 0.62 + pulse * 0.22;
@@ -1048,7 +1313,8 @@ export class Player {
         });
       }
     } else {
-      glowMat.opacity = 0.22 + this.swordLevel * 0.035 + pulse * 0.08;
+      glowMat.opacity = 0.24 + this.swordLevel * 0.035 + pulse * 0.08;
+      glowMat.color.set(this.tintColor);
       this.aura.material.opacity = 0;
     }
     (this.pickGlow.material as THREE.SpriteMaterial).opacity = (this.pickAwakened ? 0.45 : 0.12 + this.pickLevel * 0.025) + pulse * 0.08;

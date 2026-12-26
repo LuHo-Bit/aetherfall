@@ -5,7 +5,7 @@ import type { Game } from '../game';
 import type { InvKey, InvStack, SaveData } from '../core/types';
 import { formatNumber, HOTBAR_SIZE, hotbarKeyLabel, Tile, WORLD_W } from '../core/types';
 import { computePickaxeStats, computeSwordStats, ORB_INFO, ORB_ORDER } from '../systems/items';
-import { WEAPON_DEFS, WEAPON_ICONS, weaponClassOf } from '../systems/weapons';
+import { WEAPON_DEFS, WEAPON_ICONS, isWeaponId, weaponClassOf } from '../systems/weapons';
 import {
   CHEST_SLOTS, STACK_MAX, TOOL_DEFS, bagCapacity, chestUsed, findChest, invKeyDef, isPickaxeKey, isToolKey, stackMaxFor,
 } from '../systems/storage';
@@ -55,19 +55,19 @@ export function slotMeta(state: SaveData, stack: InvStack): SlotMeta {
     meta.badge = `+${pick.upgradeLevel}`;
     meta.awake = st.isAwakened;
     meta.title = `${meta.name} +${pick.upgradeLevel}${st.isAwakened ? ' · Awakened' : ''}`;
-  } else if (key === 'sword') {
-    // Effective stats of the active weapon with its class mastery (fallback to the melee mirror).
-    const mastery = state.classMastery?.[weaponClassOf(state.sword.id)]
+  } else if (isWeaponId(key)) {
+    // Effective stats of this weapon with its class mastery (fallback to the melee mirror).
+    const weapon = state.weapons?.[key] ?? state.sword;
+    const mastery = state.classMastery?.[weaponClassOf(weapon.id)]
       ?? { xp: state.mastery.xp, level: state.mastery.level, ranks: {} };
-    const st = computeSwordStats(state.sword, mastery, state.relics);
-    const wid = state.sword.id as keyof typeof WEAPON_DEFS;
-    const wdef = WEAPON_DEFS[wid];
-    meta.name = state.sword.name;
-    meta.icon = ICONS[WEAPON_ICONS[wid]] ?? ICONS.sword;
-    meta.desc = wdef ? `${wdef.mechanic} ${wdef.description}` : TOOL_DEFS.sword.desc;
-    meta.badge = `+${state.sword.upgradeLevel}`;
+    const st = computeSwordStats(weapon, mastery, state.relics);
+    const wdef = WEAPON_DEFS[key];
+    meta.name = weapon.name;
+    meta.icon = ICONS[WEAPON_ICONS[key]] ?? ICONS.sword;
+    meta.desc = wdef ? `${wdef.mechanic} ${wdef.description}` : TOOL_DEFS[key].desc;
+    meta.badge = `+${weapon.upgradeLevel}`;
     meta.awake = st.isAwakened;
-    meta.title = `${meta.name} +${state.sword.upgradeLevel}${st.isAwakened ? ' · Awakened' : ''}`;
+    meta.title = `${meta.name} +${weapon.upgradeLevel}${st.isAwakened ? ' · Awakened' : ''}`;
   } else {
     meta.title = `${def.name} ×${stack.count} — ${def.desc}`;
   }
@@ -297,8 +297,8 @@ export function detailHTML(state: SaveData, kind: 'hotbar' | 'pack' | 'chest', i
   let hint = 'Left-click: pick up / place / swap / merge · Right-click: take half or place one';
   if (kind === 'chest') hint = 'Left-click: pick up / place · Right-click: take half or place one · Shift-click: quick-move to inventory';
   else if (kind === 'hotbar' || kind === 'pack') hint = 'Left-click: pick up / place / swap / merge · Right-click: take half or place one' + (kind === 'hotbar' ? ' · select with its number key to use it' : '');
-  const toolLevel = meta.key === 'sword' ? state.sword.upgradeLevel : isPickaxeKey(meta.key) ? state.pickaxes[meta.key].upgradeLevel : 0;
-  const extra = meta.key === 'sword' || isPickaxeKey(meta.key)
+  const toolLevel = isWeaponId(meta.key) ? (state.weapons?.[meta.key] ?? state.sword).upgradeLevel : isPickaxeKey(meta.key) ? state.pickaxes[meta.key].upgradeLevel : 0;
+  const extra = isWeaponId(meta.key) || isPickaxeKey(meta.key)
     ? ` <span class="detail-badge ${meta.awake ? 'awake' : ''}">${meta.awake ? '✦ ' : ''}+${toolLevel}${meta.awake ? ' Awakened' : ''}</span>`
     : '';
   return `<b>${meta.name}</b>${extra}${countText} <span class="detail-where">${where}</span><span class="detail-desc">${meta.desc}</span><span class="detail-hint">${hint}</span>`;

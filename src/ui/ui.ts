@@ -22,6 +22,7 @@ import {
   fitWorldZoom, locationLabel, playerMapPos, type MapView,
 } from './map';
 import { invKeyDef, isPickaxeKey } from '../systems/storage';
+import { isWeaponId } from '../systems/weapons';
 import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, isPickaxeId } from '../systems/tools';
 import type { SlotKind } from '../systems/inventory';
 
@@ -622,9 +623,11 @@ export class UI {
       const mineInterval = breakSeconds(s, 1) / (1 + sumAffix(state.sword, 'miningPct') / 100);
       const def = PICKAXE_DEFS[stack.key];
       html = `<span class="tip-name">${pick.name}</span><span class="tip-level ${s.isAwakened ? 'awake' : ''}">+${pick.upgradeLevel}${s.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">Tier ${def.tier} · Power ${s.power} · ${mineInterval.toFixed(2)}s/stone${s.isAwakened ? ' · 2×2 digs, ×2 ore' : ''}</span>`;
-    } else if (stack.key === 'sword') {
-      const st = this.game.weaponStats();
-      html = `<span class="tip-name">${state.sword.name}</span><span class="tip-level ${st.isAwakened ? 'awake' : ''}">+${state.sword.upgradeLevel}${st.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">DMG ${Math.round(st.damage)} · ${st.displaySpeed.toFixed(2)}s · Crit ${Math.round(st.critChance * 100)}%</span>`;
+    } else if (isWeaponId(stack.key)) {
+      const wid = stack.key;
+      const w = state.weapons?.[wid] ?? state.sword;
+      const st = this.game.weaponStatsFor(wid);
+      html = `<span class="tip-name">${w.name}</span><span class="tip-level ${st.isAwakened ? 'awake' : ''}">+${w.upgradeLevel}${st.isAwakened ? ' AWAKENED' : ''}</span><span class="tip-sep"></span><span class="tip-stat">DMG ${Math.round(st.damage)} · ${st.displaySpeed.toFixed(2)}s · Crit ${Math.round(st.critChance * 100)}%</span>`;
     } else {
       const meta = slotMeta(state, stack);
       const shorts: Partial<Record<InvKey, string>> = {
@@ -1271,7 +1274,7 @@ export class UI {
       }
       case 'pick-item': {
         const raw = data.item ?? '';
-        const item: RefineTarget = raw === 'sword' ? 'sword' : isPickaxeId(raw) ? raw : 'sword';
+        const item: RefineTarget = isPickaxeId(raw) || isWeaponId(raw) ? raw : 'sword';
         if (item !== this.view.item) {
           this.view.item = item;
           this.view.result = null;

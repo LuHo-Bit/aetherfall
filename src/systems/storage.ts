@@ -1,9 +1,10 @@
 // Inventory item definitions, storage chests and pack upgrades.
 // Slot data lives in core/types.ts; inventory operations live in systems/inventory.ts.
 import type {
-  BagState, ChestSave, InvKey, InvStack, ItemKey, PickaxeId, ToolKey,
+  BagState, ChestSave, InvKey, InvStack, ItemKey, PickaxeId, ToolKey, WeaponId,
 } from '../core/types';
 import { PICKAXE_DEFS, PICKAXE_IDS, isPickaxeId } from './tools';
+import { WEAPON_DEFS, WEAPON_ICONS, WEAPON_IDS, isWeaponId } from './weapons';
 
 export const STACK_MAX = 99;
 export const BASE_BAG_SLOTS = 20;
@@ -66,7 +67,7 @@ export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   starMetalHard: { name: 'Star-Metal', icon: 'starHard', desc: 'Hardmode ore. It grows in the Core after The Shattering. Needs the Ignis pickaxe. Forges the Shatterheart at the Forge.', color: '#ffe6a0' },
 };
 
-export const TOOL_KEYS: ToolKey[] = [...PICKAXE_IDS, 'sword'];
+export const TOOL_KEYS: ToolKey[] = [...PICKAXE_IDS, ...WEAPON_IDS];
 
 const PICKAXE_TOOL_DEFS = PICKAXE_IDS.reduce((acc, id) => {
   const def = PICKAXE_DEFS[id];
@@ -74,17 +75,28 @@ const PICKAXE_TOOL_DEFS = PICKAXE_IDS.reduce((acc, id) => {
   return acc;
 }, {} as Record<PickaxeId, ItemDef>);
 
+// Every forged weapon is its own tool item, so the pack can hold several weapons at once.
+const WEAPON_TOOL_DEFS = WEAPON_IDS.reduce((acc, id) => {
+  const def = WEAPON_DEFS[id];
+  acc[id] = { name: def.name, icon: WEAPON_ICONS[id], desc: `${def.mechanic} ${def.description} Refine and attune it at the Forge.`, color: def.color };
+  return acc;
+}, {} as Record<WeaponId, ItemDef>);
+
 export const TOOL_DEFS: Record<ToolKey, ItemDef> = {
   ...PICKAXE_TOOL_DEFS,
-  sword: { name: 'Astral Greatsword', icon: 'sword', desc: 'Select it on the hotbar and hold LMB to attack. Refine and attune it at the Forge to raise its power.', color: '#8ff7ff' },
+  ...WEAPON_TOOL_DEFS,
 };
 
 export function isPickaxeKey(key: unknown): key is PickaxeId {
   return isPickaxeId(key);
 }
 
+export function isWeaponKey(key: unknown): key is WeaponId {
+  return isWeaponId(key);
+}
+
 export function isToolKey(key: unknown): key is ToolKey {
-  return isPickaxeId(key) || key === 'sword';
+  return isPickaxeId(key) || isWeaponId(key);
 }
 
 export function isItemKey(key: unknown): key is ItemKey {

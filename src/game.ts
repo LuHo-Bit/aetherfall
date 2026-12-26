@@ -55,7 +55,7 @@ import {
   ITEM_DEFS, ITEM_ORDER, STACK_MAX, CHEST_SLOTS, createChestSlots, findChest, chestAdd, chestTotals, chestUsed,
   bagCapacity as computeBagCapacity, invKeyName, isToolKey, isPickaxeKey, stackMaxFor,
 } from './systems/storage';
-import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, pickaxeForHardness } from './systems/tools';
+import { PICKAXE_DEFS, PICKAXE_IDS, breakSeconds, isPickaxeId, pickaxeForHardness } from './systems/tools';
 import {
   PACK_MAX, invAdd, invCanFit, invTransaction, packOverflow, packUsed, sortSlots, syncInventoryResources,
   takeFromSlot, isConsumableKey,
@@ -66,7 +66,7 @@ import {
 } from './systems/provisions';
 import { RELIC_BY_ID, hasRelic, OUTER_RELICS } from './systems/relics';
 import {
-  WEAPON_DEFS, SKILL_TREES, WEAPON_CLASS_BY_ID, weaponDef, weaponClassOf,
+  WEAPON_DEFS, WEAPON_IDS, SKILL_TREES, WEAPON_CLASS_BY_ID, weaponDef, weaponClassOf, isWeaponId,
   allocateSkillNode, rankOf, isNodeUnlocked, createDefaultClassMastery, createDefaultClassMasteries,
 } from './systems/weapons';
 
@@ -1298,34 +1298,67 @@ export class Game {
     return computeSwordStats(this.state.sword, this.weaponMastery(), this.state.relics);
   }
 
+  // The saved refinement record for one weapon type (rebuilt fresh if a save is missing it).
+  weaponItem(id: WeaponId): ItemInstance {
+    if (!this.state.weapons) this.state.weapons = {} as SaveData['weapons'];
+    const item = this.state.weapons[id];
+    if (item) return item;
+    this.state.weapons[id] = createWeapon(id);
+    return this.state.weapons[id];
+  }
+
+  // True while the weapon is carried or stored in any chest.
+  ownsWeapon(id: WeaponId): boolean {
+    const has = (slots: readonly (InvStack | null)[]): boolean => slots.some((s) => s?.key === id);
+    if (has(this.state.hotbar) || has(this.state.pack)) return true;
+    return this.state.chests.some((c) => has(c.slots));
+  }
+
+  // Stats of any owned weapon, used by the Forge cards.
+  weaponStatsFor(id: WeaponId): SwordStats {
+    return computeSwordStats(this.weaponItem(id), this.getClassMastery(weaponClassOf(id)), this.state.relics);
+  }
+
   getManaInfo(): { mana: number; max: number; regen: number; active: boolean; color: string } {
     const st = this.weaponStats();
     const def = weaponDef(this.state.sword.id);
     return { mana: this.mana, max: st.manaMax, regen: st.manaRegen, active: st.weaponClass === 'magic', color: def.color };
   }
 
-  private refreshPlayerStats(keepRatio = true): void {
+  // Copies the equipped weapon's stats and hand model to the player.
+  private applyWeaponStats(keepRatio = true): void {
     const swordStats = this.weaponStats();
     const maxHp = Math.round((100 + swordStats.lifeBonus) * swordStats.maxHpMult) + (this.stewTimer > 0 ? STEW_HP_BONUS : 0);
     this.player.setMaxHp(Math.max(10, maxHp), keepRatio && !this.player.dead);
     this.player.damageTakenMult = swordStats.damageTakenMult;
-    this.player.setSwordTier(this.state.sword.upgradeLevel, swordStats.isAwakened);
-    this.player.setWeaponTint(weaponDef(this.state.sword.id).color);
     this.mana = Math.min(this.mana, swordStats.manaMax);
+  }
+
+  private refreshPlayerStats(keepRatio = true): void {
+    this.applyWeaponStats(keepRatio);
     this.syncHeldVisual();
   }
 
-  // The held slot decides both the held item pose and which pickaxe tier is active.
+  // The held slot decides the held model: a pickaxe tier, or the weapon in hand. Holding a weapon
+  // slot equips that weapon, so every forged weapon stays usable from its own hotbar slot.
   private syncHeldVisual(): void {
     const key = this.heldSlot?.key ?? null;
     const isPick = key !== null && isPickaxeKey(key);
-    const kind = isPick ? 'pickaxe' : key === 'sword' ? 'sword' : 'other';
-    this.player.setHeldKind(kind);
+    const isWeapon = key !== null && isWeaponId(key);
+    if (isWeapon && this.state.sword !== this.weaponItem(key)) {
+      this.state.sword = this.weaponItem(key);
+      this.applyWeaponStats();
+    }
+    this.player.setHeldKind(isPick ? 'pickaxe' : 'weapon');
     if (isPick) {
       this.lastPickaxeKey = key;
       const stats = this.pickaxeStats(key);
       this.player.setPickaxeTier(this.pickaxeItem(key).upgradeLevel, stats.isAwakened, PICKAXE_DEFS[key].color);
+      return;
     }
+    const wid = isWeapon ? key : (this.state.sword.id as WeaponId);
+    const stats = this.weaponStats();
+    this.player.setWeaponModel(wid, this.state.sword.upgradeLevel, stats.isAwakened, weaponDef(wid).color);
   }
 
   // ---------- Pickaxe tiers ----------
@@ -1394,27 +1427,55 @@ export class Game {
     this.selectSlot(i);
   }
 
-  // Boss fights seal the arena and lock the inventory, so the sword must be on the hotbar first.
-  // Moves it out of the pack when needed; returns false when it is in a chest (or missing).
+  // Boss fights seal the arena and lock the inventory, so a weapon must be on the hotbar first.
+  // Moves the equipped weapon (or any carried weapon) out of the pack when needed.
   private ensureSwordOnHotbar(): boolean {
-    if (this.state.hotbar.some((s) => s?.key === 'sword')) return true;
-    const pi = this.state.pack.findIndex((s) => s?.key === 'sword');
-    if (pi < 0) return false;
-    const sword = this.state.pack[pi]!;
+    const activeId = this.state.sword.id as WeaponId;
+    if (this.state.hotbar.some((s) => s?.key === activeId)) return true;
+    let pi = this.state.pack.findIndex((s) => s?.key === activeId);
+    if (pi < 0) {
+      // The equipped weapon is in a chest: fall back to any weapon on the hotbar or in the pack.
+      const hotIdx = this.state.hotbar.findIndex((s) => s !== null && isWeaponId(s.key));
+      if (hotIdx >= 0) {
+        this.state.sword = this.weaponItem(this.state.hotbar[hotIdx]!.key as WeaponId);
+        this.syncHeldVisual();
+        return true;
+      }
+      pi = this.state.pack.findIndex((s) => s !== null && isWeaponId(s.key));
+      if (pi < 0) return false;
+    }
+    const weapon = this.state.pack[pi]!;
     let target = !this.state.hotbar[1] ? 1 : this.state.hotbar.findIndex((s) => !s);
     if (target < 0) {
       target = 1;
       const displaced = this.state.hotbar[target];
-      this.state.hotbar[target] = sword;
+      this.state.hotbar[target] = weapon;
       this.state.pack[pi] = displaced ?? null;
     } else {
-      this.state.hotbar[target] = sword;
+      this.state.hotbar[target] = weapon;
       this.state.pack[pi] = null;
     }
     syncInventoryResources(this.state);
+    if (isWeaponId(weapon.key)) this.state.sword = this.weaponItem(weapon.key);
     this.syncHeldVisual();
-    this.ui.toast('Your sword moves back to the hotbar for the fight.', 'info', 2400);
+    this.ui.toast(`${weapon ? this.state.sword.name : 'Your weapon'} moves back to the hotbar for the fight.`, 'info', 2400);
     return true;
+  }
+
+  // Hotbar index of the equipped weapon (or any weapon on the hotbar when it sits in the pack).
+  private activeWeaponHotbarIndex(): number {
+    const activeId = this.state.sword.id;
+    let i = this.state.hotbar.findIndex((s) => s?.key === activeId);
+    if (i < 0) i = this.state.hotbar.findIndex((s) => s !== null && isWeaponId(s.key));
+    return i;
+  }
+
+  // Equips a weapon and selects it on the hotbar when it sits there.
+  private equipWeapon(id: WeaponId): void {
+    this.state.sword = this.weaponItem(id);
+    const idx = this.state.hotbar.findIndex((s) => s?.key === id);
+    if (idx >= 0) this.state.selectedSlot = idx;
+    this.refreshPlayerStats();
   }
 
   private get heldSlot(): InvStack | null {
@@ -1478,7 +1539,7 @@ export class Game {
       if (this.input.wasPressed('KeyQ')) {
         const held = this.heldSlot?.key ?? null;
         if (held !== null && isPickaxeKey(held)) {
-          const swordIdx = this.state.hotbar.findIndex((s) => s?.key === 'sword');
+          const swordIdx = this.activeWeaponHotbarIndex();
           if (swordIdx >= 0) this.selectSlot(swordIdx);
         } else {
           // Swap from the sword back to the last pickaxe used (or the first pickaxe on the hotbar).
@@ -1540,7 +1601,7 @@ export class Game {
     if (control) {
       const held = this.heldSlot;
       const slot = held?.key ?? null;
-      if (slot === 'sword') this.handleWeapon(swordStats);
+      if (slot !== null && isWeaponId(slot)) this.handleWeapon(swordStats);
       else if (slot !== null && isPickaxeKey(slot)) this.handlePickaxe(slot, dt);
       else if (slot === 'awakening') {
         if (this.input.mouse.leftPressed) this.useAwakening();
@@ -2071,15 +2132,15 @@ export class Game {
     }
     if (!this.ensureSwordOnHotbar()) {
       this.audio.sfx('click');
-      this.ui.toast('Your sword is not in your inventory. Take it from storage and put it on the hotbar before summoning the Warden.', 'danger', 3600);
+      this.ui.toast('You have no weapon in your pack or on the hotbar. Take one from storage before summoning the Warden.', 'danger', 3600);
       return;
     }
     this.consumeHeld(1);
     const p = this.player;
     const groundY = this.world.floorBelow(p.x, p.y + 0.05, 24) ?? p.y;
-    const swordIdx = this.state.hotbar.findIndex((s) => s?.key === 'sword');
+    const swordIdx = this.activeWeaponHotbarIndex();
     const heldKey = this.heldSlot?.key ?? null;
-    if (heldKey !== 'sword' && !(heldKey !== null && isPickaxeKey(heldKey)) && swordIdx >= 0) this.selectSlot(swordIdx);
+    if (!(heldKey !== null && isWeaponId(heldKey)) && !(heldKey !== null && isPickaxeKey(heldKey)) && swordIdx >= 0) this.selectSlot(swordIdx);
     this.audio.sfx('click');
     this.input.reset();
     this.useCooldown = 0;
@@ -2104,15 +2165,15 @@ export class Game {
     }
     if (!this.ensureSwordOnHotbar()) {
       this.audio.sfx('click');
-      this.ui.toast('Your sword is not in your inventory. Take it from storage and put it on the hotbar before summoning the Engine.', 'danger', 3600);
+      this.ui.toast('You have no weapon in your pack or on the hotbar. Take one from storage before summoning the Engine.', 'danger', 3600);
       return;
     }
     this.consumeHeld(1);
     const p = this.player;
     const groundY = this.world.floorBelow(p.x, p.y + 0.05, 24) ?? p.y;
-    const swordIdx = this.state.hotbar.findIndex((s) => s?.key === 'sword');
+    const swordIdx = this.activeWeaponHotbarIndex();
     const heldKey = this.heldSlot?.key ?? null;
-    if (heldKey !== 'sword' && !(heldKey !== null && isPickaxeKey(heldKey)) && swordIdx >= 0) this.selectSlot(swordIdx);
+    if (!(heldKey !== null && isWeaponId(heldKey)) && !(heldKey !== null && isPickaxeKey(heldKey)) && swordIdx >= 0) this.selectSlot(swordIdx);
     this.audio.sfx('click');
     this.input.reset();
     this.useCooldown = 0;
@@ -3261,12 +3322,12 @@ export class Game {
     if (this.throneSealReason()) return;
     this.audio.sfx('click');
     if (!this.ensureSwordOnHotbar()) {
-      this.ui.toast('Your sword is not in your inventory. Take it from storage and put it on the hotbar before waking the Desert King.', 'danger', 3600);
+      this.ui.toast('You have no weapon in your pack or on the hotbar. Take one from storage before waking the Desert King.', 'danger', 3600);
       return;
     }
-    const swordIdx = this.state.hotbar.findIndex((s) => s?.key === 'sword');
+    const swordIdx = this.activeWeaponHotbarIndex();
     const heldKey = this.heldSlot?.key ?? null;
-    if (heldKey !== 'sword' && !(heldKey !== null && isPickaxeKey(heldKey)) && swordIdx >= 0) this.selectSlot(swordIdx);
+    if (!(heldKey !== null && isWeaponId(heldKey)) && !(heldKey !== null && isPickaxeKey(heldKey)) && swordIdx >= 0) this.selectSlot(swordIdx);
     this.input.reset();
     this.useCooldown = 0;
     this.king.startFight(this.kingHooks);
@@ -4050,12 +4111,16 @@ export class Game {
 
   refineItem(itemId: RefineTarget): WorkshopResult {
     const state = this.state;
-    const isPick = itemId !== 'sword';
+    const isPick = isPickaxeId(itemId);
     if (isPick && !this.ownsPickaxe(itemId)) {
       this.audio.sfx('click');
-      return { tone: 'info', text: `${PICKAXE_DEFS[itemId].name} is not forged yet. Forge it at the Crafting Table in the sanctuary first.` };
+      return { tone: 'info', text: `${PICKAXE_DEFS[itemId as PickaxeId].name} is not forged yet. Forge it at the Crafting Table in the sanctuary first.` };
     }
-    const item = isPick ? this.pickaxeItem(itemId) : state.sword;
+    if (!isPick && !this.ownsWeapon(itemId as WeaponId)) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: `${WEAPON_DEFS[itemId as WeaponId].name} is not forged yet. Forge it at the Crafting Table in the sanctuary first.` };
+    }
+    const item = isPick ? this.pickaxeItem(itemId as PickaxeId) : this.weaponItem(itemId as WeaponId);
     const name = item.name;
     const lvl = item.upgradeLevel;
     if (lvl >= 9) {
@@ -4118,14 +4183,15 @@ export class Game {
     return { tone: 'success', text: `Bought 1 Refinement Stone for ${STONE_PRICE} gold.` };
   }
 
-  applyOrb(orb: OrbType): WorkshopResult {
+  applyOrb(orb: OrbType, itemId?: WeaponId): WorkshopResult {
     const state = this.state;
     const info = ORB_INFO[orb];
     if (state.orbs[orb] <= 0) {
       this.audio.sfx('orbFail');
       return { tone: 'fail', text: `No ${info.name} left. More drop from forest creatures and the Warden.` };
     }
-    const res: OrbResult = applyOrbToItem(state.sword, orb);
+    const target = itemId && this.ownsWeapon(itemId) ? this.weaponItem(itemId) : state.sword;
+    const res: OrbResult = applyOrbToItem(target, orb);
     if (!res.ok) {
       this.audio.sfx('orbFail');
       return { tone: 'fail', text: res.message };
@@ -4219,11 +4285,16 @@ export class Game {
     syncInventoryResources(this.state);
   }
 
-  // Crafting Table: forges a weapon of the chosen type and equips it as the active weapon.
+  // Crafting Table: forges a weapon of the chosen type as a real tool item. The player keeps every
+  // weapon they forge, so a new weapon never replaces an old one.
   craftWeapon(id: WeaponId): WorkshopResult {
     const def = WEAPON_DEFS[id];
     if (!def) return { tone: 'info', text: 'Unknown weapon.' };
     const state = this.state;
+    if (this.ownsWeapon(id)) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: `You already forged the ${def.name}. It is in your pack, hotbar or a storage chest.` };
+    }
     const res = state.resources;
     const missing: string[] = [];
     for (const [key, need] of def.recipe) {
@@ -4235,14 +4306,21 @@ export class Game {
       this.audio.sfx('upgradeFail');
       return { tone: 'fail', text: `Not enough materials — you still need ${missing.join(', ')}.` };
     }
-    if (!this.inventoryTx(def.recipe, [])) {
+    if (!this.inventoryTx(def.recipe, [[id, 1]])) {
       this.audio.sfx('upgradeFail');
-      return { tone: 'fail', text: 'Not enough materials carried in your pack.' };
+      return { tone: 'fail', text: 'Inventory full — make room in your pack before forging this weapon.' };
     }
-    state.resources.gold -= def.gold;
-    state.sword = createWeapon(id);
-    this.refreshPlayerStats();
-    this.ensureSwordOnHotbar();
+    res.gold -= def.gold;
+    state.weapons[id] = createWeapon(id);
+    // Move the new weapon to the first empty hotbar slot when one is free, like a forged pickaxe.
+    const pi = state.pack.findIndex((s) => s?.key === id);
+    const free = state.hotbar.indexOf(null);
+    if (pi >= 0 && free >= 0) {
+      state.hotbar[free] = state.pack[pi];
+      state.pack[pi] = null;
+      syncInventoryResources(state);
+    }
+    this.equipWeapon(id);
     this.mana = this.weaponStats().manaMax;
     this.shadowUntil = -1;
     this.arsenal.clear();
@@ -4251,7 +4329,11 @@ export class Game {
     this.workshopDirty = true;
     this.saveGame(false);
     this.workshopDirty = false;
-    return { tone: 'gold', text: `<b>${def.name} forged!</b> ${def.mechanic} It is equipped on the hotbar sword slot — close the Forge and hold LMB to use it.` };
+    const onHotbar = state.hotbar.some((s) => s?.key === id);
+    return {
+      tone: 'gold',
+      text: `<b>${def.name} forged!</b> ${def.mechanic} You keep every weapon you forge. ${onHotbar ? 'It is on your hotbar and equipped — select its slot to use it.' : 'It is in your pack — put it on the hotbar to equip it.'} Refine and attune it at Kaelen and Elara.`,
+    };
   }
 
   // Moves a freshly forged pickaxe from the pack to an empty hotbar slot when one is free.
