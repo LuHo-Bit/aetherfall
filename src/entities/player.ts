@@ -36,11 +36,12 @@ const LIQUID_EXIT_BAND = 0.45;
 const ROPE_CLIMB_UP = 6.6;
 const ROPE_CLIMB_DOWN = 10.5;
 const ROPE_HOP = 0.26;
-// Swing timeline: a short wind-up, a fast strike that lands the hit, then a quick recovery.
-const ATTACK_DUR = 0.3;
-const SWING_WINDUP = 0.04;
-const SWING_END = 0.17;
-const SWING_HIT = 0.065;
+// Swing timeline: almost no wind-up, a very fast strike that lands the hit, then a snap recovery.
+// Total length stays well under the attack cooldown so the next swing starts on time.
+const ATTACK_DUR = 0.24;
+const SWING_WINDUP = 0.025;
+const SWING_END = 0.115;
+const SWING_HIT = 0.045;
 const HURT_INVULN = 0.85;
 const SWORD_REST = -2.25;
 // Rest angle of the weapon in hand, per weapon type.
@@ -934,8 +935,9 @@ export class Player {
       dashPressed = input.anyPressed('ShiftLeft', 'ShiftRight');
     }
 
-    // Facing
-    if (axis !== 0 && this.attackTimer <= 0 && this.dashTimer <= 0) this.facing = axis > 0 ? 1 : -1;
+    // Facing: locked only during the wind-up and strike, so the player can turn again right after the hit.
+    const swingLock = this.attackTimer > ATTACK_DUR - SWING_END;
+    if (axis !== 0 && !swingLock && this.dashTimer <= 0) this.facing = axis > 0 ? 1 : -1;
 
     // Horizontal movement (skipped during dash)
     if (this.dashTimer > 0) {
@@ -1234,14 +1236,14 @@ export class Player {
         let angle: number;
         if (e < SWING_WINDUP) angle = lerp(restAngle, restAngle - 0.6, easeOutCubic(clamp(e / SWING_WINDUP, 0, 1)));
         else if (e < SWING_END) angle = lerp(restAngle - 0.6, restAngle + 2.55, easeOutCubic(clamp((e - SWING_WINDUP) / (SWING_END - SWING_WINDUP), 0, 1)));
-        else angle = lerp(restAngle + 2.55, restAngle, easeInOutQuad(clamp((e - SWING_END) / (ATTACK_DUR - SWING_END), 0, 1)));
+        else angle = lerp(restAngle + 2.55, restAngle, easeOutCubic(clamp((e - SWING_END) / (ATTACK_DUR - SWING_END), 0, 1)));
         wGroup.rotation.z = angle;
         // The arm reaches forward a little during the strike.
         const reach = Math.sin(clamp((e - SWING_WINDUP) / (SWING_END - SWING_WINDUP), 0, 1) * Math.PI);
         wGroup.position.x = 0.27 + 0.12 * reach;
         // Slash arc flash and a short weapon-tip trail.
-        const arcStart = SWING_WINDUP * 0.6;
-        const arcEnd = SWING_END + 0.05;
+        const arcStart = SWING_WINDUP * 0.5;
+        const arcEnd = SWING_END + 0.06;
         if (e >= arcStart && e <= arcEnd) {
           const p = clamp((e - arcStart) / (arcEnd - arcStart), 0, 1);
           this.slashMesh.visible = true;

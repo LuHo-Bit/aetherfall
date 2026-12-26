@@ -242,6 +242,8 @@ export class World {
   private propRoot = new THREE.Group();
   private decorRoot = new THREE.Group();
   private bloomRoot = new THREE.Group();
+  // Grass tufts by column, so a broken grass block takes its floating tuft with it.
+  private grassTufts = new Map<number, { row: number; sprite: THREE.Sprite; root: THREE.Group }[]>();
   private chunks: { group: THREE.Group; bg: THREE.Group; fg: THREE.Group }[] = [];
   private chunkDirty: boolean[] = [];
   private chunkVisible: boolean[] = [];
@@ -890,6 +892,8 @@ export class World {
     if (old !== tile) {
       this.revision += 1;
       this.chunkDirty[Math.floor(col / CHUNK_COLS)] = true;
+      // A tuft needs grass below it and open air above it; otherwise it would float in the air.
+      this.refreshGrassDecor(col, row);
       if (old === Tile.Campfire || old === Tile.Chest || old === Tile.Treasure
         || tile === Tile.Campfire || tile === Tile.Chest || tile === Tile.Treasure) {
         this.propsDirty = true;
@@ -1241,9 +1245,32 @@ export class World {
     }
   }
 
+  // Removes any grass tuft in this column whose grass block is gone or covered (rows: the changed
+  // cell and the cell directly below it, whose tuft sits on top of it).
+  private refreshGrassDecor(col: number, row: number): void {
+    const list = this.grassTufts.get(col);
+    if (!list) return;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const t = list[i];
+      if (t.row !== row && t.row !== row + 1) continue;
+      const ok = this.getTile(col, t.row) === Tile.Grass && this.getTile(col, t.row - 1) === Tile.Air;
+      if (ok) continue;
+      t.root.remove(t.sprite);
+      list.splice(i, 1);
+    }
+    if (list.length === 0) this.grassTufts.delete(col);
+  }
+
+  private addGrassTuft(col: number, row: number, sprite: THREE.Sprite, root: THREE.Group): void {
+    let list = this.grassTufts.get(col);
+    if (!list) { list = []; this.grassTufts.set(col, list); }
+    list.push({ row, sprite, root });
+  }
+
   private rebuildDecor(): void {
     this.decorRoot.clear();
     this.bloomRoot.clear();
+    this.grassTufts.clear();
 
     for (let col = 2; col < WORLD_W - 2; col++) {
       const row = this.surfaceRows[col];
@@ -1260,6 +1287,7 @@ export class World {
       spr.scale.set(s * 0.9, s, 1);
       spr.position.set(col + 0.2 + hash2(col, 9, 53) * 0.6, rowTopY(row) + s * 0.42, 0.14);
       this.decorRoot.add(spr);
+      this.addGrassTuft(col, row, spr, this.decorRoot);
     }
 
     for (const col of [43, 47, 58]) {
@@ -1324,6 +1352,7 @@ export class World {
         spr.scale.set(s * 0.95, s, 1);
         spr.position.set(col + 0.5, rowTopY(row) + s * 0.45, 0.2);
         this.bloomRoot.add(spr);
+        this.addGrassTuft(col, row, spr, this.bloomRoot);
         if (v > 0.45) {
           const glow = makeGlowSprite(v > 0.72 ? '#ff8ed8' : '#ffe38c', 1.5, 0.28);
           glow.position.set(col + 0.5, rowTopY(row) + 0.45, 0.16);

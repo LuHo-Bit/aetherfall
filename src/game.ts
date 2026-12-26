@@ -2336,8 +2336,8 @@ export class Game {
       });
       this.audio.sfx(crit ? 'crit' : 'hit');
       // Every hit freezes the world for a moment and kicks the camera: this is what makes a hit feel heavy.
-      this.addHitstop(crit ? 0.07 : 0.035);
-      this.addShake(crit ? 0.24 : 0.13);
+      this.addHitstop(crit ? 0.06 : 0.03);
+      this.addShake(crit ? 0.3 : 0.17);
       hitAny = true;
       struck.push(e);
     }

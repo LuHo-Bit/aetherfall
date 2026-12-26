@@ -322,7 +322,7 @@ export function computeSwordStats(sword: ItemInstance, mastery: ClassMastery, re
   const damage = sword.baseDamage * (1 + upgradeMult) * (1 + damagePct / 100) * (1 + masteryBonus);
   const displaySpeed = sword.baseSpeed / (1 + speedPct / 100);
   // The real swing interval is compressed for snappy play; the sheet value stays close to the GDD.
-  const interval = (sword.baseSpeed * 0.45) / (1 + speedPct / 100);
+  const interval = (sword.baseSpeed * 0.4) / (1 + speedPct / 100);
   // Overclock's fire-rate and duration changes live in its skill-node mods (see systems/weapons.ts).
   const turretRateMult = Math.max(0.1, 1 + mods.turretRatePct / 100);
   const turretDuration = (def.turretDuration ?? 0) * Math.max(0.1, 1 + mods.turretDurationPct / 100);
