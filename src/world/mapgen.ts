@@ -324,9 +324,10 @@ const SANCTUARY_CLEAR_COLS = 300;
 function pickVerdant(rng: () => number): VerdantPlan {
   const wildLo = 30;
   const wildHi = VERDANT_W - 12;
-  // The old home columns (0-29) sit at HOME_SHIFT now: the sanctuary camp, the cave mouth (old cols 34-41)
-  // and the fixed crystal clusters (old cols 43, 47, 58) stay clear of trees, herbs, caps and stars.
-  const homeZone = new Set(range(HOME_SHIFT - 6, HOME_SHIFT + 76));
+  // The old home columns (0-29) sit at HOME_SHIFT now: the sanctuary camp, Old Brine's fishing pond
+  // (cols -24..-18), the cave mouth (old cols 34-41) and the fixed crystal clusters (old cols 43, 47, 58)
+  // stay clear of trees, herbs, caps and stars.
+  const homeZone = new Set(range(HOME_SHIFT - 38, HOME_SHIFT + 76));
   // First boss materials (gears and stars) keep their distance from the spawn column (verdant-local 12).
   const bossClear = new Set(range(HOME_SHIFT + 12 - SANCTUARY_CLEAR_COLS, HOME_SHIFT + 12 + SANCTUARY_CLEAR_COLS));
   const cave = new Set(range(HOME_SHIFT + 34, HOME_SHIFT + 41));

@@ -863,6 +863,57 @@ button { font-family: inherit; color: inherit; }
 .relic-card .recipe-costs { margin-top: 5px; }
 .relic-card .btn { min-width: 74px; justify-content: center; }
 
+/* ---------- Fishing ---------- */
+
+.fishing-hint {
+  position: absolute; left: 50%; bottom: 132px; transform: translateX(-50%);
+  padding: 8px 15px; border-radius: 99px; background: rgba(5, 12, 22, 0.92);
+  border: 1px solid rgba(127, 247, 255, 0.36); box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45);
+  font-size: 12.5px; font-weight: 700; color: #e6fbff; z-index: 10; white-space: nowrap; pointer-events: none;
+}
+.fishing-wrap { display: flex; flex-direction: column; gap: 10px; }
+.fishing-wrap .card-box + .card-box { margin-top: 0; }
+.fishing-quest-name { font-family: var(--font-display); font-weight: 700; font-size: 14px; color: #f7f2e6; margin: 4px 0 2px; }
+.fishing-targets { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
+.fishing-target { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 9px; font-size: 11.5px; font-weight: 700; color: #ffb9c0; border: 1px solid rgba(255, 115, 128, 0.24); background: rgba(255, 255, 255, 0.03); }
+.fishing-target svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.fishing-target small { font-weight: 600; font-size: 11px; color: var(--muted); margin-left: 1px; }
+.fishing-target.ok { color: #c5ffe3; border-color: rgba(103, 240, 191, 0.3); }
+.fishing-sell-row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+.fishing-sell-row .ing { padding: 3px 7px; font-size: 11px; border-radius: 8px; }
+.fishing-sell-row .ing svg { width: 16px; height: 16px; }
+.fishing-rod-locked { color: #ffcf7d; font-style: normal; font-weight: 600; }
+.fishing-how li { margin: 0 0 4px; }
+.fishing-overlay { pointer-events: none; background: none; backdrop-filter: none; -webkit-backdrop-filter: none; z-index: 65; }
+.fishing-panel {
+  width: min(330px, 90vw); padding: 16px 18px 14px; border-radius: 18px; text-align: center;
+  background: linear-gradient(160deg, rgba(10, 28, 42, 0.96), rgba(4, 10, 20, 0.97));
+  border: 1px solid rgba(127, 247, 255, 0.34); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  animation: panelIn 0.22s ease-out both;
+}
+.fishing-kicker { font-size: 9.5px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--gold); font-weight: 800; }
+.fishing-panel-title { font-family: var(--font-display); font-weight: 800; font-size: 17px; color: #f8f4e8; margin-top: 4px; letter-spacing: 0.04em; }
+.fishing-panel-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+.fishing-game { display: flex; align-items: stretch; justify-content: center; gap: 12px; margin: 12px auto 10px; }
+.fish-track {
+  position: relative; width: 62px; height: 232px; border-radius: 14px; overflow: hidden;
+  background: linear-gradient(180deg, rgba(40, 110, 140, 0.45), rgba(8, 24, 42, 0.95));
+  border: 1px solid rgba(127, 247, 255, 0.28); box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.55);
+}
+.fish-zone {
+  position: absolute; left: 4px; right: 4px; height: 36%; bottom: 0; border-radius: 8px;
+  background: rgba(246, 207, 122, 0.14); border: 2px solid rgba(246, 207, 122, 0.7);
+  box-shadow: 0 0 14px rgba(246, 207, 122, 0.25); transition: background 0.1s, border-color 0.1s, box-shadow 0.1s;
+}
+.fish-zone.on { background: rgba(246, 207, 122, 0.3); border-color: #ffe6a8; box-shadow: 0 0 18px rgba(246, 207, 122, 0.55); }
+.fish-marker { position: absolute; left: 50%; bottom: 30%; width: 36px; height: 36px; transform: translate(-50%, 50%); filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.6)); }
+.fish-marker svg { width: 100%; height: 100%; display: block; }
+.fish-marker.on { filter: drop-shadow(0 0 8px rgba(255, 230, 168, 0.85)); }
+.fish-progress { width: 14px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(127, 247, 255, 0.25); position: relative; }
+.fish-progress-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 35%; background: linear-gradient(0deg, #2aa7c0, #8ff7ff); box-shadow: 0 0 12px rgba(127, 247, 255, 0.5); }
+.fishing-instruction { font-size: 11.5px; color: #cfe8ee; line-height: 1.45; }
+.fishing-instruction .key { margin: 0 2px; }
+
 /* ---------- Responsive tweaks ---------- */
 
 @media (max-width: 1220px) {

@@ -43,6 +43,10 @@ export const SEA_BED_ROW = CAMP_SURFACE_ROW + 4;
 export const SANCTUARY_X = HOME_X0 + 14.5;
 export const POT_X = HOME_X0 + 11.6;
 export const ALEMBIC_X = HOME_X0 + 24.3;
+// Fishing: Old Brine's post and the shallow Sanctuary Pond on the flat ground west of the camp.
+export const FISHING_POND_COL0 = HOME_X0 - 24;
+export const FISHING_POND_COL1 = HOME_X0 - 18;
+export const FISHING_NPC_X = HOME_X0 - 16.2;
 // The Nameless Medium floats in the sanctuary between the Cooking Pot and Kaelen's anvil.
 export const MEDIUM_X = HOME_X0 + 14.2;
 export const SPAWN_X = HOME_X0 + 12.5; // 2560.5: the horizontal middle of the world
@@ -361,6 +365,19 @@ export interface Resources {
   engineSigil: number;
   voidIron: number;
   starMetalHard: number;
+  // Fish (caught with a rod) and fishing rods (plain items; stats live in systems/fishing.ts).
+  riverMinnow: number;
+  verdantPerch: number;
+  glowKoi: number;
+  silverfin: number;
+  mireEel: number;
+  caveCatfish: number;
+  astralRay: number;
+  moonfin: number;
+  driftwoodRod: number;
+  copperRod: number;
+  astralRod: number;
+  abyssalRod: number;
 }
 
 // Everything that travels in the backpack (gold, stones and orbs are wallet currencies).
@@ -425,6 +442,13 @@ export interface CropSave {
 export const CROP_GROW_SECONDS: Record<CropKind, number> = { glowherb: 60, embercap: 75 };
 export const CROP_YIELD: Record<CropKind, number> = { glowherb: 2, embercap: 2 };
 
+// Fishing: Old Brine's trials are done in order. `progress` holds one count per target of the current trial.
+export interface FishingSave {
+  quest: number;
+  progress: number[];
+  totalCaught: number;
+}
+
 export interface SaveData {
   version: number;
   seed: number;
@@ -463,6 +487,8 @@ export interface SaveData {
   chests: ChestSave[];
   // Planted crops. Missing in older saves, so it is read as empty.
   crops: CropSave[];
+  // Fishing trials and catches. Missing in older saves, so it starts fresh.
+  fishing: FishingSave;
 }
 
 // The hotbar is a fixed row of 10 real slots (keys 1-9 and 0); empty slots stay visible.

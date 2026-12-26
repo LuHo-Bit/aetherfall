@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { World } from './world';
 import {
-  SPAWN_Y, POT_X, ALEMBIC_X, MEDIUM_X, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, CAMP_SURFACE_ROW, HOME_X0, rowTopY, formatNumber,
+  SPAWN_Y, POT_X, ALEMBIC_X, MEDIUM_X, FISHING_NPC_X, DESERT_THRONE_X, DESERT_ARENA_GROUND_Y, CAMP_SURFACE_ROW, HOME_X0, rowTopY, formatNumber,
 } from '../core/types';
 import { makeGlowSprite, makeTextSprite } from './textures';
 import { BIOMES } from './biomes';
@@ -389,6 +389,72 @@ export function createSanctuaryProps(scene: THREE.Scene): { root: THREE.Group; e
   mediumLabel.material.depthTest = false;
   mediumLabel.renderOrder = 8;
   root.add(mediumLabel);
+
+  // ----- Old Brine, the Tidecaller (fishing quests, west of the camp on the pond bank) -----
+  const brine = new THREE.Group();
+  brine.position.set(FISHING_NPC_X, ground, 0.55);
+  const brineCoat = mat('#3f6f8a', { roughness: 0.9 });
+  const brineVest = mat('#d9a04a', { roughness: 0.9 });
+  const brineWaders = mat('#27404c', { roughness: 0.92 });
+  const brineSkin = mat('#e0b08a', { roughness: 0.85 });
+  const brineHat = mat('#c9a36a', { roughness: 0.9 });
+  const brineLegL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.62, 0.3), brineWaders);
+  brineLegL.position.set(-0.16, 0.31, 0);
+  const brineLegR = brineLegL.clone();
+  brineLegR.position.x = 0.16;
+  brine.add(brineLegL, brineLegR);
+  const brineTorso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.7, 0.42), brineCoat);
+  brineTorso.position.y = 0.98;
+  brine.add(brineTorso);
+  const brineVestMesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.46), brineVest);
+  brineVestMesh.position.y = 1.02;
+  brine.add(brineVestMesh);
+  const brineArmL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.54, 0.2), brineCoat);
+  brineArmL.position.set(-0.42, 1.06, 0.06);
+  brineArmL.rotation.z = 0.6;
+  const brineArmR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.54, 0.2), brineCoat);
+  brineArmR.position.set(0.42, 1.04, 0.05);
+  brineArmR.rotation.z = -0.24;
+  brine.add(brineArmL, brineArmR);
+  const brineHandL = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), brineSkin);
+  brineHandL.position.set(-0.62, 1.24, 0.14);
+  const brineHandR = brineHandL.clone();
+  brineHandR.position.set(0.49, 0.76, 0.08);
+  brine.add(brineHandL, brineHandR);
+  const brineHead = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), brineSkin);
+  brineHead.position.set(0, 1.58, 0.04);
+  brine.add(brineHead);
+  const brineBeard = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.46, 8), mat('#d7e2e6', { roughness: 0.95 }));
+  brineBeard.position.set(0, 1.32, 0.2);
+  brineBeard.rotation.x = 0.25;
+  brine.add(brineBeard);
+  const brineBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.47, 0.07, 14), brineHat);
+  brineBrim.position.set(0, 1.76, 0.02);
+  brine.add(brineBrim);
+  const brineCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 0.24, 12), brineHat);
+  brineCrown.position.set(0, 1.88, 0.02);
+  brine.add(brineCrown);
+  for (const e of eyes(0.235, 1.61)) brine.add(e);
+  // Fishing rod held out over the pond (to the west, screen left).
+  const brineRod = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.034, 2.1, 6), mat('#c99568', { roughness: 0.85 }));
+  brineRod.position.set(-1.26, 1.6, 0.2);
+  brineRod.rotation.z = 0.78;
+  brine.add(brineRod);
+  const brineLine = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.8, 4), mat('#dfeef0', { roughness: 0.6 }));
+  brineLine.position.set(-2.0, 1.4, 0.2);
+  brine.add(brineLine);
+  const brineBob = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), mat('#ff7a5a', { emissive: '#ff7a5a', emissiveIntensity: 0.6, roughness: 0.4 }));
+  brineBob.position.set(-2.0, 0.5, 0.2);
+  brine.add(brineBob);
+  const brineBucket = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.3, 12), mat('#5f7382', { metalness: 0.5, roughness: 0.5 }));
+  brineBucket.position.set(0.74, 0.15, 0.18);
+  brine.add(brineBucket);
+  root.add(brine);
+  const brineLabel = makeTextSprite('OLD BRINE', 'TIDECALLER · FISHING QUESTS', '#9fe9ff', 0.34);
+  brineLabel.position.set(FISHING_NPC_X, ground + 3.15, 0.68);
+  brineLabel.material.depthTest = false;
+  brineLabel.renderOrder = 8;
+  root.add(brineLabel);
 
   scene.add(root);
   return { root, elaraOrbs };

@@ -15,13 +15,16 @@ import {
 import { ITEM_DEFS, bagCapacity, CHEST_SLOTS } from '../systems/storage';
 import { packUsed, packOverflow } from '../systems/inventory';
 import { RELICS, equippedRelics, hasRelic } from '../systems/relics';
+import {
+  FISH_DEFS, FISH_IDS, FISHING_QUESTS, ROD_DEFS, ROD_IDS, fishingQuestMet,
+} from '../systems/fishing';
 import { ICONS } from './icons';
 import {
   WEAPON_CLASSES, WEAPON_CLASS_BY_ID, WEAPON_DEFS, WEAPON_ICONS, WEAPON_IDS, SKILL_TREES,
   availablePoints, isNodeUnlocked, isWeaponId, rankOf, trimSkillRanks,
 } from '../systems/weapons';
 
-export type WorkshopTab = 'refine' | 'attune' | 'craft' | 'provisions' | 'table' | 'souls';
+export type WorkshopTab = 'refine' | 'attune' | 'craft' | 'provisions' | 'table' | 'souls' | 'fishing';
 export type WorkshopTone = 'success' | 'fail' | 'info' | 'gold';
 export interface WorkshopResult { tone: WorkshopTone; text: string; }
 export interface WorkshopViewState {
@@ -32,6 +35,8 @@ export interface WorkshopViewState {
   relicResult?: WorkshopResult | null;
   // Crafting Table tab: opened at the table, shows weapons and skill trees.
   fromTable?: boolean;
+  // Fishing tab: opened at Old Brine, shows the fishing tab button.
+  fromAngler?: boolean;
   skillClass?: WeaponClass;
   // Soul Transference tab: source class, target class, and levels to give up (0 = all spare).
   soulSource?: WeaponClass;
@@ -830,6 +835,126 @@ function provisionsTab(game: Game, view: WorkshopViewState): string {
     </div>`;
 }
 
+// Old Brine's fishing post: the angling trials, rod crafting, the fish buyer and fishing tips.
+function fishingTab(game: Game, view: WorkshopViewState): string {
+  const state = game.state;
+  const res = state.resources;
+  const f = state.fishing;
+  const free = game.cheats.freeCraft;
+  const done = f.quest;
+  const total = FISHING_QUESTS.length;
+
+  // Quest card: the current trial, its targets and reward, or a note when all trials are done.
+  let questCard = '';
+  if (done >= total) {
+    questCard = `
+      <div class="card-box">
+        <div class="box-title">${ICONS.fish} Angler's Trials <span class="station-tag">All ${total} done</span></div>
+        <div class="box-sub">Old Brine tips his hat: "You have passed every trial. Keep fishing for gold, or chase a Moonfin for the story." You have landed ${formatNumber(f.totalCaught)} fish so far.</div>
+      </div>`;
+  } else {
+    const q = FISHING_QUESTS[done];
+    const met = fishingQuestMet(f);
+    const targets = q.targets.map((t, i) => {
+      const have = f.progress[i] ?? 0;
+      const ok = have >= t.need;
+      const def = t.kind === 'any' ? null : FISH_DEFS[t.kind];
+      const label = def ? def.name : 'Any fish';
+      const icon = def ? (ICONS[def.icon] ?? ICONS.fish) : ICONS.fish;
+      return `<span class="fishing-target ${ok ? 'ok' : ''}">${icon}<span>${label} <small>${have}/${t.need}</small></span></span>`;
+    }).join('');
+    const orbText = q.orbs
+      ? Object.entries(q.orbs).filter(([, n]) => (n ?? 0) > 0)
+        .map(([k, n]) => `${n} ${k === 'soulPrism' ? 'Prism of Souls' : `${k} orb`}`).join(', ')
+      : '';
+    const reward = [
+      `${formatNumber(q.gold)} gold`,
+      q.stones > 0 ? `${q.stones} Refinement Stone${q.stones === 1 ? '' : 's'}` : '',
+      orbText,
+    ].filter(Boolean).join(' · ');
+    questCard = `
+      <div class="card-box">
+        <div class="box-title">${ICONS.fish} Angler's Trials <span class="station-tag">Trial ${done + 1} / ${total}</span></div>
+        <div class="fishing-quest-name">${q.title}</div>
+        <div class="box-sub">${q.ask}</div>
+        <div class="fishing-targets">${targets}</div>
+        <div class="box-sub" style="margin-bottom:8px"><b>Reward:</b> ${reward}</div>
+        <button class="btn ${met ? 'btn-gold' : 'btn-ghost'} btn-small" type="button" data-action="angler-claim" ${met ? '' : 'disabled'} style="width:100%;justify-content:center">${met ? 'Claim reward' : 'Catch the fish listed above'}</button>
+      </div>`;
+  }
+
+  // Rods: the starter rod is already owned; better rods cost materials and need trials claimed.
+  const rodCards = ROD_IDS.map((id) => {
+    const def = ROD_DEFS[id];
+    if (id === 'driftwoodRod') return '';
+    const owned = res[def.id] > 0;
+    const locked = done < def.questsNeeded;
+    const lackGold = res.gold < def.gold;
+    const lackItems = def.cost.some(([k, n]) => res[k] < n);
+    const disabled = owned || locked || (!free && (lackGold || lackItems));
+    const goldChip = `<span class="ing ${lackGold ? 'lack' : 'ok'}">${ICONS.gold}<span>Gold <small>${formatNumber(res.gold)}/${formatNumber(def.gold)}</small></span></span>`;
+    const chips = def.cost.map(([key, need]) => {
+      const d = ITEM_DEFS[key];
+      return `<span class="ing ${res[key] >= need ? 'ok' : 'lack'}" title="${d.desc}">${ICONS[d.icon] ?? ICONS.orb}<span>${d.name} <small>${res[key]}/${need}</small></span></span>`;
+    }).join('');
+    const label = owned ? 'Owned' : locked ? `Needs ${def.questsNeeded} trials` : 'Craft';
+    return `
+      <div class="recipe-card">
+        <div class="recipe-icon">${ICONS[def.icon] ?? ICONS.fish}</div>
+        <div class="recipe-main">
+          <div class="recipe-name">${def.name} <span class="orb-count">Tier ${def.tier}</span></div>
+          <div class="recipe-effect">${def.desc}</div>
+          ${locked && !owned ? `<div class="recipe-flavor fishing-rod-locked">Claim ${def.questsNeeded} angling trials first (${done}/${def.questsNeeded}).</div>` : `<div class="recipe-costs">${chips}${def.gold > 0 ? goldChip : ''}</div>`}
+        </div>
+        <button class="btn ${disabled ? 'btn-ghost' : 'btn-gold'} btn-small" type="button" data-action="angler-craft-rod" data-rod="${def.id}" ${disabled ? 'disabled' : ''}>${label}</button>
+      </div>`;
+  }).join('');
+  const rodsOwned = ROD_IDS.filter((id) => res[id] > 0).length;
+
+  // Fish carried in the pack and hotbar, with the gold Old Brine pays for them.
+  let fishCount = 0;
+  let fishGold = 0;
+  const fishChips = FISH_IDS.map((id) => {
+    const n = res[id];
+    if (n <= 0) return '';
+    const def = FISH_DEFS[id];
+    fishCount += n;
+    fishGold += def.value * n;
+    return `<span class="ing" title="${def.desc}">${ICONS[def.icon] ?? ICONS.fish}<span>${def.name} ×${n} <small>${formatNumber(def.value * n)}g</small></span></span>`;
+  }).join('');
+  const fishList = fishCount > 0
+    ? `<div class="fishing-sell-row">${fishChips}</div>`
+    : '<div class="box-sub">You carry no fish right now. The Sanctuary Pond is right beside Old Brine.</div>';
+
+  return `
+    <div class="fishing-wrap">
+      ${banner(view.result)}
+      <div class="provisions-grid">
+        ${questCard}
+        <div class="card-box">
+          <div class="box-title">${ICONS.gold} Fish Buyer <span class="station-tag">${fishCount} fish · ${formatNumber(fishGold)}g</span></div>
+          <div class="box-sub">Old Brine buys every fish in your pack and hotbar for its full value. Fish stored in chests stay in the chest.</div>
+          ${fishList}
+          <button class="btn ${fishCount > 0 ? 'btn-gold' : 'btn-ghost'} btn-small" type="button" data-action="angler-sell" ${fishCount > 0 ? '' : 'disabled'} style="width:100%;justify-content:center">${fishCount > 0 ? `Sell all fish (+${formatNumber(fishGold)} gold)` : 'Nothing to sell'}</button>
+        </div>
+      </div>
+      <div class="card-box">
+        <div class="box-title">${ICONS.rodWood} Rods <span class="station-tag">${rodsOwned} / ${ROD_IDS.length} owned</span></div>
+        <div class="box-sub">Better rods bite faster, cast further, have a wider catch zone and hook rarer fish. You always keep your old rods.</div>
+        <div class="recipe-list">${rodCards}</div>
+      </div>
+      <div class="card-box">
+        <div class="box-title">${ICONS.fish} How to Fish</div>
+        <ul class="fishing-how sub-action" style="text-align:left;margin:0;padding-left:18px">
+          <li>Put a rod on the hotbar and select it. You start with a <b>Driftwood Rod</b> on slot 9.</li>
+          <li>Hover water to check its reach, then press <b>LMB</b> to cast. Wait for the bobber to dip, then press <b>LMB</b> or <b>Space</b> within about 1.6 seconds to hook the fish.</li>
+          <li>In the reel minigame, hold <b>LMB</b> or <b>Space</b> to lift the gold zone and keep the fish inside it until the bar fills. If the bar empties, the fish escapes. <b>Esc</b> lets it go.</li>
+          <li>Pools: the Sanctuary Pond, the Mire ponds (Fungal Mire), cavern lakes (below row 110) and the Endless Ocean at both ends of the world. You need a free inventory slot to land a fish.</li>
+        </ul>
+      </div>
+    </div>`;
+}
+
 export function renderWorkshopHTML(game: Game, view: WorkshopViewState): string {
   const state = game.state;
   // Attunement always targets the equipped weapon, so the showcase reads the equipped weapon id.
@@ -839,18 +964,23 @@ export function renderWorkshopHTML(game: Game, view: WorkshopViewState): string 
     : view.tab === 'attune' ? attuneTab(game, attuneView)
     : view.tab === 'craft' ? craftTab(game, view)
     : view.tab === 'souls' ? soulsTab(game, view)
+    : view.tab === 'fishing' ? fishingTab(game, view)
     : provisionsTab(game, view);
   const title = view.tab === 'table' ? 'The Crafting Table'
     : view.tab === 'refine' ? 'The Ashen Anvil'
     : view.tab === 'attune' ? 'The Void Loom'
     : view.tab === 'craft' ? 'Forge &amp; Reckoning'
     : view.tab === 'souls' ? 'The Nameless Medium'
+    : view.tab === 'fishing' ? 'Old Brine&#39;s Fishing Post'
     : 'Camp Provisions';
-  const kicker = view.tab === 'provisions' ? 'Sanctuary Forge · Hearth & Pack'
+  const kicker = view.tab === 'fishing' ? 'Sanctuary Pond · Angler&#39;s Trials'
+    : view.tab === 'provisions' ? 'Sanctuary Forge · Hearth & Pack'
     : view.tab === 'table' ? 'Sanctuary · Workbench'
     : view.tab === 'souls' ? 'Sanctuary · The Leyline'
     : 'Sanctuary Forge · Kaelen &amp; Elara';
-  const sub = view.tab === 'table'
+  const sub = view.tab === 'fishing'
+    ? 'Old Brine sets five angling trials, crafts better rods and buys every fish you catch. Better rods reach further, bite faster and hook rarer fish.'
+    : view.tab === 'table'
     ? 'Forge any of the 13 weapon types or a pickaxe tier, and spend skill points in the six weapon-class skill trees. Every weapon and pickaxe you forge stays in your pack: a new weapon never replaces an old one.'
     : view.tab === 'refine'
     ? 'Refine your weapon or any pickaxe tier from +0 to +9. Levels +1 to +5 are safe; the last four steps risk a downgrade to +5. At +9, a weapon or pickaxe awakens.'
@@ -872,6 +1002,7 @@ export function renderWorkshopHTML(game: Game, view: WorkshopViewState): string 
         <button class="modal-close" type="button" data-action="close-workshop" aria-label="Close workshop">${ICONS.close}</button>
       </div>
       <div class="tabs">
+        ${view.fromAngler ? `<button class="tab ${view.tab === 'fishing' ? 'active' : ''}" type="button" data-action="tab" data-tab="fishing">${ICONS.fish} Fishing</button>` : ''}
         ${view.fromTable ? `<button class="tab ${view.tab === 'table' ? 'active' : ''}" type="button" data-action="tab" data-tab="table">${ICONS.anvil} Crafting Table</button>` : ''}
         <button class="tab ${view.tab === 'refine' ? 'active' : ''}" type="button" data-action="tab" data-tab="refine">${ICONS.anvil} Refinement</button>
         <button class="tab ${view.tab === 'attune' ? 'active' : ''}" type="button" data-action="tab" data-tab="attune">${ICONS.orb} Attunement</button>

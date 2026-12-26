@@ -30,6 +30,7 @@ import { DEFAULT_MAP_SEED, MAX_MAP_SEED } from '../world/mapgen';
 import {
   WEAPON_IDS, WEAPON_CLASS_IDS, SKILL_TREES, computeSkillMods, createDefaultClassMasteries, weaponDef,
 } from './weapons';
+import { defaultFishingSave, isRodKey, normalizeFishing } from './fishing';
 
 // Metin2-style refinement curve: cumulative bonus over +0.
 export const UPGRADE_BONUS = [0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.35, 0.45, 0.55, 0.80];
@@ -247,6 +248,9 @@ export function createDefaultResources(): Resources {
     engineSigil: 0,
     voidIron: 0,
     starMetalHard: 0,
+    riverMinnow: 0, verdantPerch: 0, glowKoi: 0, silverfin: 0,
+    mireEel: 0, caveCatfish: 0, astralRay: 0, moonfin: 0,
+    driftwoodRod: 0, copperRod: 0, astralRod: 0, abyssalRod: 0,
   };
 }
 
@@ -263,6 +267,7 @@ function createStarterInventory(): { hotbar: (InvStack | null)[]; pack: (InvStac
   hotbar[5] = { key: 'chests', count: 1 };
   hotbar[6] = { key: 'soup', count: 2 };
   hotbar[7] = { key: 'ropes', count: 10 };
+  hotbar[8] = { key: 'driftwoodRod', count: 1 };
   pack[18] = { key: 'embercap', count: 1 };
   pack[19] = { key: 'glowherb', count: 2 };
   return { hotbar, pack };
@@ -310,6 +315,7 @@ export function createDefaultSave(seed: number = DEFAULT_MAP_SEED): SaveData {
     bag: createDefaultBag(),
     chests: [],
     crops: [],
+    fishing: defaultFishingSave(),
   };
   syncInventoryResources(save);
   return save;
@@ -759,6 +765,17 @@ export function ensurePickaxe(hotbar: (InvStack | null)[], pack: (InvStack | nul
   addTool(hotbar, pack, cap, 'copperPickaxe');
 }
 
+// At least one rod must exist in the inventory or a chest so fishing is never locked out.
+export function ensureRod(hotbar: (InvStack | null)[], pack: (InvStack | null)[], cap: number, chests: readonly ChestSave[]): void {
+  const carried = [...hotbar, ...pack].some((s) => s !== null && isRodKey(s.key));
+  if (carried) return;
+  const stored = chests.some((c) => c.slots.some((s) => s !== null && isRodKey(s.key)));
+  if (stored) return;
+  const free = hotbar.indexOf(null);
+  if (free >= 0) hotbar[free] = { key: 'driftwoodRod', count: 1 };
+  else invAdd(hotbar, pack, cap, 'driftwoodRod', 1, true);
+}
+
 function cleanSlotInventory(rawHotbar: unknown, rawPack: unknown, cap: number): InventoryArrays {
   const hotbar = emptySlots(HOTBAR_SIZE);
   const pack = emptySlots(PACK_MAX);
@@ -893,6 +910,8 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     astralOre: 0, stoneBlocks: 0, cores: 0, glowherb: 0, embercap: 0, glowherbSeeds: 0, embercapSpores: 0, aetherDust: 0,
     fireOre: 0, frostOre: 0, jungleOre: 0, corruptionShards: 0, starMetal: 0, abyssalOre: 0, ignisOre: 0,
     glass: 0, prismShards: 0, vines: 0, ropes: 0, engineSigil: 0, voidIron: 0, starMetalHard: 0,
+    riverMinnow: 0, verdantPerch: 0, glowKoi: 0, silverfin: 0, mireEel: 0, caveCatfish: 0, astralRay: 0, moonfin: 0,
+    driftwoodRod: 0, copperRod: 0, astralRod: 0, abyssalRod: 0,
   };
   // Gold and stones are wallet currencies. Item counts are rebuilt from the slots below.
   const resources: Resources = { ...emptyRes };
@@ -945,6 +964,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     }
   }
   ensurePickaxe(inventory.hotbar, inventory.pack, cap, chests);
+  ensureRod(inventory.hotbar, inventory.pack, cap, chests);
 
   const rawFlags = isRecord(raw.flags) ? raw.flags : {};
   const flags: WorldFlags = {
@@ -1088,6 +1108,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
     bag,
     chests,
     crops,
+    fishing: normalizeFishing(raw.fishing),
   };
   // Version 13 doubled every horizontal layer: version 12 and older saves keep their character and
   // progress flags but restart in the new sanctuary in the wider world. Version 11 also moved the

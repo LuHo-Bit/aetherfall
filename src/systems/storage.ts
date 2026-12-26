@@ -6,6 +6,7 @@ import type {
 import { PICKAXE_DEFS, PICKAXE_IDS, isPickaxeId } from './tools';
 import { WEAPON_DEFS, WEAPON_ICONS, WEAPON_IDS, isWeaponId } from './weapons';
 import { RELICS, RELIC_IDS, isRelicKey } from './relics';
+import { FISH_DEFS, FISH_IDS, ROD_DEFS, ROD_IDS, type FishId, type RodId } from './fishing';
 
 export const STACK_MAX = 99;
 export const BASE_BAG_SLOTS = 20;
@@ -29,9 +30,10 @@ export const ITEM_ORDER: ItemKey[] = [
   'glowherb', 'embercap', 'glowherbSeeds', 'embercapSpores', 'aetherDust',
   'soup', 'stew', 'flask', 'elixir',
   'cores', 'awakening', 'engineSigil', 'voidIron', 'starMetalHard',
+  ...FISH_IDS, ...ROD_IDS,
 ];
 
-export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
+const CORE_ITEM_DEFS: Record<Exclude<ItemKey, FishId | RodId>, ItemDef> = {
   wood: { name: 'Wood', icon: 'wood', desc: 'Felled from trees. Used for planks, campfires, chests and the Awakening.', color: '#e0b48a' },
   gears: { name: 'Ancient Gear', icon: 'gear', desc: "Gear nodes in the wilds carry these. Ten forge Warden's Awakening.", color: '#ffd36b' },
   fallenStars: { name: 'Fallen Star', icon: 'star', desc: "A glowing star on the surface. One is needed for Warden's Awakening.", color: '#ffe08a' },
@@ -69,6 +71,25 @@ export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
   engineSigil: { name: 'Engine Sigil', icon: 'engine', desc: 'Select it on the hotbar and press LMB anywhere in the world to summon The World Engine. Used up when it summons.', color: '#ffb15c' },
   voidIron: { name: 'Void-Iron', icon: 'voidIron', desc: 'Hardmode ore. It grows in the Caverns after The Shattering. Needs the Star Metal pickaxe. Forges the Shatterheart at the Forge.', color: '#b06aff' },
   starMetalHard: { name: 'Star-Metal', icon: 'starHard', desc: 'Hardmode ore. It grows in the Core after The Shattering. Needs the Ignis pickaxe. Forges the Shatterheart at the Forge.', color: '#ffe6a0' },
+};
+
+// Fish and rods are plain items: their names, icons and descriptions come from systems/fishing.ts.
+const FISH_ITEM_DEFS = FISH_IDS.reduce((acc, id) => {
+  const f = FISH_DEFS[id];
+  acc[id] = { name: f.name, icon: f.icon, desc: f.desc, color: f.color };
+  return acc;
+}, {} as Record<FishId, ItemDef>);
+
+const ROD_ITEM_DEFS = ROD_IDS.reduce((acc, id) => {
+  const r = ROD_DEFS[id];
+  acc[id] = { name: r.name, icon: r.icon, desc: `${r.desc} Put it on the hotbar, aim at water and press LMB to cast.`, color: r.color };
+  return acc;
+}, {} as Record<RodId, ItemDef>);
+
+export const ITEM_DEFS: Record<ItemKey, ItemDef> = {
+  ...CORE_ITEM_DEFS,
+  ...FISH_ITEM_DEFS,
+  ...ROD_ITEM_DEFS,
 };
 
 export const TOOL_KEYS: ToolKey[] = [...PICKAXE_IDS, ...WEAPON_IDS, ...RELIC_IDS];

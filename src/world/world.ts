@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   Tile, WORLD_W, WORLD_H, VERDANT_W, VERDANT_X0, OCEAN_W, HOME_X0, CAMP_SURFACE_ROW, SOLID_TILES, PLATFORM_TILES, BG_TILES,
   CAVERN_TOP_ROW, CORE_TOP_ROW, DESERT_ARENA_COL0, DESERT_ARENA_ROW, SEA_SURFACE_ROW,
+  FISHING_POND_COL0, FISHING_POND_COL1,
   clamp, rowTopY, rowCenterY, yToRow, tileKey,
   type ItemKey, type OrbCounts,
 } from '../core/types';
@@ -731,6 +732,13 @@ export class World {
     // Sanctuary campfire (old col 14, row 21 sits directly above the ground).
     this.tiles[tileKey(VX(14), CAMP_SURFACE_ROW - 1)] = Tile.Campfire;
 
+    // Old Brine's fishing pond: shallow water on the flat ground just west of the camp.
+    for (let col = FISHING_POND_COL0; col <= FISHING_POND_COL1; col++) {
+      this.tiles[tileKey(col, CAMP_SURFACE_ROW)] = Tile.Water;
+      this.tiles[tileKey(col, CAMP_SURFACE_ROW + 1)] = Tile.Water;
+      this.tiles[tileKey(col, CAMP_SURFACE_ROW + 2)] = Tile.Dirt;
+    }
+
     // Trees follow the seeded layout: classic spots for the classic seed, open wilds columns otherwise.
     this.layout.wildTreeCols.forEach((col, id) => this.addTree(col, id));
 
@@ -1251,6 +1259,9 @@ export class World {
   isReservedCell(col: number, row: number): boolean {
     if (col <= 1 || col >= WORLD_W - 2) return true;
     if (col >= VX(16) && col <= VX(23) && row >= CAMP_SURFACE_ROW - 2 && row <= CAMP_SURFACE_ROW - 1) return true;
+    // Old Brine's pond, his bank and the ground above the water stay clear of player blocks.
+    if (col >= FISHING_POND_COL0 - 2 && col <= FISHING_POND_COL1 + 4
+      && row >= CAMP_SURFACE_ROW - 3 && row <= CAMP_SURFACE_ROW - 1) return true;
     for (const g of this.skyGates) {
       const sy = this.surfaceRows[g.col];
       if (Math.abs(col - g.col) <= 1 && row >= sy - 4 && row <= sy - 1) return true;

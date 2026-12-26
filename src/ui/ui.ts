@@ -117,6 +117,17 @@ const HELP_HTML = `
         </ul>
       </div>
       <div class="help-section">
+        <h4>Fishing &amp; Old Brine</h4>
+        <ul>
+          <li><b>Where:</b> the <b>Sanctuary Pond</b> lies on the flat ground just west of the camp. <b>Old Brine, the Tidecaller</b> stands on its east bank — press <b>E</b> at him to open his fishing post.</li>
+          <li><b>Cast:</b> put a rod on the hotbar (you start with a <b>Driftwood Rod</b> on slot 9) and select it. Hover water to check the reach, then press <b>LMB</b> to cast. Wait for the bobber to dip, then press <b>LMB</b> or <b>Space</b> within about 1.6 seconds to hook the fish. Moving away or changing slots reels the line back in.</li>
+          <li><b>Reel minigame:</b> hold <b>LMB</b> or <b>Space</b> to lift the gold zone. Keep the fish inside the zone until the bar fills. If the bar empties, the fish slips off the hook. Press <b>Esc</b> to let it go. You need a free inventory slot to land a fish.</li>
+          <li><b>Pools and fish:</b> the Sanctuary Pond, the <b>Fungal Mire ponds</b>, the <b>cavern lakes</b> (below row 110) and the <b>Endless Ocean</b> at both ends of the world hold 8 fish in 4 rarities: Common, Uncommon, Rare and Legendary.</li>
+          <li><b>Rods:</b> Old Brine crafts the <b>Copper Rod</b> (8 Copper Ore, 4 Wood, 120 gold), the <b>Astral Rod</b> (8 Astral Ore, 4 Iron Ore, 320 gold; needs 2 trials claimed; hooks Cave Catfish and Astral Rays) and the <b>Abyssal Rod</b> (8 Abyssal Ore, 4 Star Metal, 700 gold; needs 4 trials claimed; the only rod that hooks a Moonfin). Better rods bite faster, cast further and have a wider catch zone.</li>
+          <li><b>Trials and selling:</b> Old Brine sets five trials in order: any 2 fish; 2 Verdant Perch and 1 Glow Koi; 2 Mire Eels and 2 Silverfin; 2 Cave Catfish and 1 Astral Ray; 1 Moonfin and 2 Astral Rays. Claim each reward in his tab. He also buys every fish in your pack and hotbar at full value.</li>
+        </ul>
+      </div>
+      <div class="help-section">
         <h4>Creatures of the Expanse</h4>
         <ul>
           <li><b>Mossling</b> — hops at you. Easy gold and good practice.</li>
@@ -177,6 +188,10 @@ export class UI {
   private hotbarEl!: HTMLElement;
   private tooltipEl!: HTMLElement;
   private minimapCanvas!: HTMLCanvasElement;
+  // Fishing reel minigame elements (queried when the overlay opens).
+  private fishZoneEl: HTMLElement | null = null;
+  private fishMarkerEl: HTMLElement | null = null;
+  private fishFillEl: HTMLElement | null = null;
   private minimapCtx!: CanvasRenderingContext2D;
   private minimapZoom = 1;
   private mapRenderer = new MapRenderer();
@@ -221,6 +236,7 @@ export class UI {
       'miniboss-bar', 'miniboss-fill', 'miniboss-hp-text',
       'world-prompt', 'area-banner', 'area-kicker', 'area-title', 'area-sub',
       'minimap-label', 'tile-tip', 'autosave', 'fx-hurt', 'fx-phase', 'fx-chroma',
+      'fishing', 'fishing-hint',
     ]) {
       const el = document.getElementById(id);
       if (el) this.els[id] = el;
@@ -536,6 +552,8 @@ export class UI {
 
   enterGameplay(): void {
     this.hideTitle();
+    this.setFishingHint(null);
+    this.closeFishingMini();
     this.els['hud'].classList.remove('hidden');
     this.hoverSlot = null;
     this.cache.delete('hotbar');
@@ -559,6 +577,8 @@ export class UI {
     this.chatEl.classList.add('hidden');
     this.chatOpen = false;
     this.victoryEl.classList.add('hidden');
+    this.setFishingHint(null);
+    this.closeFishingMini();
     this.deathEl.classList.remove('show');
     this.tooltipEl.classList.remove('show');
     this.setChroma(false);
@@ -774,6 +794,10 @@ export class UI {
         stew: 'LMB: +30 max HP and +1.5 HP/s for 120s',
         flask: 'LMB: absorbs the next hit (recharges 30s, lasts 120s)',
         elixir: 'LMB: melee hits chain lightning for 60s',
+        driftwoodRod: 'Select, aim at water, LMB to cast',
+        copperRod: 'Select, aim at water, LMB to cast',
+        astralRod: 'Select, aim at water, LMB to cast',
+        abyssalRod: 'Select, aim at water, LMB to cast',
       };
       const def = invKeyDef(stack.key);
       const first = def.desc.split('. ')[0];
@@ -1358,11 +1382,70 @@ export class UI {
     this.helpEl.innerHTML = '';
   }
 
-  openWorkshop(tab: WorkshopTab, item: RefineTarget = 'sword', fromTable = false): void {
-    this.view = { tab, item, result: null, fromTable };
+  openWorkshop(tab: WorkshopTab, item: RefineTarget = 'sword', fromTable = false, fromAngler = false): void {
+    this.view = { tab, item, result: null, fromTable, fromAngler };
     this.workshopScrollKey = '';
     this.renderWorkshop();
     this.workshopEl.classList.remove('hidden');
+  }
+
+  // ---------- Fishing hint and reel minigame overlay ----------
+
+  setFishingHint(text: string | null): void {
+    const el = this.els['fishing-hint'];
+    if (!el) return;
+    if (!text) {
+      if (!el.classList.contains('hidden')) el.classList.add('hidden');
+      return;
+    }
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.remove('hidden');
+  }
+
+  openFishingMini(rodName: string): void {
+    const el = this.els['fishing'];
+    if (!el) return;
+    el.innerHTML = `
+      <div class="fishing-panel">
+        <div class="fishing-kicker">FISH ON THE LINE</div>
+        <div class="fishing-panel-title">Reel it in!</div>
+        <div class="fishing-panel-sub">${rodName} · keep the fish inside the gold zone</div>
+        <div class="fishing-game">
+          <div class="fish-track">
+            <div class="fish-zone"></div>
+            <div class="fish-marker">${ICONS.fish}</div>
+          </div>
+          <div class="fish-progress"><div class="fish-progress-fill"></div></div>
+        </div>
+        <div class="fishing-instruction">Hold <span class="key">LMB</span> or <span class="key">Space</span> to lift the zone.<br>Fill the bar to land the fish. <span class="key">Esc</span> lets it go.</div>
+      </div>`;
+    this.fishZoneEl = el.querySelector<HTMLElement>('.fish-zone');
+    this.fishMarkerEl = el.querySelector<HTMLElement>('.fish-marker');
+    this.fishFillEl = el.querySelector<HTMLElement>('.fish-progress-fill');
+    el.classList.remove('hidden');
+  }
+
+  updateFishingMini(fishPos: number, zoneBottom: number, zoneSize: number, progress: number, inZone: boolean): void {
+    if (this.fishZoneEl) {
+      this.fishZoneEl.style.bottom = `${(zoneBottom * 100).toFixed(2)}%`;
+      this.fishZoneEl.style.height = `${(zoneSize * 100).toFixed(2)}%`;
+      this.fishZoneEl.classList.toggle('on', inZone);
+    }
+    if (this.fishMarkerEl) {
+      this.fishMarkerEl.style.bottom = `${(fishPos * 100).toFixed(2)}%`;
+      this.fishMarkerEl.classList.toggle('on', inZone);
+    }
+    if (this.fishFillEl) this.fishFillEl.style.height = `${(clamp(progress, 0, 1) * 100).toFixed(1)}%`;
+  }
+
+  closeFishingMini(): void {
+    const el = this.els['fishing'];
+    this.fishZoneEl = null;
+    this.fishMarkerEl = null;
+    this.fishFillEl = null;
+    if (!el) return;
+    el.classList.add('hidden');
+    el.innerHTML = '';
   }
 
   closeWorkshop(): void {
@@ -1497,6 +1580,24 @@ export class UI {
       }
       case 'home-craft': {
         const res = g.craftHome(data.recipe as HomeRecipeId);
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'angler-claim': {
+        const res = g.claimFishingQuest();
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'angler-craft-rod': {
+        const res = g.craftRod(data.rod ?? '');
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'angler-sell': {
+        const res = g.sellFish();
         if (res) this.view.result = res;
         this.renderWorkshop();
         break;

@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Tile, TILE_NAMES, TILE_HARDNESS, BG_TILES, WORLD_W, WORLD_H, PLAYER_MAX_Y,
-  SPAWN_X, SPAWN_Y, RECIPE, ENGINE_RECIPE,
+  SPAWN_X, SPAWN_Y, RECIPE, ENGINE_RECIPE, FISHING_NPC_X,
   CROP_GROW_SECONDS, CROP_YIELD,
   HOTBAR_SIZE, POT_X, ALEMBIC_X, MEDIUM_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW, ZENITH_ROWS, SOLID_TILES, HOME_X0,
   DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X, BIOME_LAYOUT_FIXED,
@@ -68,13 +68,17 @@ import {
   PROVISION_BY_ID, HOME_BY_ID, CONSUMABLE_META, type ConsumableKey, type HomeRecipeId,
 } from './systems/provisions';
 import { ACCESSORY_SLOTS, RELICS, RELIC_BY_ID, equippedRelics, hasRelic, isRelicKey, OUTER_RELICS } from './systems/relics';
+import {
+  FISH_DEFS, FISH_DIFFICULTY, FISH_RARITY_COLOR, FISH_RARITY_LABEL, FISHING_POOL_LABEL, FISHING_QUESTS,
+  fishingQuestMet, isFishKey, isRodKey, pickFish, poolForCell, rodDefFor, type FishId, type RodDef,
+} from './systems/fishing';
 import { CHEAT_UNLOCK_LINE, type CheatKey, type CheatQuick, type CheatState } from './ui/cheat';
 import {
   WEAPON_DEFS, WEAPON_IDS, SKILL_TREES, WEAPON_CLASS_BY_ID, weaponDef, weaponClassOf, isWeaponId,
   allocateSkillNode, rankOf, isNodeUnlocked, trimSkillRanks, createDefaultClassMastery, createDefaultClassMasteries,
 } from './systems/weapons';
 
-export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition' | 'inventory' | 'chest' | 'map' | 'cheat';
+export type GameMode = 'title' | 'playing' | 'workshop' | 'paused' | 'help' | 'victory' | 'dead' | 'transition' | 'inventory' | 'chest' | 'map' | 'cheat' | 'fishing';
 type Zone = 'sanctuary' | 'wilds';
 
 interface PromptInfo { key?: string; text: string; locked?: boolean; }
@@ -95,6 +99,32 @@ interface PlantedCrop {
   head: THREE.Group;
 }
 const SEED_CROP: Partial<Record<InvKey, CropKind>> = { glowherbSeeds: 'glowherb', embercapSpores: 'embercap' };
+
+// A cast line in the water: wait for a bite, then a short window to hook the fish.
+interface FishCastState {
+  col: number;
+  row: number;
+  x: number;
+  y: number;
+  fromX: number;
+  rod: RodDef;
+  wait: number;
+  window: number;
+}
+// The reel minigame: lift the gold zone to keep the fish inside it until the bar fills.
+interface FishMiniState {
+  fish: FishId;
+  fishPos: number;
+  fishTarget: number;
+  retarget: number;
+  retargetBase: number;
+  zoneBottom: number;
+  zoneSize: number;
+  zoneSpeed: number;
+  progress: number;
+  speed: number;
+  inZone: boolean;
+}
 
 const KAELEN_X = HOME_X0 + 18.0;
 const ELARA_X = HOME_X0 + 21.75;
@@ -207,6 +237,10 @@ export class Game {
   private vineCursor = 0;
   private gatherNodes: GatherNode[] = [];
   private crops: PlantedCrop[] = [];
+  private fishPhase: 'idle' | 'wait' | 'bite' | 'game' = 'idle';
+  private fishCast: FishCastState | null = null;
+  private fishMini: FishMiniState | null = null;
+  private fishBobber: THREE.Mesh | null = null;
   private workstations: Workstations;
   private storageDirty = false;
   private storageChestKey = -1;
@@ -335,6 +369,15 @@ export class Game {
     this.gatherNodes = createGatherNodes(this.scene, this.world);
     this.skyGateProps = createSkyGateProps(this.scene, this.world);
     this.workstations = createWorkstations(this.scene);
+
+    // Fishing bobber: sits on the water surface while a line is cast.
+    const bobber = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 10, 8),
+      new THREE.MeshBasicMaterial({ color: '#ff6a4a' }),
+    );
+    bobber.visible = false;
+    this.scene.add(bobber);
+    this.fishBobber = bobber;
 
     // Aegis Flask shield hook: absorbs one hit, then recharges.
     this.player.hitAbsorber = () => this.tryAegisAbsorb();
@@ -890,6 +933,9 @@ export class Game {
       case 'cheat':
         if (inp.wasPressed('Escape')) this.closeCheat();
         break;
+      case 'fishing':
+        if (inp.wasPressed('Escape')) this.finishFishingMini(false, true);
+        break;
       case 'workshop':
         if (inp.wasPressed('Escape')) this.closeWorkshop();
         break;
@@ -922,12 +968,20 @@ export class Game {
 
     this.handleGlobalKeys();
 
+    // Opening any other screen while a cast or the reel game is open puts the rod away.
+    if (this.mode !== 'playing' && this.mode !== 'fishing' && (this.fishPhase !== 'idle' || this.fishMini)) {
+      this.cancelFishing(true);
+    }
+
     switch (this.mode) {
       case 'title':
         this.updateTitle(dt);
         break;
       case 'playing':
         this.updatePlaying(dt);
+        break;
+      case 'fishing':
+        this.updateFishingMini(dt);
         break;
       case 'dead':
         this.updateDead(dt);
@@ -1564,6 +1618,7 @@ export class Game {
   }
 
   private clearRuntime(): void {
+    this.cancelFishing(true);
     this.clearEnemies();
     this.clearDrones();
     this.projectiles.clear(true);
@@ -1951,6 +2006,8 @@ export class Game {
         if (this.input.mouse.leftPressed) this.useEngineSigil();
       } else if (isConsumableKey(slot)) {
         if (this.input.mouse.leftPressed) this.useConsumable(slot);
+      } else if (slot !== null && isRodKey(slot)) {
+        if (this.input.mouse.leftPressed) this.tryCastFishing(slot);
       }
       if (slot === null || !isPickaxeKey(slot)) this.stopMining();
       if (this.input.mouse.rightPressed) this.tryPlace();
@@ -1988,6 +2045,9 @@ export class Game {
         }
       }
     }
+
+    // Cast line: wait for the bite, then hook the fish in the short window.
+    if (this.fishPhase === 'wait' || this.fishPhase === 'bite') this.updateFishingCast(dt);
 
     // Boss simulation
     this.boss.update(dt, this.time, p, this.world, this.bossHooks);
@@ -2127,6 +2187,9 @@ export class Game {
     if (nearFloor && Math.abs(p.x - ALEMBIC_X) < 1.5) {
       out.push({ d: Math.abs(p.x - ALEMBIC_X), prompt: { key: 'E', text: 'Alchemy Table — brew elixirs & cook food' }, run: () => this.openWorkshop('provisions') });
     }
+    if (nearFloor && Math.abs(p.x - FISHING_NPC_X) < 1.5) {
+      out.push({ d: Math.abs(p.x - FISHING_NPC_X), prompt: { key: 'E', text: 'Old Brine, the Tidecaller — fishing trials & rods' }, run: () => this.openWorkshop('fishing', 'sword', false, true) });
+    }
     const fire = this.world.campfireNear(p.x, p.y + 0.4, 1.9);
     if (fire) {
       out.push({ d: Math.hypot(p.x - fire.x, p.y + 0.4 - fire.y), prompt: { key: 'E', text: 'Rest at the Campfire — full heal, Well Fed & save' }, run: () => this.restAtCampfire() });
@@ -2229,6 +2292,17 @@ export class Game {
       else if (BG_TILES[tile]) hardText = `Hold to chop · ${secs.toFixed(2)}s`;
       else hardText = `Power ${hard} · ${secs.toFixed(2)}s to break`;
       return { x: mx, y: my, text: TILE_NAMES[tile], hard: hardText, blocked: tooHard || !distOk };
+    }
+    const rod = slot ? rodDefFor(slot) : null;
+    if (rod) {
+      const tile = this.world.getTile(col, row);
+      if (tile !== Tile.Water) return { x: mx, y: my, text: rod.name, hard: 'Aim at water to cast', blocked: true };
+      const distOk = Math.hypot(col + 0.5 - p.centerX, rowCenterY(row) - p.centerY) <= rod.range;
+      const pool = FISHING_POOL_LABEL[poolForCell(col, row)];
+      if (!distOk) return { x: mx, y: my, text: rod.name, hard: `Out of cast range (${rod.range} tiles)`, blocked: true };
+      if (this.fishPhase === 'bite') return { x: mx, y: my, text: rod.name, hard: 'Press LMB or Space to hook!', blocked: false };
+      if (this.fishPhase === 'wait') return { x: mx, y: my, text: rod.name, hard: 'Waiting for a bite…', blocked: false };
+      return { x: mx, y: my, text: rod.name, hard: `LMB: cast into ${pool}`, blocked: false };
     }
     const seedKind = slot ? SEED_CROP[slot] : undefined;
     if (seedKind) {
@@ -3895,6 +3969,7 @@ export class Game {
 
   private handlePlayerDeath(): void {
     if (this.mode !== 'playing' || this.pendingVictory) return;
+    this.cancelFishing(true);
     const state = this.state;
     const p = this.player;
     // GDD 9.5: drop all carried currency orbs plus half of the carried gold.
@@ -4316,7 +4391,7 @@ export class Game {
     this.input.reset();
   }
 
-  openWorkshop(tab: WorkshopTab = 'refine', item: RefineTarget = 'sword', fromTable = tab === 'table'): void {
+  openWorkshop(tab: WorkshopTab = 'refine', item: RefineTarget = 'sword', fromTable = tab === 'table', fromAngler = tab === 'fishing'): void {
     if (this.mode !== 'playing' || this.pendingVictory || this.player.dead) return;
     if (this.bossFightActive) {
       this.audio.sfx('click');
@@ -4329,7 +4404,7 @@ export class Game {
     this.mode = 'workshop';
     this.audio.unlock();
     this.audio.sfx('open');
-    this.ui.openWorkshop(tab, item, fromTable);
+    this.ui.openWorkshop(tab, item, fromTable, fromAngler);
     this.input.reset();
   }
 
@@ -5522,6 +5597,291 @@ export class Game {
     this.saveGame(false);
     this.workshopDirty = false;
     return { tone: 'gold', text: `<b>Aether-Weave Backpack crafted!</b> Your pack now holds ${this.bagCapacity()} slots (up from 30), with 10 hotbar slots on top.` };
+  }
+
+  // ---------- Fishing: cast, hook, reel minigame, Old Brine's trials, rods and sales ----------
+
+  // Casts the held rod at the water cell under the mouse, if it is inside the rod's reach.
+  private tryCastFishing(key: string): void {
+    if (this.fishPhase !== 'idle') return;
+    const rod = rodDefFor(key);
+    if (!rod) return;
+    const p = this.player;
+    const { col, row } = this.mouseCell();
+    if (!this.world.isInside(col, row) || this.world.getTile(col, row) !== Tile.Water) {
+      this.ui.toast('Aim at water to cast your line.', 'info', 1600);
+      return;
+    }
+    const tx = col + 0.5;
+    const ty = rowCenterY(row) + 0.35;
+    if (Math.hypot(tx - p.centerX, rowCenterY(row) - p.centerY) > rod.range) {
+      this.ui.toast(`Too far to cast — the ${rod.name} reaches about ${rod.range} tiles.`, 'info', 1900);
+      return;
+    }
+    const wait = rod.biteMin + Math.random() * (rod.biteMax - rod.biteMin);
+    this.fishPhase = 'wait';
+    this.fishCast = { col, row, x: tx, y: ty, fromX: p.x, rod, wait, window: 0 };
+    if (this.fishBobber) {
+      this.fishBobber.position.set(tx, ty, 1.05);
+      this.fishBobber.visible = true;
+    }
+    this.fx.ring(tx, ty + 0.05, '#8fd8ff', 0.9, 0.35, 0.5);
+    this.audio.sfx('click');
+    this.ui.setFishingHint('Waiting for a bite…');
+  }
+
+  // Runs while a cast is in the water: waits out the bite timer, then opens a short hook window.
+  private updateFishingCast(dt: number): void {
+    const cast = this.fishCast;
+    if (!cast) { this.cancelFishing(true); return; }
+    const p = this.player;
+    const held = this.heldSlot?.key ?? null;
+    const onRod = held !== null && isRodKey(held);
+    if (!onRod || p.dead || Math.abs(p.x - cast.fromX) > 0.8 || this.world.getTile(cast.col, cast.row) !== Tile.Water) {
+      this.cancelFishing(true);
+      return;
+    }
+    if (this.fishBobber && this.fishBobber.visible) {
+      const bob = this.fishPhase === 'bite' ? -0.2 + Math.sin(this.time * 24) * 0.05 : Math.sin(this.time * 4.5) * 0.06;
+      this.fishBobber.position.set(cast.x, cast.y + bob, 1.05);
+    }
+    if (this.fishPhase === 'wait') {
+      cast.wait -= dt;
+      if (cast.wait <= 0) {
+        this.fishPhase = 'bite';
+        cast.window = 1.6;
+        this.audio.sfx('pickup');
+        this.fx.ring(cast.x, cast.y + 0.05, '#ffd36b', 1.3, 0.4, 0.5);
+        this.ui.toast('A fish is biting! Press LMB or Space to hook it!', 'gold', 1600);
+        this.ui.setFishingHint('Bite! Press LMB or Space to hook the fish');
+      }
+      return;
+    }
+    if (this.fishPhase === 'bite') {
+      cast.window -= dt;
+      if (this.input.mouse.leftPressed || this.input.wasPressed('Space')) {
+        this.hookFish(cast);
+        return;
+      }
+      if (cast.window <= 0) {
+        this.audio.sfx('click');
+        this.ui.toast('The fish got away. Cast again and hook it quickly!', 'info', 2200);
+        this.cancelFishing(true);
+      }
+    }
+  }
+
+  // Hooks the fish: rolls it from the pool, checks pack room, and starts the reel minigame.
+  private hookFish(cast: FishCastState): void {
+    const pool = poolForCell(cast.col, cast.row);
+    const fishId = pickFish(cast.rod, pool);
+    if (!this.inventoryFits([[fishId, 1]])) {
+      this.audio.sfx('upgradeFail');
+      this.ui.toast('Your pack is full — the fish slips away. Free a slot before fishing.', 'danger', 2600);
+      this.cancelFishing(true);
+      return;
+    }
+    const diff = FISH_DIFFICULTY[FISH_DEFS[fishId].rarity];
+    const zoneSize = cast.rod.zone;
+    const mini: FishMiniState = {
+      fish: fishId,
+      fishPos: 0.3,
+      fishTarget: 0.65,
+      retarget: 0.5,
+      retargetBase: diff.retarget,
+      zoneBottom: clamp(0.5 - zoneSize / 2, 0, 1 - zoneSize),
+      zoneSize,
+      zoneSpeed: 0.85,
+      progress: 0.35,
+      speed: diff.speed,
+      inZone: false,
+    };
+    this.fishPhase = 'game';
+    this.fishMini = mini;
+    if (this.fishBobber) this.fishBobber.visible = false;
+    this.mode = 'fishing';
+    this.audio.sfx('open');
+    this.ui.setFishingHint(null);
+    this.ui.openFishingMini(cast.rod.name);
+    this.ui.updateFishingMini(mini.fishPos, mini.zoneBottom, mini.zoneSize, mini.progress, false);
+    this.input.reset();
+  }
+
+  // The reel minigame loop: hold LMB or Space to lift the zone, keep the fish inside it, fill the bar.
+  private updateFishingMini(dt: number): void {
+    const m = this.fishMini;
+    if (!m) { this.mode = 'playing'; this.ui.closeFishingMini(); return; }
+    this.updateAmbientProps(dt);
+    this.world.update(this.time);
+    this.fx.update(dt);
+    const inp = this.input;
+    const holding = inp.mouse.left || inp.isDown('Space') || inp.isDown('KeyW') || inp.isDown('ArrowUp');
+    m.zoneBottom = clamp(m.zoneBottom + (holding ? m.zoneSpeed : -m.zoneSpeed * 0.85) * dt, 0, 1 - m.zoneSize);
+    m.retarget -= dt;
+    if (m.retarget <= 0) {
+      m.fishTarget = 0.06 + Math.random() * 0.88;
+      m.retarget = m.retargetBase * (0.7 + Math.random() * 0.7);
+    }
+    const delta = m.fishTarget - m.fishPos;
+    m.fishPos = clamp(m.fishPos + Math.sign(delta) * Math.min(Math.abs(delta), m.speed * dt), 0.04, 0.96);
+    m.inZone = m.fishPos >= m.zoneBottom && m.fishPos <= m.zoneBottom + m.zoneSize;
+    m.progress = clamp(m.progress + (m.inZone ? 0.46 : -0.25) * dt, 0, 1);
+    this.ui.updateFishingMini(m.fishPos, m.zoneBottom, m.zoneSize, m.progress, m.inZone);
+    if (m.progress >= 1) this.finishFishingMini(true, false);
+    else if (m.progress <= 0) this.finishFishingMini(false, false);
+  }
+
+  // Lands or loses the hooked fish. `escaped` is true when the player pressed Esc.
+  private finishFishingMini(caught: boolean, escaped: boolean): void {
+    const m = this.fishMini;
+    this.fishMini = null;
+    this.fishPhase = 'idle';
+    this.fishCast = null;
+    this.mode = 'playing';
+    this.ui.closeFishingMini();
+    this.ui.setFishingHint(null);
+    if (this.fishBobber) this.fishBobber.visible = false;
+    this.input.reset();
+    if (!caught || !m) {
+      this.audio.sfx('upgradeFail');
+      this.ui.toast(escaped ? 'You let the fish go.' : 'The fish slipped off the hook. Try again!', 'info', 2200);
+      return;
+    }
+    const def = FISH_DEFS[m.fish];
+    const state = this.state;
+    if (this.addItem(def.id, 1, true) <= 0) {
+      this.ui.toast('Your pack is full — the fish slips back into the water.', 'danger', 2400);
+      return;
+    }
+    const f = state.fishing;
+    let trialNote = '';
+    if (f.quest < FISHING_QUESTS.length) {
+      const q = FISHING_QUESTS[f.quest];
+      const wasMet = fishingQuestMet(f);
+      q.targets.forEach((t, i) => {
+        if (t.kind !== 'any' && t.kind !== def.id) return;
+        const cur = f.progress[i] ?? 0;
+        if (cur < t.need) f.progress[i] = cur + 1;
+      });
+      if (!wasMet && fishingQuestMet(f)) trialNote = ` Trial ready to claim at Old Brine: ${q.title}.`;
+    }
+    f.totalCaught += 1;
+    const rarity = FISH_RARITY_LABEL[def.rarity];
+    const tone = def.rarity === 'rare' || def.rarity === 'legendary' ? 'gold' : 'good';
+    this.audio.sfx('upgradeSuccess');
+    this.fx.ring(this.player.x, this.player.y + 0.8, FISH_RARITY_COLOR[def.rarity], 1.4, 0.4, 0.7);
+    this.fx.number(this.player.x, this.player.y + 1.5, `${def.name} · ${rarity}`, def.color, 0.46);
+    this.ui.toast(`Caught a ${def.name}! ${rarity}, worth ${formatNumber(def.value)} gold.${trialNote}`, tone, 3200);
+    this.saveGame(false);
+  }
+
+  // Puts the rod away: clears the cast, the reel game, the bobber and the fishing hint.
+  private cancelFishing(closeOverlay: boolean): void {
+    this.fishPhase = 'idle';
+    this.fishCast = null;
+    this.fishMini = null;
+    if (this.fishBobber) this.fishBobber.visible = false;
+    this.ui.setFishingHint(null);
+    if (closeOverlay) this.ui.closeFishingMini();
+  }
+
+  // Old Brine: claims the current angling trial when every target is met.
+  claimFishingQuest(): WorkshopResult {
+    const f = this.state.fishing;
+    if (f.quest >= FISHING_QUESTS.length) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: 'You finished every angling trial. Old Brine has no more work for you — keep fishing for gold.' };
+    }
+    const q = FISHING_QUESTS[f.quest];
+    if (!fishingQuestMet(f)) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `Not yet. ${q.title} needs the fish listed above.` };
+    }
+    const res = this.state.resources;
+    res.gold += q.gold;
+    res.stones += q.stones;
+    if (q.orbs) {
+      for (const key of Object.keys(q.orbs) as OrbType[]) this.state.orbs[key] += q.orbs[key] ?? 0;
+    }
+    f.quest += 1;
+    f.progress = f.quest < FISHING_QUESTS.length ? FISHING_QUESTS[f.quest].targets.map(() => 0) : [];
+    this.audio.sfx('craft');
+    window.setTimeout(() => { if (this.audio.ready) this.audio.sfx('upgradeSuccess'); }, 180);
+    this.workshopDirty = true;
+    this.saveGame(false);
+    this.workshopDirty = false;
+    const parts = [`${formatNumber(q.gold)} gold`];
+    if (q.stones > 0) parts.push(`${q.stones} Refinement Stone${q.stones === 1 ? '' : 's'}`);
+    if (q.orbs?.soulPrism) parts.push(`${q.orbs.soulPrism} Prism of Souls`);
+    const next = f.quest < FISHING_QUESTS.length
+      ? ` Next trial: <b>${FISHING_QUESTS[f.quest].title}</b>.`
+      : ' All five trials are complete!';
+    return { tone: 'gold', text: `<b>${q.title} complete!</b> Old Brine pays ${parts.join(', ')}.${next}` };
+  }
+
+  // Old Brine: crafts a better rod from materials and gold, gated by the claimed trials.
+  craftRod(id: string): WorkshopResult {
+    const def = rodDefFor(id);
+    if (!def) return { tone: 'info', text: 'Unknown rod.' };
+    const state = this.state;
+    const res = state.resources;
+    if (state.fishing.quest < def.questsNeeded) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `${def.name} needs ${def.questsNeeded} angling trials claimed first (you have ${state.fishing.quest}).` };
+    }
+    if (res[def.id] > 0) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: `You already carry the ${def.name}.` };
+    }
+    const lack: string[] = [];
+    if (res.gold < def.gold) lack.push(`${formatNumber(def.gold - res.gold)} more gold`);
+    for (const [key, need] of def.cost) {
+      if (res[key] < need) lack.push(`${need - res[key]} more ${ITEM_DEFS[key].name}`);
+    }
+    if (!this.cheats.freeCraft && lack.length > 0) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `Not enough materials — you need ${lack.join(', ')}.` };
+    }
+    if (!this.inventoryTx(def.cost, [[def.id, 1]])) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: 'Inventory full — store something in a chest before crafting a rod.' };
+    }
+    if (!this.cheats.freeCraft) res.gold -= def.gold;
+    this.audio.sfx('craft');
+    window.setTimeout(() => { if (this.audio.ready) this.audio.sfx('upgradeSuccess'); }, 180);
+    this.workshopDirty = true;
+    this.saveGame(false);
+    this.workshopDirty = false;
+    return { tone: 'gold', text: `<b>${def.name} crafted!</b> ${def.desc} Put it on the hotbar, select it, aim at water and press LMB to cast.` };
+  }
+
+  // Old Brine: buys every fish in the pack and hotbar at full value (fish in chests stay put).
+  sellFish(): WorkshopResult {
+    const state = this.state;
+    let count = 0;
+    let gold = 0;
+    const clearFish = (slots: (InvStack | null)[]): void => {
+      for (let i = 0; i < slots.length; i++) {
+        const s = slots[i];
+        if (!s || !isFishKey(s.key)) continue;
+        count += s.count;
+        gold += FISH_DEFS[s.key].value * s.count;
+        slots[i] = null;
+      }
+    };
+    clearFish(state.hotbar);
+    clearFish(state.pack);
+    if (count === 0) {
+      this.audio.sfx('click');
+      return { tone: 'info', text: 'You carry no fish to sell. Catch some at the pond, the Mire, the ocean or the cavern lakes first.' };
+    }
+    syncInventoryResources(state);
+    state.resources.gold += gold;
+    this.audio.sfx('craft');
+    this.workshopDirty = true;
+    this.saveGame(false);
+    this.workshopDirty = false;
+    return { tone: 'gold', text: `Sold <b>${count} fish</b> to Old Brine for ${formatNumber(gold)} gold.` };
   }
 
   // ---------- Saving ----------
