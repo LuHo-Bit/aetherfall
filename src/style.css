@@ -669,6 +669,7 @@ button { font-family: inherit; color: inherit; }
 .mastery-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 1px; }
 .mastery-level { font-family: var(--font-display); font-size: 18px; font-weight: 800; color: #e7dcff; }
 .quick-craft-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.quick-craft-row .btn svg { width: 15px; height: 15px; flex: 0 0 auto; }
 
 /* ---------- Pause, help, victory ---------- */
 

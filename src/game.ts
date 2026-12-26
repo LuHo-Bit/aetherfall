@@ -1379,8 +1379,8 @@ export class Game {
 
   private applyCropVisual(c: PlantedCrop): void {
     const grow = clamp(c.t / CROP_GROW_SECONDS[c.kind], 0, 1);
-    c.head.scale.setScalar(0.28 + 0.72 * grow);
-    (c.glow.material as THREE.SpriteMaterial).opacity = 0.14 + 0.3 * grow;
+    c.head.scale.setScalar(0.45 + 0.55 * grow);
+    (c.glow.material as THREE.SpriteMaterial).opacity = 0.2 + 0.28 * grow;
   }
 
   private removeCrop(c: PlantedCrop): void {
@@ -1425,10 +1425,12 @@ export class Game {
       if (c.t < grow) {
         c.t = Math.min(grow, c.t + dt);
         this.applyCropVisual(c);
+        // A small ring marks the moment the crop ripens.
+        if (c.t >= grow) this.fx.ring(c.x, c.baseY + 0.35, c.kind === 'glowherb' ? '#6ff2e0' : '#ff9a5a', 1.1, 0.35, 0.55);
       }
       c.head.position.y = Math.sin(this.time * 1.8 + c.phase) * 0.02;
       c.glow.position.y = (c.kind === 'glowherb' ? 0.42 : 0.35) + Math.sin(this.time * 2.6 + c.phase) * 0.04;
-      (c.glow.material as THREE.SpriteMaterial).opacity = 0.14 + 0.3 * clamp(c.t / grow, 0, 1) + 0.06 * Math.sin(this.time * 3.4 + c.phase);
+      (c.glow.material as THREE.SpriteMaterial).opacity = 0.2 + 0.28 * clamp(c.t / grow, 0, 1) + 0.06 * Math.sin(this.time * 3.4 + c.phase);
     }
     if (changed) this.saveGame(false);
   }
@@ -2237,7 +2239,7 @@ export class Game {
       if (Math.hypot(sx - p.centerX, sy - p.centerY) > 7.6) return { x: mx, y: my, text: 'Plant seeds', hard: 'Out of reach', blocked: true };
       if (this.cropAt(pc, pr)) return { x: mx, y: my, text: 'Plant seeds', hard: 'A crop is growing there', blocked: true };
       if (this.world.getTile(pc, pr) !== Tile.Air || !this.isSoilTile(this.world.getTile(pc, pr + 1))) {
-        return { x: mx, y: my, text: 'Plant seeds', hard: 'Needs empty space above Grass, Dirt or Mycelium', blocked: true };
+        return { x: mx, y: my, text: 'Plant seeds', hard: 'Needs empty space above soil', blocked: true };
       }
       if (this.world.isReservedCell(pc, pr)) return { x: mx, y: my, text: 'Plant seeds', hard: 'Reserved ground', blocked: true };
       const count = held && held.key === slot ? held.count : 0;
