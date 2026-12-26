@@ -27,7 +27,7 @@ import {
   createExploredMask, decodeExplored, encodeExplored, exploredBoundsInRect as maskExploredBoundsInRect,
   isMapCellRevealed, REVEAL_RADIUS, revealCircle as revealMaskCircle, type ExploredBounds,
 } from './systems/exploration';
-import { World, CAVE_BOSS_SPAWN, CAVE_SHAFT_COLS, type TreasureDef } from './world/world';
+import { World, CAVE_BOSS_SPAWN, CAVE_SHAFT_COLS, MUSHROOM_REGROW, type TreasureDef, type MushroomNode } from './world/world';
 import {
   DEFAULT_MAP_SEED, parseSeedInput, randomSeed, VERDANT_INITIAL_SPAWNS, VERDANT_BLOOM_SPAWN_COLS,
 } from './world/mapgen';
@@ -159,7 +159,7 @@ export class Game {
   private hitstopTimer = 0;
   private useCooldown = 0;
   // Hold-to-mine state: the block under the cursor, how far the break has gone, and the crack sprite.
-  private mining: { col: number; row: number; progress: number; total: number } | null = null;
+  private mining: { col: number; row: number; progress: number; total: number; shroom?: boolean } | null = null;
   private mineCrack: THREE.Sprite | null = null;
   private swiftTimer = 0;
   private wellFedTimer = 0;
@@ -1862,7 +1862,18 @@ export class Game {
     const my = this.input.mouse.y;
     if (slot !== null && isPickaxeKey(slot)) {
       const tile = this.world.getTile(col, row);
-      if (tile === Tile.Air) return null;
+      // Giant mushrooms: hovering the stem or cap shows the mine time.
+      if (tile === Tile.Air) {
+        const shroom = this.world.mushroomAt(wx, wy);
+        if (shroom) {
+          const mx = shroom.col + 0.5, my = shroom.baseY + shroom.height * 0.62;
+          const distOk = Math.hypot(mx - p.centerX, my - p.centerY) <= 5.7;
+          const stats = this.pickaxeStats(slot);
+          const secs = breakSeconds(stats, 0.5) / (1 + sumAffix(this.state.sword, 'miningPct') / 100);
+          return { x: mx, y: my, text: 'Giant Mushroom', hard: distOk ? `Hold to mine · ${secs.toFixed(2)}s` : 'Out of reach', blocked: !distOk };
+        }
+        return null;
+      }
       if (tile === Tile.Treasure) {
         const tx = col + 0.5, ty = rowCenterY(row);
         const distOk = Math.hypot(tx - p.centerX, ty - p.centerY) <= 5.7;
@@ -2512,6 +2523,65 @@ export class Game {
     this.addShake(0.08);
   }
 
+  // Hold LMB on a giant mushroom to mine it. It drops wood, planks and ember caps, then regrows.
+  private mineMushroom(node: MushroomNode, stats: PickaxeStats, dt: number): void {
+    const p = this.player;
+    const cx = node.col + 0.5;
+    const cy = node.baseY + node.height * 0.62;
+    if (Math.hypot(cx - p.centerX, cy - p.centerY) > 5.8) { this.stopMining(); return; }
+    const pct = 1 + sumAffix(this.state.sword, 'miningPct') / 100;
+    const total = breakSeconds(stats, 0.5) / pct;
+    if (!this.mining || !this.mining.shroom || this.mining.col !== node.col) {
+      this.mining = { col: node.col, row: node.groundRow, progress: 0, total, shroom: true };
+    } else {
+      this.mining.total = total;
+    }
+    if (this.useCooldown <= 0) {
+      p.playToolSwing();
+      this.audio.sfx('mine');
+      this.useCooldown = clamp(stats.interval * 0.45, 0.16, 0.34);
+      this.fx.burst(cx, cy, {
+        count: 3, colors: [node.capColor, node.capGlow, '#f6e9d6'], speed: 2.2, life: 0.3, size: 0.12, gravity: 7,
+      });
+    }
+    this.mining.progress += dt;
+    this.updateMineCrack();
+    if (this.mining.progress < this.mining.total) return;
+    this.harvestMushroom(node, stats);
+    this.stopMining();
+  }
+
+  private harvestMushroom(node: MushroomNode, stats: PickaxeStats): void {
+    const mult = stats.isAwakened ? 2 : 1;
+    const wood = (3 + Math.round(node.height * 0.9)) * mult;
+    const planks = (1 + Math.round(node.capR)) * mult;
+    const caps = (node.height >= 4.5 ? 2 : 1) * mult;
+    const cx = node.col + 0.5;
+    const cy = node.baseY + node.height * 0.62;
+    if (!this.inventoryFits([['wood', wood], ['planks', planks], ['embercap', caps]])) {
+      this.fx.number(cx, cy + 0.4, 'INVENTORY FULL', '#ffb0b8', 0.4);
+      this.notifyBagFull();
+      return;
+    }
+    this.addItem('wood', wood);
+    this.addItem('planks', planks);
+    this.addItem('embercap', caps);
+    node.alive = false;
+    node.respawn = MUSHROOM_REGROW;
+    node.grow = 1;
+    node.group.visible = false;
+    this.fx.burst(cx, node.baseY + node.height * 0.8, {
+      count: 26, colors: [node.capColor, node.capGlow, '#fff2c4', '#e9dcc8'], speed: 7.5, life: 0.85, size: 0.24, gravity: 6,
+    });
+    this.fx.ring(cx, cy, node.capGlow, 2.6, 0.5, 0.8);
+    this.fx.number(cx, cy + 0.8, `+${wood} Wood`, '#dcffb0', 0.5);
+    this.fx.number(cx, cy + 1.35, `+${planks} Planks, +${caps} Ember Cap${caps === 1 ? '' : 's'}`, '#ffd36b', 0.42);
+    this.audio.sfx('break');
+    this.addShake(0.22);
+    this.addHitstop(0.03);
+    this.ui.toast(`Giant mushroom mined! +${wood} Wood, +${planks} Planks, +${caps} Ember Caps.`, 'good', 2400);
+  }
+
   private stopMining(): void {
     this.mining = null;
     if (this.mineCrack) this.mineCrack.visible = false;
@@ -2535,7 +2605,16 @@ export class Game {
     if (mat.map !== texs[stage]) { mat.map = texs[stage]; mat.needsUpdate = true; }
     this.mineCrack.visible = true;
     // Just in front of the tile face (tiles are 0.86 deep from z = -0.44), behind the player.
-    this.mineCrack.position.set(this.mining.col + 0.5, rowCenterY(this.mining.row), 0.02);
+    if (this.mining.shroom) {
+      const m = this.world.mushroomNodes.find((n) => n.col === this.mining!.col);
+      const y = m ? m.baseY + m.height * 0.72 : rowCenterY(this.mining.row);
+      this.mineCrack.position.set(this.mining.col + 0.5, y, 0.02);
+      const sc = m ? Math.max(1, m.capR * 1.1) : 1;
+      this.mineCrack.scale.set(sc, sc, 1);
+    } else {
+      this.mineCrack.position.set(this.mining.col + 0.5, rowCenterY(this.mining.row), 0.02);
+      this.mineCrack.scale.set(1, 1, 1);
+    }
   }
 
   // Hold LMB to mine. Each block takes time: harder blocks and lower tiers take longer.
@@ -2547,6 +2626,12 @@ export class Game {
     const { col, row, wx, wy } = this.mouseCell();
     p.face(wx >= p.x ? 1 : -1);
     if (!this.world.isInside(col, row)) { this.stopMining(); return; }
+
+    // Giant mushrooms of the Fungal Mire: mine the prop when the cursor is over its stem or cap.
+    if (this.world.getTile(col, row) === Tile.Air) {
+      const shroom = this.world.mushroomAt(wx, wy);
+      if (shroom) { this.mineMushroom(shroom, stats, dt); return; }
+    }
 
     const inReach = (c: number, r: number, maxDist: number): boolean => {
       return Math.hypot(c + 0.5 - p.centerX, rowCenterY(r) - p.centerY) <= maxDist;

@@ -250,6 +250,164 @@ interface CampfireFlicker {
 
 export type LiquidInfo = { kind: 'water' | 'magma'; surfaceY: number };
 
+// ---------- Smooth 3D trees and giant mushrooms ----------
+// Shared unit shapes and cached materials keep the smooth props light to draw.
+const TREE_TRUNK_GEO = new THREE.CylinderGeometry(0.13, 0.25, 1, 9);
+const TREE_BASE_GEO = new THREE.ConeGeometry(0.4, 0.7, 9);
+const TREE_BLOB_GEO = new THREE.SphereGeometry(1, 12, 9);
+const TREE_BEAD_GEO = new THREE.SphereGeometry(1, 7, 5);
+const shapeMatCache = new Map<string, THREE.MeshStandardMaterial>();
+function shapeMat(color: string, opts: { emissive?: string; emissiveIntensity?: number; roughness?: number } = {}): THREE.MeshStandardMaterial {
+  const key = `${color}|${opts.emissive ?? ''}|${opts.emissiveIntensity ?? ''}|${opts.roughness ?? ''}`;
+  const cached = shapeMatCache.get(key);
+  if (cached) return cached;
+  const m = new THREE.MeshStandardMaterial({
+    color, roughness: opts.roughness ?? 0.82, metalness: 0.02,
+    emissive: opts.emissive ?? '#000000', emissiveIntensity: opts.emissiveIntensity ?? 0,
+  });
+  shapeMatCache.set(key, m);
+  return m;
+}
+
+// One tree, built from smooth rounded parts. Size, canopy width, lean and colour vary by tree
+// (seeded by its column and id), so every tree reads as its own shape instead of a block grid.
+function buildTreeMesh(col: number, id: number, trunkH: number, bloom: boolean, baseY: number): THREE.Group {
+  const g = new THREE.Group();
+  const r1 = hash2(col, id, 301), r2 = hash2(col, id, 303), r3 = hash2(col, id, 307), r4 = hash2(col, id, 311);
+  const size = 0.84 + r1 * 0.5;   // small young trees up to tall old giants
+  const width = 0.82 + r2 * 0.52;
+  const trunkHt = (trunkH + 0.2) * size;
+  const lean = (r4 - 0.5) * 0.11;
+  const palettes = bloom
+    ? [
+        { dark: '#8a3a76', mid: '#bf5599', light: '#e588c2', accent: '#ffe08a' },
+        { dark: '#6f4a92', mid: '#9a66b8', light: '#c79ce0', accent: '#8ff7ff' },
+        { dark: '#2f8f74', mid: '#4fc49a', light: '#a4f2c8', accent: '#ffa6dd' },
+      ]
+    : [
+        { dark: '#256f52', mid: '#37986c', light: '#5fce93', accent: '#c8f7c0' },
+        { dark: '#2b7a56', mid: '#46a874', light: '#7ad898', accent: '#e0ffc0' },
+        { dark: '#2c6a5e', mid: '#3f9c84', light: '#6fd0b0', accent: '#c0ffe8' },
+      ];
+  const pal = palettes[Math.min(palettes.length - 1, Math.floor(r3 * palettes.length))];
+  const bark = shapeMat(r2 > 0.5 ? '#6b4632' : '#5a3a2a', { roughness: 0.92 });
+  const trunk = new THREE.Mesh(TREE_TRUNK_GEO, bark);
+  trunk.scale.set(size * 0.95, trunkHt, size * 0.66);
+  trunk.rotation.z = lean;
+  trunk.position.set(-Math.sin(lean) * trunkHt * 0.5, trunkHt * 0.5, 0);
+  g.add(trunk);
+  const base = new THREE.Mesh(TREE_BASE_GEO, bark);
+  base.scale.set(size, size, size * 0.66);
+  base.position.set(0.02, 0.18 * size, 0);
+  g.add(base);
+  const topX = -Math.sin(lean) * trunkHt;
+  const cy = trunkHt + 0.35 * size;
+  const cw = 1.08 * size * width;
+  const blobs: [number, number, number, number, number, string][] = [
+    [0.04, 0.42, cw, 0.92, 0.62, pal.mid],
+    [-0.6, -0.08, cw * 0.72, 0.86, 0.55, pal.dark],
+    [0.64, -0.02, cw * 0.68, 0.88, 0.55, pal.light],
+    [0.14, 0.95, cw * 0.58, 0.78, 0.5, pal.light],
+    [-0.34, 0.68, cw * 0.5, 0.72, 0.48, pal.mid],
+  ];
+  for (const [ox, oy, rad, ys, zs, color] of blobs) {
+    const blob = new THREE.Mesh(TREE_BLOB_GEO, shapeMat(color, { roughness: 0.86, emissive: bloom ? pal.dark : '#123a2c', emissiveIntensity: bloom ? 0.4 : 0.22 }));
+    blob.scale.set(rad, rad * ys, rad * zs);
+    blob.position.set(topX + ox * cw, cy + oy * cw * 0.8, 0);
+    g.add(blob);
+  }
+  // Small blossoms (Bloom) or bright leaf clusters sit on the canopy surface.
+  const bead = shapeMat(pal.accent, {
+    roughness: 0.5, emissive: pal.accent, emissiveIntensity: bloom ? 1.6 : 0.35,
+  });
+  const beadCount = bloom ? 4 : 3;
+  for (let i = 0; i < beadCount; i++) {
+    const a = hash2(col + i * 7, id, 313) * Math.PI * 2;
+    const up = 0.25 + hash2(col + i * 3, id, 317) * 0.85;
+    const rr = cw * (0.55 + hash2(col + i, id, 319) * 0.35);
+    const m = new THREE.Mesh(TREE_BEAD_GEO, bead);
+    const s = cw * (bloom ? 0.14 : 0.1);
+    m.scale.set(s, s, s * 0.6);
+    m.position.set(topX + Math.cos(a) * rr * 0.6, cy + up * cw * 0.62, rr * 0.42);
+    g.add(m);
+  }
+  if (bloom) {
+    const glow = makeGlowSprite('#ff9ad8', cw * 2.8, 0.15);
+    glow.position.set(topX, cy + cw * 0.3, -0.2);
+    g.add(glow);
+  }
+  g.position.set(col + 0.5, baseY, BG_TILE_Z - 0.05);
+  return g;
+}
+
+// One giant mushroom with a curved stem, a smooth cap, pale gills and glowing spots.
+function buildGiantMushroomMesh(height: number, capR: number, capColor: string, capGlow: string, seed: number): { group: THREE.Group; glow: THREE.Sprite } {
+  const g = new THREE.Group();
+  const stemMat = shapeMat('#e9dcc8', { roughness: 0.82, emissive: '#4a3a5a', emissiveIntensity: 0.25 });
+  const gillMat = shapeMat('#f6e9d6', { roughness: 0.9, emissive: capGlow, emissiveIntensity: 0.18 });
+  const capMat = shapeMat(capColor, { roughness: 0.5, emissive: capGlow, emissiveIntensity: 0.8 });
+  const spotMat = shapeMat('#fff2c4', { roughness: 0.4, emissive: '#ffd36b', emissiveIntensity: 1.35 });
+  const stemR = capR * 0.2;
+  const lean = (hash2(seed, 4, 213) - 0.5) * 0.14;
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(stemR * 0.58, stemR, height, 10), stemMat);
+  stem.rotation.z = lean;
+  stem.position.set(-Math.sin(lean) * height * 0.5, height * 0.5, 0);
+  g.add(stem);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(stemR * 1.3, 10, 7), stemMat);
+  bulb.scale.set(1, 0.5, 0.9);
+  bulb.position.set(0.02, stemR * 0.3, 0);
+  g.add(bulb);
+  const capX = -Math.sin(lean) * height;
+  const skirt = new THREE.Mesh(new THREE.TorusGeometry(stemR * 0.74, stemR * 0.17, 6, 12), gillMat);
+  skirt.rotation.x = Math.PI / 2;
+  skirt.position.set(capX * 0.84, height * 0.84, 0);
+  g.add(skirt);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(capR, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), capMat);
+  cap.position.set(capX, height - 0.05, 0);
+  cap.scale.set(1, 0.72, 1);
+  g.add(cap);
+  const gill = new THREE.Mesh(new THREE.CircleGeometry(capR * 0.94, 20), gillMat);
+  gill.rotation.x = Math.PI / 2;
+  gill.position.set(capX, height - 0.07, 0);
+  g.add(gill);
+  for (let i = 0; i < 6; i++) {
+    const a = i * 2.399 + seed * 0.7;
+    const phi = 0.32 + (i % 3) * 0.42;
+    const spot = new THREE.Mesh(TREE_BEAD_GEO, spotMat);
+    const sr = capR * (0.1 + (i % 2) * 0.035);
+    spot.scale.set(sr, sr * 0.55, sr);
+    spot.position.set(
+      capX + Math.cos(a) * Math.sin(phi) * capR,
+      height - 0.05 + Math.cos(phi) * capR * 0.72,
+      Math.sin(a) * Math.sin(phi) * capR,
+    );
+    g.add(spot);
+  }
+  const glow = makeGlowSprite(capGlow, 2.4 + capR * 1.7, 0.24);
+  glow.position.set(capX, height + capR * 0.25, -0.1);
+  g.add(glow);
+  return { group: g, glow };
+}
+
+export interface MushroomNode {
+  col: number;
+  groundRow: number;
+  baseY: number;
+  height: number;
+  capR: number;
+  capColor: string;
+  capGlow: string;
+  group: THREE.Group;
+  glow: THREE.Sprite;
+  phase: number;
+  alive: boolean;
+  respawn: number;
+  grow: number;
+}
+
+// Seconds for a mined giant mushroom to grow back.
+export const MUSHROOM_REGROW = 90;
+
 export class World {
   readonly group = new THREE.Group();
   // Tiles are drawn in 64-column chunks so only the chunks near the camera are submitted.
@@ -258,6 +416,10 @@ export class World {
   private propRoot = new THREE.Group();
   private decorRoot = new THREE.Group();
   private bloomRoot = new THREE.Group();
+  private mushroomRoot = new THREE.Group();
+  mushroomNodes: MushroomNode[] = [];
+  private mushroomTime = -1;
+  private treeDefs: { col: number; id: number; trunkH: number }[] = [];
   // Grass tufts by column, so a broken grass block takes its floating tuft with it.
   private grassTufts = new Map<number, { row: number; sprite: THREE.Sprite; root: THREE.Group }[]>();
   private chunks: { group: THREE.Group; bg: THREE.Group; fg: THREE.Group }[] = [];
@@ -300,7 +462,7 @@ export class World {
     scene: THREE.Scene, seed = DEFAULT_MAP_SEED, diff: [number, number][] = [], bloom = false, glass = false, shattered = false,
     fixedBiomes = false,
   ) {
-    this.group.add(this.chunkRoot, this.propRoot, this.decorRoot, this.bloomRoot);
+    this.group.add(this.chunkRoot, this.propRoot, this.decorRoot, this.bloomRoot, this.mushroomRoot);
     scene.add(this.group);
     this.reset(seed, diff, bloom, glass, shattered, fixedBiomes);
   }
@@ -334,6 +496,8 @@ export class World {
     }
     this.rebuild();
     this.rebuildDecor();
+    this.mushroomTime = -1;
+    this.buildMushrooms();
   }
 
   // Hardmode ore injection: the Shattering seeds Void-Iron into the Caverns and Star-Metal into the
@@ -427,6 +591,7 @@ export class World {
     this.tiles.fill(Tile.Air);
     this.treeTiles.clear();
     this.treeCells = [];
+    this.treeDefs = [];
     this.gearNodes.length = 0;
     this.treasureNodes.length = 0;
 
@@ -903,7 +1068,34 @@ export class World {
       const treeId = this.treeCells.length;
       this.treeCells.push(cells);
       for (const idx of cells) this.treeTiles.set(idx, treeId);
+      this.treeDefs.push({ col, id: treeId, trunkH: trunkH - 1 });
     }
+  }
+
+  // True while any log or leaf tile of the tree still stands.
+  private treeAlive(id: number): boolean {
+    const cells = this.treeCells[id];
+    if (!cells) return false;
+    for (const idx of cells) {
+      const t = this.tiles[idx];
+      if (t === Tile.Log || t === Tile.Leaves) return true;
+    }
+    return false;
+  }
+
+  // The giant mushroom that covers this world point (stem or cap), or null.
+  mushroomAt(wx: number, wy: number): MushroomNode | null {
+    let best: MushroomNode | null = null;
+    let bestD = Infinity;
+    for (const m of this.mushroomNodes) {
+      if (!m.alive) continue;
+      const half = Math.max(0.62, m.capR * 0.95);
+      const dx = Math.abs(wx - (m.col + 0.5));
+      if (dx > half) continue;
+      if (wy < m.baseY - 0.15 || wy > m.baseY + m.height + m.capR * 0.62) continue;
+      if (dx < bestD) { bestD = dx; best = m; }
+    }
+    return best;
   }
 
   // ---------- Queries ----------
@@ -1153,20 +1345,14 @@ export class World {
     for (let row = 0; row < WORLD_H; row++) {
       for (let col = c0; col < c1; col++) {
         const t = this.tiles[tileKey(col, row)] as Tile;
-        if (t === Tile.Air || t === Tile.Campfire || t === Tile.Chest || t === Tile.Treasure) continue;
+        // Trees are drawn as smooth 3D props below, not as blocky background tiles.
+        if (t === Tile.Air || t === Tile.Campfire || t === Tile.Chest || t === Tile.Treasure || t === Tile.Log || t === Tile.Leaves) continue;
         let bucket = buckets.get(t);
         if (!bucket) { bucket = []; buckets.set(t, bucket); }
         const v = hash2(col, row, 31);
         const shade = 0.9 + v * 0.14;
         let r = shade, g = shade, b = shade;
-        if (t === Tile.Leaves) {
-          const v2 = hash2(col, row, 17);
-          if (this.bloomActive) {
-            r = 0.95 + v2 * 0.22; g = 0.88 + v * 0.16; b = 0.95 + (1 - v2) * 0.18;
-          } else {
-            r = 0.8 + v2 * 0.22; g = 0.9 + v * 0.18; b = 0.88 + v2 * 0.2;
-          }
-        } else if (t === Tile.AstralOre) {
+        if (t === Tile.AstralOre) {
           r = 1.0; g = 1.0; b = 1.0;
         } else if (t === Tile.Grass) {
           r = 0.94 + v * 0.1; g = 0.96 + v * 0.08; b = 0.96 + v * 0.08;
@@ -1222,6 +1408,12 @@ export class World {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.frustumCulled = false;
       (isBg ? ch.bg : ch.fg).add(mesh);
+    }
+    // Smooth 3D trees for every standing tree in this chunk (still felled through their tiles).
+    for (const def of this.treeDefs) {
+      if (def.col < c0 || def.col >= c1) continue;
+      if (!this.treeAlive(def.id)) continue;
+      ch.bg.add(buildTreeMesh(def.col, def.id, def.trunkH, this.bloomActive, rowTopY(this.surfaceRows[def.col])));
     }
     ch.group.visible = !this.chunksVisible || this.chunkVisible[ci];
   }
@@ -1338,7 +1530,6 @@ export class World {
       mire: ['#c58cff', '#7a4ad8', '#c08cff'],
       astral: ['#ff8cec', '#ff4ecb', '#ff8ed8'],
     };
-    const capPalettes: [string, string][] = [['#c94a8c', '#ff6ec7'], ['#2f9a8c', '#4fe8d0'], ['#d8842e', '#ffb45a']];
     for (const b of BIOMES) {
       if (b.id === 'verdant') continue;
       const [c, e, gcol] = crystalPalettes[b.id];
@@ -1346,16 +1537,6 @@ export class World {
       for (const off of bo.crystalOffsets) {
         const col = b.c0 + off;
         this.addCrystalCluster(col, this.surfaceRows[col], c, e, gcol);
-      }
-      if (b.id === 'mire') {
-        bo.shroomOffsets.forEach((off, i) => {
-          const col = b.c0 + off;
-          const tall = i % 3 === 0;
-          const height = tall ? 5.4 + (i % 3) * 0.8 : 2.4 + (i % 4) * 0.5;
-          const capR = tall ? 1.7 + (i % 2) * 0.35 : 0.8 + (i % 3) * 0.22;
-          const [cc, cg] = capPalettes[i % capPalettes.length];
-          this.addGiantMushroom(col, this.surfaceRows[col], height, capR, cc, cg);
-        });
       }
     }
     // Sky islands: a pale crystal spire on every island except the gate landings and vault islands.
@@ -1450,31 +1631,58 @@ export class World {
     this.decorRoot.add(glow);
   }
 
-  private addGiantMushroom(col: number, groundRow: number, height: number, capR: number, capColor: string, capGlow: string): void {
-    if (this.getTile(col, groundRow) !== Tile.Mycelium) return;
-    if (this.getTile(col, groundRow - 1) !== Tile.Air) return;
-    const g = new THREE.Group();
-    const stemMat = new THREE.MeshStandardMaterial({ color: '#e6d8c4', roughness: 0.85, emissive: '#4a3a5a', emissiveIntensity: 0.3 });
-    const capMat = new THREE.MeshStandardMaterial({ color: capColor, roughness: 0.55, emissive: capGlow, emissiveIntensity: 0.75, flatShading: true });
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * capR, 0.26 * capR, height, 8), stemMat);
-    stem.position.y = height / 2;
-    stem.rotation.z = 0.04;
-    g.add(stem);
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(capR, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), capMat);
-    cap.position.y = height - 0.05;
-    cap.scale.set(1, 0.72, 1);
-    g.add(cap);
-    const spotMat = new THREE.MeshStandardMaterial({ color: '#fff2c4', emissive: '#ffd36b', emissiveIntensity: 1.4, roughness: 0.4 });
-    for (const a of [0.4, 1.7, 2.9, 4.4, 5.4]) {
-      const spot = new THREE.Mesh(new THREE.SphereGeometry(capR * 0.13, 6, 4), spotMat);
-      spot.position.set(Math.cos(a) * capR * 0.72, height - 0.05 + capR * 0.3 * 0.72, Math.sin(a) * capR * 0.72);
-      g.add(spot);
+  // Giant mushrooms of the Fungal Mire. They come in many sizes and can be mined, then regrow.
+  private buildMushrooms(): void {
+    this.mushroomRoot.clear();
+    this.mushroomNodes = [];
+    const b = BIOMES[3];
+    if (!b || b.id !== 'mire') return;
+    const bo = this.layout.biomes[b.id];
+    const capPalettes: [string, string][] = [['#c94a8c', '#ff6ec7'], ['#2f9a8c', '#4fe8d0'], ['#d8842e', '#ffb45a'], ['#7a5cd8', '#b08cff']];
+    bo.shroomOffsets.forEach((off, i) => {
+      const col = b.c0 + off;
+      const groundRow = this.surfaceRows[col];
+      if (this.getTile(col, groundRow) !== Tile.Mycelium) return;
+      if (this.getTile(col, groundRow - 1) !== Tile.Air) return;
+      const h1 = hash2(col, 3, 201);
+      const h2 = hash2(col, 5, 203);
+      const height = 2.1 + h1 * 5.1;                      // short toadstools up to tall giants
+      const capR = 0.78 + h2 * 1.15 + height * 0.09;       // taller stems carry wider caps
+      const [cc, cg] = capPalettes[i % capPalettes.length];
+      const built = buildGiantMushroomMesh(height, capR, cc, cg, col);
+      const baseY = rowTopY(groundRow);
+      built.group.position.set(col + 0.5, baseY, 0.34);
+      this.mushroomRoot.add(built.group);
+      this.mushroomNodes.push({
+        col, groundRow, baseY, height, capR, capColor: cc, capGlow: cg,
+        group: built.group, glow: built.glow, phase: hash2(col, 9, 205) * 6.283,
+        alive: true, respawn: 0, grow: 1,
+      });
+    });
+  }
+
+  private updateMushrooms(time: number): void {
+    if (this.mushroomNodes.length === 0) return;
+    const dt = this.mushroomTime < 0 ? 0 : Math.min(0.1, Math.max(0, time - this.mushroomTime));
+    this.mushroomTime = time;
+    for (const m of this.mushroomNodes) {
+      if (m.alive) {
+        if (m.grow < 1) {
+          m.grow = Math.min(1, m.grow + dt / 0.9);
+          const s = 0.15 + 0.85 * (1 - (1 - m.grow) ** 3);
+          m.group.scale.set(s, s, s);
+        }
+        (m.glow.material as THREE.SpriteMaterial).opacity = 0.22 + 0.08 * Math.sin(time * 2.4 + m.phase);
+      } else {
+        m.respawn = Math.max(0, m.respawn - dt);
+        if (m.respawn <= 0) {
+          m.alive = true;
+          m.grow = 0.05;
+          m.group.scale.set(0.15, 0.15, 0.15);
+          m.group.visible = true;
+        }
+      }
     }
-    const glow = makeGlowSprite(capGlow, 2.6 + capR, 0.26);
-    glow.position.set(0, height + 0.1, -0.1);
-    g.add(glow);
-    g.position.set(col + 0.5, rowTopY(groundRow), 0.34);
-    this.decorRoot.add(g);
   }
 
   private buildSanctuaryDecor(): void {
@@ -1516,6 +1724,7 @@ export class World {
   }
 
   update(time: number): void {
+    this.updateMushrooms(time);
     if (this.chunkDirty.length === CHUNK_COUNT) {
       for (let ci = 0; ci < CHUNK_COUNT; ci++) {
         if (this.chunkDirty[ci]) { this.buildChunk(ci); this.chunkDirty[ci] = false; }
