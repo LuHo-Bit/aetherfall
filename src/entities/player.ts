@@ -1205,9 +1205,15 @@ export class Player {
     const moving = this.grounded && speedNorm > 0.08;
     const dashing = this.dashTimer > 0;
 
-    // Root position, facing turn, slight dash lean
-    const bob = moving ? Math.abs(Math.sin(this.runPhase)) * 0.045 : Math.sin(t * 2.2) * 0.02;
-    this.visual.position.set(this.x, this.y + bob, 1.05);
+    // Run cycle angle, shared by the legs and the hip dip so the two stay in step.
+    const swing = moving ? Math.sin(this.runPhase) * 0.8 * clamp(speedNorm, 0, 1) : 0;
+    // Root position, facing turn, slight dash lean. The root stays at the feet: idle breathing and
+    // the run bounce live in the upper body, so the boots never hover off the ground. While running,
+    // the hips dip by the height the swinging legs raise their boots, which keeps the lower boot on
+    // the floor at every point of the stride.
+    const swingAbs = Math.abs(swing);
+    const legLift = Math.max(0, 0.5 - 0.1375 * Math.sin(swingAbs) - 0.5 * Math.cos(swingAbs));
+    this.visual.position.set(this.x, this.y - legLift, 1.05);
     this.targetYaw = this.facing === 1 ? -0.26 : Math.PI + 0.26;
     this.yaw = lerpAngle(this.yaw, this.targetYaw, 1 - Math.exp(-dt * 20));
     this.visual.rotation.y = this.yaw;
@@ -1229,7 +1235,6 @@ export class Player {
       this.legA.rotation.z = lerp(this.legA.rotation.z, rising ? 0.55 : 0.25, 1 - Math.exp(-dt * 14));
       this.legB.rotation.z = lerp(this.legB.rotation.z, rising ? -0.35 : -0.45, 1 - Math.exp(-dt * 14));
     } else if (moving) {
-      const swing = Math.sin(this.runPhase) * 0.8 * clamp(speedNorm, 0, 1);
       this.legA.rotation.z = swing;
       this.legB.rotation.z = -swing;
     } else {
