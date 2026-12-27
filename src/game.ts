@@ -1033,8 +1033,11 @@ export class Game {
     else targetX = clamp(lookX, this.halfW, WORLD_W - this.halfW);
     // The Sunken Court camera keeps its floor, the King and all platform rows in view;
     // the summoned Warden follows the player, so every other place uses the normal follow camera.
+    // It only holds while the hero is on or just below the court floor: once the hero digs down
+    // beneath the arena, the normal camera follows them underground.
     const zenith = isZenithPosition(p.x, p.y);
-    const inCourt = p.x > DESERT_ARENA_LEFT && p.x < DESERT_ARENA_RIGHT && !zenith;
+    const inCourt = p.x > DESERT_ARENA_LEFT && p.x < DESERT_ARENA_RIGHT && !zenith
+      && p.y >= DESERT_ARENA_GROUND_Y - 1.5;
     const fightOn = this.boss.isFightActive() || kingFightOn;
     let targetY = p.y + 2.0;
     if (inCourt) targetY = Math.max(DESERT_ARENA_GROUND_Y + 4.7, Math.min(p.y + (kingFightOn ? 3.0 : 2.5), DESERT_ARENA_GROUND_Y + 5.3));
