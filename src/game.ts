@@ -1025,22 +1025,33 @@ export class Game {
     this.setCameraView(15.2);
     const p = this.player;
     const kingFightOn = this.king.isFightActive();
-    const bossBias = (this.boss.isFightActive() ? (this.boss.x - p.x) * 0.13 : 0)
-      + (kingFightOn ? (this.king.x - p.x) * 0.13 : 0);
+    // Look ahead toward an active boss, but cap the shift at 45% of the half view: a boss far across
+    // the arena still nudges the view, but never pushes the hero to the edge or off the screen.
+    const bossBiasCap = Math.max(1.0, this.halfW * 0.45);
+    const bossBias = clamp((this.boss.isFightActive() ? (this.boss.x - p.x) * 0.13 : 0)
+      + (kingFightOn ? (this.king.x - p.x) * 0.13 : 0), -bossBiasCap, bossBiasCap);
     const lookX = p.x + p.facing * 0.85 + bossBias;
     let targetX: number;
     if (this.halfW * 2 >= WORLD_W) targetX = WORLD_W / 2;
     else targetX = clamp(lookX, this.halfW, WORLD_W - this.halfW);
     // The Sunken Court camera keeps its floor, the King and all platform rows in view;
     // the summoned Warden follows the player, so every other place uses the normal follow camera.
-    // It only holds while the hero is on or just below the court floor: once the hero digs down
-    // beneath the arena, the normal camera follows them underground.
-    const zenith = isZenithPosition(p.x, p.y);
-    const inCourt = p.x > DESERT_ARENA_LEFT && p.x < DESERT_ARENA_RIGHT && !zenith
-      && p.y >= DESERT_ARENA_GROUND_Y - 1.5;
+    // It holds while the hero is in the court's vertical zone: just below the arena floor (dug down
+    // hands over to the normal camera) up to the sky above the arena (the Zenith islands use the
+    // normal camera). A jump off the top platform rises past the low-gravity line, so the sky cut
+    // sits above it; otherwise the camera would jump with every top-platform hop.
+    const inCourt = p.x > DESERT_ARENA_LEFT && p.x < DESERT_ARENA_RIGHT
+      && p.y >= DESERT_ARENA_GROUND_Y - 1.5
+      && p.y <= DESERT_ARENA_GROUND_Y + 18;
     const fightOn = this.boss.isFightActive() || kingFightOn;
     let targetY = p.y + 2.0;
-    if (inCourt) targetY = Math.max(DESERT_ARENA_GROUND_Y + 4.7, Math.min(p.y + (kingFightOn ? 3.0 : 2.5), DESERT_ARENA_GROUND_Y + 5.3));
+    if (inCourt) {
+      targetY = Math.max(DESERT_ARENA_GROUND_Y + 4.7, Math.min(p.y + (kingFightOn ? 3.0 : 2.5), DESERT_ARENA_GROUND_Y + 5.3));
+      // A jump off the top platform rises above the court frame: lift the camera just enough to keep
+      // the hero's head well below the top edge (2 tiles of lead, since the damped camera trails a
+      // fast rise), then let it settle back to the court framing.
+      targetY = Math.max(targetY, p.y + 3.45 - this.halfH);
+    }
 
     if (this.snapCameraNext) {
       this.camX = targetX;
