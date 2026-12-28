@@ -28,7 +28,7 @@ export const ITEM_ORDER: ItemKey[] = [
   'glass', 'prismShards',
   'stoneBlocks', 'dirt', 'planks', 'campfires', 'chests', 'ropes', 'vines',
   'glowherb', 'embercap', 'glowherbSeeds', 'embercapSpores', 'aetherDust',
-  'soup', 'stew', 'flask', 'elixir',
+  'soup', 'stew', 'flask', 'elixir', 'fishSkewer', 'fishChowder',
   'cores', 'awakening', 'engineSigil', 'voidIron', 'starMetalHard',
   ...FISH_IDS, ...ROD_IDS,
 ];
@@ -64,6 +64,8 @@ const CORE_ITEM_DEFS: Record<Exclude<ItemKey, FishId | RodId>, ItemDef> = {
   stew: { name: 'Hearty Stew', icon: 'stew', desc: 'Select it on the hotbar and press LMB: +30 max HP and +1.5 HP/s regeneration for 120 seconds.', color: '#ffb56b' },
   flask: { name: 'Aegis Flask', icon: 'flask', desc: 'Select it on the hotbar and press LMB: absorbs the next hit, then recharges every 30 seconds. Lasts 120 seconds.', color: '#ffd36b' },
   elixir: { name: 'Tesla Elixir', icon: 'elixir', desc: 'Select it on the hotbar and press LMB: melee hits chain lightning to 3 nearby foes for 60 seconds.', color: '#9fe9ff' },
+  fishSkewer: { name: 'Grilled Fish Skewer', icon: 'fishSkewer', desc: 'Cooked from river fish and an ember cap. Select it on the hotbar and press LMB: +20 max HP and +1 HP/s regeneration for 90 seconds.', color: '#ffb56b' },
+  fishChowder: { name: "Angler's Chowder", icon: 'fishChowder', desc: "A silverfin chowder with glowherb. Select it on the hotbar and press LMB: bite times are 25% shorter and the hook window is 0.4 seconds longer for 120 seconds.", color: '#8ff7ff' },
   cores: { name: "Warden's Core", icon: 'core', desc: 'Trophy of the Overgrown Warden. Proof that the Bloom has begun.', color: '#7ff7ff' },
   awakening: { name: "Warden's Awakening", icon: 'awakening', desc: 'Select it on the hotbar and press LMB anywhere in the world to summon the Overgrown Warden. Used up when it summons.', color: '#ff8ed8' },
   glass: { name: 'Living Glass', icon: 'glass', desc: 'A block of living glass from the Glassified dunes of Scorched Sands. Forges the Prismatic Crown relic at the Forge.', color: '#9fe9f4' },

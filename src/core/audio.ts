@@ -593,6 +593,47 @@ export class AudioEngine {
         this.noise(0.12, 0.07, 'bandpass', 700, { delay: 0.03 });
         this.tone(660, 0.14, 'sine', 0.045, { delay: 0.1 });
         break;
+      case 'fishCast':
+        this.noise(0.2, 0.12, 'bandpass', 700, { to: 2400, q: 0.8 });
+        this.tone(420, 0.12, 'triangle', 0.05, { to: 900 });
+        break;
+      case 'fishLand':
+        this.noise(0.22, 0.12, 'bandpass', 900, { to: 300, q: 0.7 });
+        this.tone(240, 0.16, 'sine', 0.07, { to: 90 });
+        this.tone(1180, 0.08, 'sine', 0.035, { delay: 0.05 });
+        break;
+      case 'fishNibble':
+        this.noise(0.08, 0.05, 'bandpass', 800, { q: 1.2 });
+        this.tone(520, 0.06, 'sine', 0.035, { to: 380 });
+        break;
+      case 'fishBite':
+        this.noise(0.28, 0.17, 'bandpass', 1000, { to: 280, q: 0.7 });
+        this.tone(200, 0.2, 'sine', 0.08, { to: 80 });
+        this.tone(1320, 0.12, 'triangle', 0.085, { delay: 0.03 });
+        this.tone(1760, 0.16, 'sine', 0.06, { delay: 0.09 });
+        break;
+      case 'fishHook':
+        this.noise(0.14, 0.09, 'bandpass', 1500, { to: 600, q: 0.9 });
+        this.tone(300, 0.1, 'triangle', 0.06, { to: 620 });
+        break;
+      case 'fishReel':
+        this.noise(0.045, 0.055, 'bandpass', 2100, { q: 2 });
+        this.tone(880, 0.045, 'square', 0.022, { to: 760, cutoff: 2200 });
+        break;
+      case 'fishCatch':
+        [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.08, { delay: i * 0.055 }));
+        this.noise(0.2, 0.04, 'highpass', 3800, { delay: 0.1 });
+        break;
+      case 'fishRare':
+        [523, 659, 784, 1046, 1318, 1568].forEach((f, i) => this.tone(f, 0.34, 'triangle', 0.095, { delay: i * 0.075 }));
+        this.tone(146.8, 0.9, 'sine', 0.08, { delay: 0.12, attack: 0.1 });
+        this.noise(0.5, 0.055, 'highpass', 4600, { delay: 0.22 });
+        break;
+      case 'fishFail':
+        this.tone(330, 0.14, 'triangle', 0.06, { to: 220 });
+        this.tone(247, 0.18, 'triangle', 0.055, { delay: 0.1, to: 160 });
+        this.noise(0.12, 0.05, 'bandpass', 600, { delay: 0.04 });
+        break;
     }
   }
 }

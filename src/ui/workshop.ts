@@ -16,7 +16,8 @@ import { ITEM_DEFS, bagCapacity, CHEST_SLOTS } from '../systems/storage';
 import { packUsed, packOverflow } from '../systems/inventory';
 import { RELICS, equippedRelics, hasRelic } from '../systems/relics';
 import {
-  FISH_DEFS, FISH_IDS, FISHING_QUESTS, ROD_DEFS, ROD_IDS, fishingQuestMet,
+  BAIT_DEFS, BAIT_IDS, FISH_DEFS, FISH_IDS, FISHING_QUESTS, ROD_DEFS, ROD_IDS,
+  FISH_RARITY_COLOR, FISH_RARITY_LABEL, fishingQuestMet, formatWeight, isBigCatch,
 } from '../systems/fishing';
 import { ICONS } from './icons';
 import {
@@ -926,6 +927,40 @@ function fishingTab(game: Game, view: WorkshopViewState): string {
     ? `<div class="fishing-sell-row">${fishChips}</div>`
     : '<div class="box-sub">You carry no fish right now. The Sanctuary Pond is right beside Old Brine.</div>';
 
+  // Bait: one pack item of the chosen kind is spent on every cast.
+  const bait = f.bait ?? 'none';
+  const baitCards = BAIT_IDS.map((id) => {
+    const def = BAIT_DEFS[id];
+    const have = def.item ? res[def.item] : 0;
+    const active = bait === id;
+    const disabled = !active && !!def.item && have <= 0;
+    const count = def.item ? ` <small>(${formatNumber(have)} in pack)</small>` : '';
+    return `<button class="bait-card ${active ? 'active' : ''}" type="button" data-action="angler-bait" data-bait="${id}" ${disabled ? 'disabled' : ''}>
+      <span class="bait-name">${def.name}${count}</span>
+      <span class="bait-desc">${def.desc}</span>
+    </button>`;
+  }).join('');
+
+  // Catch log: every species with its catch count and best weight.
+  const logCards = FISH_IDS.map((id) => {
+    const def = FISH_DEFS[id];
+    const e = f.log?.[id];
+    const caught = e?.caught ?? 0;
+    const best = e?.best ?? 0;
+    const color = FISH_RARITY_COLOR[def.rarity];
+    const meta = caught > 0
+      ? `Caught ×${formatNumber(caught)}${best > 0 ? ` · Best ${formatWeight(best)}${isBigCatch(def, best) ? ' ★' : ''}` : ''}`
+      : 'Not caught yet';
+    return `<div class="fish-log-card ${caught > 0 ? '' : 'unseen'}">
+      <div class="fish-log-icon">${ICONS[def.icon] ?? ICONS.fish}</div>
+      <div class="fish-log-main">
+        <div class="fish-log-name" style="color:${color}">${def.name} <small>${FISH_RARITY_LABEL[def.rarity]}</small></div>
+        <div class="fish-log-meta">${meta}</div>
+      </div>
+    </div>`;
+  }).join('');
+  const species = FISH_IDS.filter((id) => (f.log?.[id]?.caught ?? 0) > 0).length;
+
   return `
     <div class="fishing-wrap">
       ${banner(view.result)}
@@ -939,6 +974,16 @@ function fishingTab(game: Game, view: WorkshopViewState): string {
         </div>
       </div>
       <div class="card-box">
+        <div class="box-title">${ICONS.herb ?? ICONS.fish} Bait <span class="station-tag">${bait === 'none' ? 'No bait' : BAIT_DEFS[bait].name}</span></div>
+        <div class="box-sub">Pick a bait for your next casts. One item is taken from your pack each time you cast. When the bait runs out, casts go out without bait.</div>
+        <div class="bait-list">${baitCards}</div>
+      </div>
+      <div class="card-box">
+        <div class="box-title">${ICONS.fish} Catch Log <span class="station-tag">${species} / ${FISH_IDS.length} species</span></div>
+        <div class="box-sub">Every species you have landed, with your best weight. Big catches sit near the top of a fish's weight range and are marked ★.</div>
+        <div class="fish-log-grid">${logCards}</div>
+      </div>
+      <div class="card-box">
         <div class="box-title">${ICONS.rodWood} Rods <span class="station-tag">${rodsOwned} / ${ROD_IDS.length} owned</span></div>
         <div class="box-sub">Better rods bite faster, cast further, have a wider catch zone and hook rarer fish. You always keep your old rods.</div>
         <div class="recipe-list">${rodCards}</div>
@@ -947,8 +992,9 @@ function fishingTab(game: Game, view: WorkshopViewState): string {
         <div class="box-title">${ICONS.fish} How to Fish</div>
         <ul class="fishing-how sub-action" style="text-align:left;margin:0;padding-left:18px">
           <li>Put a rod on the hotbar and select it. You start with a <b>Driftwood Rod</b> on slot 9.</li>
-          <li>Hover water to check its reach, then press <b>LMB</b> to cast. Wait for the bobber to dip, then press <b>LMB</b> or <b>Space</b> within about 1.6 seconds to hook the fish.</li>
-          <li>In the reel minigame, hold <b>LMB</b> or <b>Space</b> to lift the gold zone and keep the fish inside it until the bar fills. If the bar empties, the fish escapes. <b>Esc</b> lets it go.</li>
+          <li>Hover water to check its reach, then press <b>LMB</b> to cast. The line flies to the bobber. Small nibbles dip the bobber before the real bite; when it plunges, press <b>LMB</b> or <b>Space</b> within about 1.6 seconds to hook the fish.</li>
+          <li>In the reel minigame, hold <b>LMB</b> or <b>Space</b> to lift the gold zone and keep the fish inside it until the bar fills. Rare fish dart across the track. Legendary fish tire if you hold them in the zone. If the bar empties, the fish escapes. <b>Esc</b> lets it go.</li>
+          <li>Bait helps: Glowherb speeds up bites, Ember Cap brings rarer fish, and Aether Dust does both and finds bigger fish. Fish also cook into Grilled Fish Skewer and Angler's Chowder at the Cooking Pot.</li>
           <li>Pools: the Sanctuary Pond, the Mire ponds (Fungal Mire), cavern lakes (below row 110) and the Endless Ocean at both ends of the world. You need a free inventory slot to land a fish.</li>
         </ul>
       </div>

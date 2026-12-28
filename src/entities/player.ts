@@ -135,6 +135,7 @@ export class Player {
   // Every fishing rod has its own hand model, with accent parts in the rod's item colour.
   private rodGroups = new Map<string, THREE.Group>();
   private rodAccentMats = new Map<string, THREE.MeshStandardMaterial[]>();
+  private rodTips = new Map<string, THREE.Object3D>();
   private activeRod: string | null = null;
   private rodCastT = 1;
   private activeWeapon: WeaponId = 'sword';
@@ -673,6 +674,7 @@ export class Player {
     interface RodParts {
       shaft: THREE.MeshStandardMaterial; accent: THREE.MeshStandardMaterial;
       metal: THREE.MeshStandardMaterial; grip: THREE.MeshStandardMaterial;
+      tip: THREE.Object3D;
       glow: (parent: THREE.Object3D, x: number, y: number, sx: number, sy: number, opacity: number) => THREE.Sprite;
     }
     const make = (id: string, shaftColor: string, build: (g: THREE.Group, m: RodParts, top: THREE.Group) => void): void => {
@@ -707,10 +709,14 @@ export class Player {
       top.position.y = 0.95;
       top.rotation.z = -0.18;
       g.add(top);
-      build(g, { shaft, accent, metal, grip, glow }, top);
+      // Anchor at the rod tip: the fishing line starts here, wherever the rod points.
+      const tip = new THREE.Object3D();
+      top.add(tip);
+      build(g, { shaft, accent, metal, grip, tip, glow }, top);
       this.upper.add(g);
       this.rodGroups.set(id, g);
       this.rodAccentMats.set(id, [accent]);
+      this.rodTips.set(id, tip);
     };
     // A spinning reel on the side of the blank with a small crank.
     const addReel = (g: THREE.Group, m: RodParts, y: number, r: number, color: THREE.Material): void => {
@@ -737,6 +743,7 @@ export class Player {
       const upper = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, len, 8), m.shaft);
       upper.position.y = len / 2;
       top.add(upper);
+      m.tip.position.y = len + 0.03;
     };
 
     // ----- Driftwood Rod: plain weathered wood, twine wraps and a wood reel -----
@@ -862,6 +869,14 @@ export class Player {
   // A short back-and-forward swing of the rod when the line goes out.
   playRodCast(): void {
     if (this.rodCastT >= 0.55) this.rodCastT = 0;
+  }
+
+  // World position of the tip of the rod in hand, where the fishing line starts.
+  getRodTipWorld(out: THREE.Vector3): boolean {
+    const tip = this.activeRod ? this.rodTips.get(this.activeRod) : null;
+    if (!tip) return false;
+    tip.getWorldPosition(out);
+    return true;
   }
 
   getActiveWeapon(): WeaponId { return this.activeWeapon; }

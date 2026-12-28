@@ -192,6 +192,6 @@ export function sortSlots(slots: readonly (InvStack | null)[], length: number): 
   return out;
 }
 
-export function isConsumableKey(key: InvKey | null): key is 'soup' | 'stew' | 'flask' | 'elixir' {
-  return key === 'soup' || key === 'stew' || key === 'flask' || key === 'elixir';
+export function isConsumableKey(key: InvKey | null): key is 'soup' | 'stew' | 'flask' | 'elixir' | 'fishSkewer' | 'fishChowder' {
+  return key === 'soup' || key === 'stew' || key === 'flask' || key === 'elixir' || key === 'fishSkewer' || key === 'fishChowder';
 }

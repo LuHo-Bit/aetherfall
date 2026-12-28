@@ -224,6 +224,8 @@ export function createDefaultResources(): Resources {
     stew: 0,
     flask: 0,
     elixir: 0,
+    fishSkewer: 0,
+    fishChowder: 0,
     copperOre: 0,
     ironOre: 0,
     astralOre: 0,
@@ -906,7 +908,7 @@ export function normalizeLoadedSave(raw: unknown): SaveData {
   const rawRes = isRecord(raw.resources) ? raw.resources : null;
   const emptyRes: Resources = {
     gold: 0, stones: 0, awakening: 0, wood: 0, gears: 0, fallenStars: 0, wardenSeal: 0, dirt: 0, planks: 0,
-    campfires: 0, chests: 0, soup: 0, stew: 0, flask: 0, elixir: 0, copperOre: 0, ironOre: 0,
+    campfires: 0, chests: 0, soup: 0, stew: 0, flask: 0, elixir: 0, fishSkewer: 0, fishChowder: 0, copperOre: 0, ironOre: 0,
     astralOre: 0, stoneBlocks: 0, cores: 0, glowherb: 0, embercap: 0, glowherbSeeds: 0, embercapSpores: 0, aetherDust: 0,
     fireOre: 0, frostOre: 0, jungleOre: 0, corruptionShards: 0, starMetal: 0, abyssalOre: 0, ignisOre: 0,
     glass: 0, prismShards: 0, vines: 0, ropes: 0, engineSigil: 0, voidIron: 0, starMetalHard: 0,

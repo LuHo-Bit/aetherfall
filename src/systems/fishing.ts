@@ -1,13 +1,12 @@
 // Fishing: fish, rods, pools and Old Brine's angling trials.
 // Fish and rods are plain item keys (see Resources and ITEM_DEFS); this module holds their stats,
 // the pool lookup for a water cell, the catch roll, the reel difficulty and the quest chain.
-import type { FishingSave, ItemKey, OrbType } from '../core/types';
+import type { BaitKey, FishingSave, FishKey, FishLogEntry, ItemKey, OrbType } from '../core/types';
 import { CAVERN_TOP_ROW, OCEAN_W, WORLD_W } from '../core/types';
 import { biomeAtCol } from '../world/biomes';
 
-export type FishId =
-  | 'riverMinnow' | 'verdantPerch' | 'glowKoi' | 'silverfin'
-  | 'mireEel' | 'caveCatfish' | 'astralRay' | 'moonfin';
+export type FishId = FishKey;
+export type BaitId = BaitKey;
 export type FishRarity = 'common' | 'uncommon' | 'rare' | 'legendary';
 export type FishingPool = 'pond' | 'mire' | 'ocean' | 'cavern';
 export type RodId = 'driftwoodRod' | 'copperRod' | 'astralRod' | 'abyssalRod';
@@ -30,6 +29,9 @@ export interface FishDef {
   desc: string;
   color: string;
   icon: string;
+  // Weight range in kilograms. A catch rolls between minW and maxW.
+  minW: number;
+  maxW: number;
 }
 
 export const FISH_IDS: FishId[] = [
@@ -41,44 +43,88 @@ export const FISH_DEFS: Record<FishId, FishDef> = {
   riverMinnow: {
     id: 'riverMinnow', name: 'River Minnow', rarity: 'common', value: 12,
     pools: ['pond', 'mire', 'ocean', 'cavern'], icon: 'fishMinnow', color: '#cfe9e6',
-    desc: 'A small silver fish that rises in every water. Worth 12 gold.',
+    desc: 'A small silver fish that rises in every water. Worth 12 gold.', minW: 0.04, maxW: 0.25,
   },
   verdantPerch: {
     id: 'verdantPerch', name: 'Verdant Perch', rarity: 'common', value: 20,
     pools: ['pond', 'mire', 'ocean'], icon: 'fishPerch', color: '#9fdc7a',
-    desc: 'A green-and-gold perch of the Sanctuary Pond, the Mire ponds and the ocean. Worth 20 gold.',
+    desc: 'A green-and-gold perch of the Sanctuary Pond, the Mire ponds and the ocean. Worth 20 gold.', minW: 0.3, maxW: 1.8,
   },
   glowKoi: {
     id: 'glowKoi', name: 'Glow Koi', rarity: 'uncommon', value: 45,
     pools: ['pond', 'mire'], icon: 'fishKoi', color: '#ffb060',
-    desc: 'A glowing koi that shines in the Sanctuary Pond and Mire ponds. Worth 45 gold.',
+    desc: 'A glowing koi that shines in the Sanctuary Pond and Mire ponds. Worth 45 gold.', minW: 0.5, maxW: 3.2,
   },
   silverfin: {
     id: 'silverfin', name: 'Silverfin', rarity: 'uncommon', value: 55,
     pools: ['pond', 'ocean', 'cavern'], icon: 'fishFin', color: '#bfe6ff',
-    desc: 'A bright silver fish of the pond, the ocean and cavern lakes. Worth 55 gold.',
+    desc: 'A bright silver fish of the pond, the ocean and cavern lakes. Worth 55 gold.', minW: 0.4, maxW: 2.4,
   },
   mireEel: {
     id: 'mireEel', name: 'Mire Eel', rarity: 'uncommon', value: 60,
     pools: ['mire'], icon: 'fishEel', color: '#c58cff',
-    desc: 'A long purple eel that lives only in Fungal Mire ponds. Worth 60 gold.',
+    desc: 'A long purple eel that lives only in Fungal Mire ponds. Worth 60 gold.', minW: 0.8, maxW: 4.5,
   },
   caveCatfish: {
     id: 'caveCatfish', name: 'Cave Catfish', rarity: 'rare', value: 110,
     pools: ['cavern'], icon: 'fishCat', color: '#7fa6c9',
-    desc: 'A whiskered catfish from the cavern lakes below row 110. Worth 110 gold.',
+    desc: 'A whiskered catfish from the cavern lakes below row 110. Worth 110 gold.', minW: 2, maxW: 9,
   },
   astralRay: {
     id: 'astralRay', name: 'Astral Ray', rarity: 'rare', value: 140,
     pools: ['cavern'], icon: 'fishRay', color: '#ff8cec',
-    desc: 'A glowing ray that glides through cavern lakes. Worth 140 gold.',
+    desc: 'A glowing ray that glides through cavern lakes. Worth 140 gold.', minW: 3, maxW: 12,
   },
   moonfin: {
     id: 'moonfin', name: 'Moonfin', rarity: 'legendary', value: 260,
     pools: ['ocean', 'cavern'], icon: 'fishMoon', color: '#fff0b8',
-    desc: 'A pale golden legend of the Endless Ocean and the deep cavern lakes. Worth 260 gold.',
+    desc: 'A pale golden legend of the Endless Ocean and the deep cavern lakes. Worth 260 gold.', minW: 5, maxW: 18,
   },
 };
+
+// Bait is set at Old Brine's post and one item is spent on every cast.
+export interface BaitDef {
+  id: BaitId;
+  name: string;
+  // Item taken from the pack on each cast; null for no bait.
+  item: ItemKey | null;
+  desc: string;
+  // Multiplier on the wait before a bite (lower is faster).
+  biteMult: number;
+  // Rarity weight multiplier for uncommon, rare and legendary fish.
+  rarityBoost: number;
+  // Pulls the weight roll toward the top of the fish's size range.
+  sizeBoost: number;
+}
+
+export const BAIT_IDS: BaitId[] = ['none', 'glowherb', 'embercap', 'aetherDust'];
+
+export const BAIT_DEFS: Record<BaitId, BaitDef> = {
+  none: {
+    id: 'none', name: 'No Bait', item: null,
+    desc: 'Cast with no bait. Normal bite time and fish odds.',
+    biteMult: 1, rarityBoost: 1, sizeBoost: 1,
+  },
+  glowherb: {
+    id: 'glowherb', name: 'Glowherb Bait', item: 'glowherb',
+    desc: 'Uses 1 Glowherb per cast. Bite time is 30% shorter.',
+    biteMult: 0.7, rarityBoost: 1, sizeBoost: 1,
+  },
+  embercap: {
+    id: 'embercap', name: 'Ember Cap Bait', item: 'embercap',
+    desc: 'Uses 1 Ember Cap per cast. Uncommon, rare and legendary fish are 1.6× more likely.',
+    biteMult: 1, rarityBoost: 1.6, sizeBoost: 1,
+  },
+  aetherDust: {
+    id: 'aetherDust', name: 'Aether Dust Bait', item: 'aetherDust',
+    desc: 'Uses 1 Aether Dust per cast. Bite time is 20% shorter, rare fish are 1.35× more likely and fish run bigger.',
+    biteMult: 0.8, rarityBoost: 1.35, sizeBoost: 2.2,
+  },
+};
+
+export function baitDefFor(key: unknown): BaitDef {
+  return typeof key === 'string' && key in BAIT_DEFS ? BAIT_DEFS[key as BaitId] : BAIT_DEFS.none;
+}
 
 export function isFishKey(key: unknown): key is FishId {
   return typeof key === 'string' && (FISH_IDS as string[]).includes(key);
@@ -157,12 +203,17 @@ export function poolForCell(col: number, row: number): FishingPool {
 
 // Rolls the catch for a hooked fish: the rod's rarity weights pick a rarity, then a fish of that
 // rarity (or the next lower rarity that lives there) is chosen from the pool.
-export function pickFish(rod: RodDef, pool: FishingPool, rng: () => number = Math.random): FishId {
-  const roll = rng();
+// `rarityBoost` raises the weight of every rarity above common (bait).
+export function pickFish(rod: RodDef, pool: FishingPool, rng: () => number = Math.random, rarityBoost = 1): FishId {
+  const boost = Math.max(1, rarityBoost);
+  const weightOf = (r: FishRarity): number => (rod.weights[r] ?? 0) * (r === 'common' ? 1 : boost);
+  let total = 0;
+  for (const r of FISH_RARITY_ORDER) total += weightOf(r);
+  const roll = rng() * total;
   let acc = 0;
   let wanted: FishRarity = 'common';
   for (const r of FISH_RARITY_ORDER) {
-    acc += rod.weights[r] ?? 0;
+    acc += weightOf(r);
     if (roll < acc) { wanted = r; break; }
   }
   const options = FISH_IDS
@@ -183,6 +234,40 @@ export const FISH_DIFFICULTY: Record<FishRarity, { speed: number; retarget: numb
   rare: { speed: 0.86, retarget: 0.60 },
   legendary: { speed: 1.02, retarget: 0.48 },
 };
+
+// Special move patterns that set rare and legendary fish apart in the reel minigame.
+export interface FishPattern {
+  // Rare and legendary fish dash to a far spot every few seconds.
+  dashEvery?: number;
+  dashDur?: number;
+  dashMult?: number;
+  // A legendary fish tires after staying in the zone for this long.
+  tiredAfter?: number;
+  tiredDur?: number;
+}
+
+export const FISH_PATTERNS: Record<FishRarity, FishPattern> = {
+  common: {},
+  uncommon: {},
+  rare: { dashEvery: 2.3, dashDur: 0.34, dashMult: 1.9 },
+  legendary: { dashEvery: 2.6, dashDur: 0.38, dashMult: 2.0, tiredAfter: 0.9, tiredDur: 1.5 },
+};
+
+// Rolls a caught fish's weight in kilograms. The roll leans small, so heavy fish are rare.
+export function rollFishWeight(def: FishDef, rng: () => number = Math.random, sizeBoost = 1): number {
+  const t = Math.pow(rng(), 1.7 / Math.max(0.5, sizeBoost));
+  return def.minW + (def.maxW - def.minW) * t;
+}
+
+// A big catch sits in the top of the fish's weight range.
+export function isBigCatch(def: FishDef, weight: number): boolean {
+  return weight >= def.minW + (def.maxW - def.minW) * 0.82;
+}
+
+export function formatWeight(kg: number): string {
+  if (kg < 1) return `${Math.round(kg * 1000)} g`;
+  return `${kg.toFixed(1)} kg`;
+}
 
 // ---------- Old Brine's angling trials ----------
 
@@ -235,7 +320,7 @@ export const FISHING_QUESTS: FishingQuest[] = [
 ];
 
 export function defaultFishingSave(): FishingSave {
-  return { quest: 0, progress: FISHING_QUESTS[0].targets.map(() => 0), totalCaught: 0 };
+  return { quest: 0, progress: FISHING_QUESTS[0].targets.map(() => 0), totalCaught: 0, log: {}, bait: 'none' };
 }
 
 export function fishingQuestMet(f: FishingSave): boolean {
@@ -254,12 +339,23 @@ export function normalizeFishing(raw: unknown): FishingSave {
   const quest = Math.max(0, Math.min(FISHING_QUESTS.length, questRaw));
   const totalCaught = typeof r.totalCaught === 'number' && Number.isFinite(r.totalCaught)
     ? Math.max(0, Math.floor(r.totalCaught)) : 0;
-  if (quest >= FISHING_QUESTS.length) return { quest, progress: [], totalCaught };
+  const rawLog = r.log && typeof r.log === 'object' ? r.log as Record<string, unknown> : {};
+  const log: Partial<Record<FishKey, FishLogEntry>> = {};
+  for (const id of FISH_IDS) {
+    const e = rawLog[id];
+    if (!e || typeof e !== 'object') continue;
+    const er = e as Record<string, unknown>;
+    const caught = typeof er.caught === 'number' && Number.isFinite(er.caught) ? Math.max(0, Math.floor(er.caught)) : 0;
+    const best = typeof er.best === 'number' && Number.isFinite(er.best) ? Math.max(0, er.best) : 0;
+    if (caught > 0 || best > 0) log[id] = { caught, best };
+  }
+  const bait: BaitKey = typeof r.bait === 'string' && r.bait in BAIT_DEFS ? r.bait as BaitKey : 'none';
+  if (quest >= FISHING_QUESTS.length) return { quest, progress: [], totalCaught, log, bait };
   const rawProg = Array.isArray(r.progress) ? r.progress : [];
   const progress = FISHING_QUESTS[quest].targets.map((t, i) => {
     const v = rawProg[i];
     const n = typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : 0;
     return Math.max(0, Math.min(t.need, n));
   });
-  return { quest, progress, totalCaught };
+  return { quest, progress, totalCaught, log, bait };
 }

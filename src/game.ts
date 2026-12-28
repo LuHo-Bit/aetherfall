@@ -10,7 +10,7 @@ import {
   HOTBAR_SIZE, POT_X, ALEMBIC_X, MEDIUM_X, tileKey, CAMP_SURFACE_ROW, CAVERN_TOP_ROW, CORE_TOP_ROW, ZENITH_ROWS, SOLID_TILES, HOME_X0,
   DESERT_ARENA_LEFT, DESERT_ARENA_RIGHT, DESERT_ARENA_GROUND_Y, DESERT_THRONE_X, BIOME_LAYOUT_FIXED,
   clamp, damp, rowTopY, rowCenterY, yToRow, formatNumber, isUnbreakableTile,
-  type SaveData, type InvKey, type InvStack, type OrbCounts, type ItemKey, type ChestSave, type RelicId, type CropKind,
+  type SaveData, type InvKey, type InvStack, type OrbCounts, type ItemKey, type ChestSave, type RelicId, type CropKind, type BaitKey,
 } from './core/types';
 import {
   BIOMES, biomeAtCol, biomeById, isZenithPosition, type BiomeId, type DepthBand, type EnemyVariantId, type HazardKind,
@@ -69,8 +69,9 @@ import {
 } from './systems/provisions';
 import { ACCESSORY_SLOTS, RELICS, RELIC_BY_ID, equippedRelics, hasRelic, isRelicKey, OUTER_RELICS } from './systems/relics';
 import {
-  FISH_DEFS, FISH_DIFFICULTY, FISH_RARITY_COLOR, FISH_RARITY_LABEL, FISHING_POOL_LABEL, FISHING_QUESTS,
-  fishingQuestMet, isFishKey, isRodKey, pickFish, poolForCell, rodDefFor, type FishId, type RodDef,
+  FISH_DEFS, FISH_DIFFICULTY, FISH_PATTERNS, FISH_RARITY_COLOR, FISH_RARITY_LABEL, FISHING_POOL_LABEL, FISHING_QUESTS,
+  baitDefFor, fishingQuestMet, formatWeight, isBigCatch, isFishKey, isRodKey, pickFish, poolForCell, rodDefFor, rollFishWeight,
+  type FishId, type RodDef,
 } from './systems/fishing';
 import { CHEAT_UNLOCK_LINE, type CheatKey, type CheatQuick, type CheatState } from './ui/cheat';
 import {
@@ -100,16 +101,27 @@ interface PlantedCrop {
 }
 const SEED_CROP: Partial<Record<InvKey, CropKind>> = { glowherbSeeds: 'glowherb', embercapSpores: 'embercap' };
 
-// A cast line in the water: wait for a bite, then a short window to hook the fish.
+// A cast line in the water: the bobber flies out, waits for a bite, then a short window hooks the fish.
 interface FishCastState {
   col: number;
   row: number;
   x: number;
   y: number;
   fromX: number;
+  // Where the cast starts: the rod tip when the line goes out.
+  startX: number;
+  startY: number;
+  startZ: number;
   rod: RodDef;
+  // Bait spent on this cast, if any.
+  bait: BaitKey;
   wait: number;
   window: number;
+  // Time left in the flight from the rod tip to the water.
+  flight: number;
+  // Next nibble timer and the dip left on the current nibble.
+  nibbleT: number;
+  nibble: number;
 }
 // The reel minigame: lift the gold zone to keep the fish inside it until the bar fills.
 interface FishMiniState {
@@ -124,6 +136,15 @@ interface FishMiniState {
   progress: number;
   speed: number;
   inZone: boolean;
+  // Bait size bonus carried from the cast to the catch roll.
+  sizeBoost: number;
+  // Rare and legendary fish dash; legendary fish also tire after time in the zone.
+  dashT: number;
+  dashCooldown: number;
+  inZoneTime: number;
+  tiredT: number;
+  tiredCooldown: number;
+  reelTick: number;
 }
 
 const KAELEN_X = HOME_X0 + 18.0;
@@ -138,6 +159,15 @@ const AEGIS_DURATION = 120;
 const AEGIS_RECHARGE = 30;
 const STEW_DURATION = 120;
 const SOUP_DURATION = 60;
+const SKEWER_HP_BONUS = 20;
+const SKEWER_DURATION = 90;
+const CHOWDER_DURATION = 120;
+// How long the bobber flies from the rod tip to the water, and the hook window on a bite.
+const FISH_CAST_FLIGHT = 0.26;
+const HOOK_WINDOW = 1.6;
+const HOOK_WINDOW_CHOWDER = 2.0;
+const NIBBLE_DIP_TIME = 0.26;
+const FISH_LINE_POINTS = 18;
 const TESLA_DURATION = 60;
 const WILD_KINDS: EnemyKind[] = ['mossling', 'bloomling', 'thornspitter', 'wisp', 'brambleback'];
 const UNDEAD_KINDS: EnemyKind[] = ['zombie', 'skeleton'];
@@ -226,6 +256,8 @@ export class Game {
   private swiftTimer = 0;
   private wellFedTimer = 0;
   private stewTimer = 0;
+  private skewerTimer = 0;
+  private anglerTimer = 0;
   private teslaTimer = 0;
   private aegisTimer = 0;
   private aegisCooldown = 0;
@@ -241,6 +273,10 @@ export class Game {
   private fishCast: FishCastState | null = null;
   private fishMini: FishMiniState | null = null;
   private fishBobber: THREE.Mesh | null = null;
+  private fishShadow: THREE.Mesh | null = null;
+  private fishLine: THREE.Line | null = null;
+  private fishLinePositions = new Float32Array(FISH_LINE_POINTS * 3);
+  private tipVec = new THREE.Vector3();
   private workstations: Workstations;
   private storageDirty = false;
   private storageChestKey = -1;
@@ -378,6 +414,30 @@ export class Game {
     bobber.visible = false;
     this.scene.add(bobber);
     this.fishBobber = bobber;
+
+    // Fish shadow under the bobber: a dark oval that circles the bait while the fish decides.
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.5, 20),
+      new THREE.MeshBasicMaterial({ color: '#061820', transparent: true, opacity: 0.42, depthWrite: false, toneMapped: false }),
+    );
+    shadow.scale.set(1.5, 0.5, 1);
+    shadow.position.z = 1.02;
+    shadow.visible = false;
+    shadow.renderOrder = 1;
+    this.scene.add(shadow);
+    this.fishShadow = shadow;
+
+    // Fishing line: a thin curve from the rod tip to the bobber.
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(this.fishLinePositions, 3));
+    const line = new THREE.Line(
+      lineGeo,
+      new THREE.LineBasicMaterial({ color: '#e6fbff', transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }),
+    );
+    line.frustumCulled = false;
+    line.visible = false;
+    this.scene.add(line);
+    this.fishLine = line;
 
     // Aegis Flask shield hook: absorbs one hit, then recharges.
     this.player.hitAbsorber = () => this.tryAegisAbsorb();
@@ -739,6 +799,8 @@ export class Game {
     this.swiftTimer = 0;
     this.wellFedTimer = 0;
     this.stewTimer = 0;
+    this.skewerTimer = 0;
+    this.anglerTimer = 0;
     this.teslaTimer = 0;
     this.aegisTimer = 0;
     this.aegisCooldown = 0;
@@ -1739,7 +1801,7 @@ export class Game {
   // Copies the equipped weapon's stats and hand model to the player.
   private applyWeaponStats(keepRatio = true): void {
     const swordStats = this.weaponStats();
-    const maxHp = Math.round((100 + swordStats.lifeBonus) * swordStats.maxHpMult) + (this.stewTimer > 0 ? STEW_HP_BONUS : 0);
+    const maxHp = Math.round((100 + swordStats.lifeBonus) * swordStats.maxHpMult) + (this.stewTimer > 0 ? STEW_HP_BONUS : 0) + (this.skewerTimer > 0 ? SKEWER_HP_BONUS : 0);
     this.player.setMaxHp(Math.max(10, maxHp), keepRatio && !this.player.dead);
     this.player.damageTakenMult = swordStats.damageTakenMult;
     this.mana = Math.min(this.mana, swordStats.manaMax);
@@ -1930,6 +1992,17 @@ export class Game {
         this.ui.toast('Hearty Stew fades — max HP returns to normal.', 'info', 1900);
       }
     }
+    if (this.skewerTimer > 0) {
+      this.skewerTimer = Math.max(0, this.skewerTimer - dt);
+      if (this.skewerTimer === 0) {
+        this.refreshPlayerStats(false);
+        this.ui.toast('Grilled Fish Skewer fades — max HP returns to normal.', 'info', 1900);
+      }
+    }
+    if (this.anglerTimer > 0) {
+      this.anglerTimer = Math.max(0, this.anglerTimer - dt);
+      if (this.anglerTimer === 0) this.ui.toast("Angler's Chowder fades.", 'info', 1700);
+    }
     if (this.teslaTimer > 0) {
       this.teslaTimer = Math.max(0, this.teslaTimer - dt);
       if (this.teslaTimer === 0) this.ui.toast('Tesla Elixir fades.', 'info', 1700);
@@ -1978,6 +2051,7 @@ export class Game {
       if (this.warmthActive) regen += 4;
       if (this.wellFedTimer > 0) regen += 1.5;
       if (this.stewTimer > 0) regen += 1.5;
+      if (this.skewerTimer > 0) regen += 1;
       if (hasRelic(equippedRelics(state.accessories), 'sporewardCrown')) regen += 1;
       if (regen > 0 && p.hp < p.maxHp) p.heal(regen * dt);
     }
@@ -2150,6 +2224,8 @@ export class Game {
     if (this.wellFedTimer > 0) out.push({ id: 'wellfed', label: 'Well Fed', timeText: `${Math.ceil(this.wellFedTimer)}s`, kind: 'food' });
     if (this.swiftTimer > 0) out.push({ id: 'swift', label: 'Swiftness', timeText: `${Math.ceil(this.swiftTimer)}s`, kind: 'food' });
     if (this.stewTimer > 0) out.push({ id: 'stew', label: 'Hearty Stew', timeText: `${Math.ceil(this.stewTimer)}s`, kind: 'food' });
+    if (this.skewerTimer > 0) out.push({ id: 'skewer', label: 'Grilled Skewer', timeText: `${Math.ceil(this.skewerTimer)}s`, kind: 'food' });
+    if (this.anglerTimer > 0) out.push({ id: 'angler', label: "Angler's Chowder", timeText: `${Math.ceil(this.anglerTimer)}s`, kind: 'food' });
     if (this.aegisTimer > 0) out.push({ id: 'aegis', label: 'Aegis', timeText: this.aegisCooldown > 0 ? `recharging ${Math.ceil(this.aegisCooldown)}s` : 'ready', kind: 'ward' });
     if (this.teslaTimer > 0) out.push({ id: 'tesla', label: 'Tesla Elixir', timeText: `${Math.ceil(this.teslaTimer)}s`, kind: 'elixir' });
     return out;
@@ -3491,7 +3567,9 @@ export class Game {
     const active = kind === 'soup' ? this.swiftTimer > 0
       : kind === 'stew' ? this.stewTimer > 0
       : kind === 'flask' ? this.aegisTimer > 0
-      : this.teslaTimer > 0;
+      : kind === 'elixir' ? this.teslaTimer > 0
+      : kind === 'fishSkewer' ? this.skewerTimer > 0
+      : this.anglerTimer > 0;
     const idx = clamp(this.state.selectedSlot, 0, HOTBAR_SIZE - 1);
     const stack = this.state.hotbar[idx];
     if (!stack || stack.key !== kind) return;
@@ -3506,14 +3584,18 @@ export class Game {
     else if (kind === 'stew') {
       this.stewTimer = STEW_DURATION;
       this.refreshPlayerStats(false);
-    } else if (kind === 'flask') {
+    } else if (kind === 'fishSkewer') {
+      this.skewerTimer = SKEWER_DURATION;
+      this.refreshPlayerStats(false);
+    } else if (kind === 'fishChowder') this.anglerTimer = CHOWDER_DURATION;
+    else if (kind === 'flask') {
       this.aegisTimer = AEGIS_DURATION;
       this.aegisCooldown = 0;
     } else if (kind === 'elixir') this.teslaTimer = TESLA_DURATION;
     this.fx.ring(p.x, p.y + 0.5, meta.ring, 2.2, 0.5, 0.85);
     this.fx.burst(p.x, p.y + 0.6, { count: 14, colors: meta.colors, speed: 3.4, life: 0.6, size: 0.18, gravity: -1.5 });
     this.fx.number(p.x, p.y + 1.5, meta.pop, meta.ring, 0.44);
-    this.audio.sfx(kind === 'soup' || kind === 'stew' ? 'rest' : 'orb');
+    this.audio.sfx(kind === 'soup' || kind === 'stew' || kind === 'fishSkewer' ? 'rest' : 'orb');
     this.ui.toast(`${meta.name}: ${meta.effect}`, 'good', 2900);
   }
 
@@ -4911,6 +4993,8 @@ export class Game {
     this.swiftTimer = 0;
     this.wellFedTimer = 0;
     this.stewTimer = 0;
+    this.skewerTimer = 0;
+    this.anglerTimer = 0;
     this.teslaTimer = 0;
     this.aegisTimer = 0;
     this.aegisCooldown = 0;
@@ -5637,20 +5721,69 @@ export class Game {
       this.ui.toast(`Too far to cast — the ${rod.name} reaches about ${rod.range} tiles.`, 'info', 1900);
       return;
     }
-    const wait = rod.biteMin + Math.random() * (rod.biteMax - rod.biteMin);
+    // Bait: use one pack item of the chosen bait, if the player has any. No bait is spent when empty.
+    const bait = baitDefFor(this.state.fishing.bait);
+    let baitUsed: BaitKey = 'none';
+    if (bait.item && this.state.resources[bait.item] > 0 && this.inventoryTx([[bait.item, 1]])) {
+      baitUsed = bait.id;
+    }
+    // Angler's Chowder shortens the wait, and bait can shorten it further.
+    const biteScale = bait.biteMult * (this.anglerTimer > 0 ? 0.75 : 1);
+    const wait = (rod.biteMin + Math.random() * (rod.biteMax - rod.biteMin)) * biteScale;
+    const start = this.tipVec;
+    start.set(p.x, p.y + 1.3, 1.05);
+    this.player.getRodTipWorld(start);
     this.fishPhase = 'wait';
-    this.fishCast = { col, row, x: tx, y: ty, fromX: p.x, rod, wait, window: 0 };
+    this.fishCast = {
+      col, row, x: tx, y: ty, fromX: p.x,
+      startX: start.x, startY: start.y, startZ: start.z,
+      rod, bait: baitUsed, wait, window: 0,
+      flight: FISH_CAST_FLIGHT, nibbleT: 0.6 + Math.random() * 0.9, nibble: 0,
+    };
     this.player.playRodCast();
     if (this.fishBobber) {
-      this.fishBobber.position.set(tx, ty, 1.05);
+      this.fishBobber.position.set(start.x, start.y, start.z);
       this.fishBobber.visible = true;
     }
-    this.fx.ring(tx, ty + 0.05, '#8fd8ff', 0.9, 0.35, 0.5);
-    this.audio.sfx('click');
+    if (this.fishShadow) this.fishShadow.visible = false;
+    this.audio.sfx('fishCast');
+    this.ui.setFishingHint(baitUsed === 'none' ? 'Casting…' : `Casting… (${bait.name})`);
+  }
+
+  // The bobber lands on the water: a small splash and ripple mark the start of the wait.
+  private landFishingCast(cast: FishCastState): void {
+    if (this.fishBobber) this.fishBobber.position.set(cast.x, cast.y, 1.05);
+    this.audio.sfx('fishLand');
+    this.fx.ring(cast.x, cast.y + 0.05, '#8fd8ff', 1.0, 0.4, 0.5);
+    this.fx.burst(cast.x, cast.y + 0.08, { count: 7, colors: ['#bfeaff', '#ffffff', '#8fd8ff'], speed: 2.2, life: 0.35, size: 0.13, gravity: 6 });
     this.ui.setFishingHint('Waiting for a bite…');
   }
 
-  // Runs while a cast is in the water: waits out the bite timer, then opens a short hook window.
+  // Draws the fishing line from the rod tip to the bobber. `tight` is 1 on a bite, 0 while waiting.
+  private updateFishingLine(bobX: number, bobY: number, tight: number): void {
+    const line = this.fishLine;
+    if (!line) return;
+    const tip = this.tipVec;
+    if (!this.player.getRodTipWorld(tip)) { line.visible = false; return; }
+    line.visible = true;
+    const dx = bobX - tip.x;
+    const dy = bobY - tip.y;
+    const dist = Math.hypot(dx, dy);
+    const sag = tight > 0 ? 0.05 : Math.min(0.55, dist * 0.16);
+    const pts = this.fishLinePositions;
+    for (let i = 0; i < FISH_LINE_POINTS; i++) {
+      const t = i / (FISH_LINE_POINTS - 1);
+      const arch = Math.sin(Math.PI * t);
+      const wobX = (tight > 0 ? Math.sin(this.time * 46 + t * 11) * 0.035 : Math.sin(this.time * 2.2 + t * 5) * 0.015) * arch;
+      const wobY = tight > 0 ? Math.sin(this.time * 38 + t * 7) * 0.03 * arch : 0;
+      pts[i * 3] = tip.x + dx * t + wobX;
+      pts[i * 3 + 1] = tip.y + dy * t - arch * sag + wobY;
+      pts[i * 3 + 2] = tip.z + (1.06 - tip.z) * t;
+    }
+    (line.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  // Runs while a cast is in the water: the bobber flies out, waits for a bite, then opens the hook window.
   private updateFishingCast(dt: number): void {
     const cast = this.fishCast;
     if (!cast) { this.cancelFishing(true); return; }
@@ -5661,18 +5794,70 @@ export class Game {
       this.cancelFishing(true);
       return;
     }
+    // Flight: the bobber arcs from the rod tip to the water with the line trailing behind it.
+    if (cast.flight > 0) {
+      cast.flight = Math.max(0, cast.flight - dt);
+      const k = 1 - cast.flight / FISH_CAST_FLIGHT;
+      const bx = cast.startX + (cast.x - cast.startX) * k;
+      const by = cast.startY + (cast.y - cast.startY) * k + Math.sin(Math.PI * k) * 1.15;
+      if (this.fishBobber) this.fishBobber.position.set(bx, by, 1.05);
+      this.updateFishingLine(bx, by, 0);
+      if (cast.flight === 0) this.landFishingCast(cast);
+      return;
+    }
+    // Bobber bob, plus a small dip on each nibble before the real bite.
     if (this.fishBobber && this.fishBobber.visible) {
-      const bob = this.fishPhase === 'bite' ? -0.2 + Math.sin(this.time * 24) * 0.05 : Math.sin(this.time * 4.5) * 0.06;
+      let bob: number;
+      if (this.fishPhase === 'bite') {
+        bob = -0.22 + Math.sin(this.time * 24) * 0.05;
+      } else {
+        bob = Math.sin(this.time * 4.5) * 0.06;
+        if (cast.nibble > 0) {
+          cast.nibble = Math.max(0, cast.nibble - dt);
+          bob -= Math.sin(Math.PI * (1 - cast.nibble / NIBBLE_DIP_TIME)) * 0.18;
+        }
+      }
       this.fishBobber.position.set(cast.x, cast.y + bob, 1.05);
     }
+    // Fish shadow: circles the bobber, closes in just before the bite and thrashes on the bite.
+    if (this.fishShadow) {
+      const sh = this.fishShadow;
+      sh.visible = true;
+      if (this.fishPhase === 'bite') {
+        sh.position.set(cast.x + Math.sin(this.time * 18) * 0.12, cast.y - 0.18 + Math.cos(this.time * 15) * 0.06, 1.02);
+        sh.rotation.z = Math.sin(this.time * 16) * 0.25;
+        (sh.material as THREE.MeshBasicMaterial).opacity = 0.6;
+      } else {
+        const lure = cast.wait < 0.7 ? 1 - cast.wait / 0.7 : 0;
+        const ang = this.time * 1.5;
+        const radius = 0.62 * (1 - lure) + 0.1;
+        sh.position.set(cast.x + Math.cos(ang) * radius, cast.y + Math.sin(ang) * radius * 0.42, 1.02);
+        sh.rotation.z = Math.sin(ang) * 0.2;
+        (sh.material as THREE.MeshBasicMaterial).opacity = 0.3 + lure * 0.2;
+      }
+    }
+    const bobY = this.fishBobber && this.fishBobber.visible ? this.fishBobber.position.y : cast.y;
+    this.updateFishingLine(cast.x, bobY, this.fishPhase === 'bite' ? 1 : 0);
     if (this.fishPhase === 'wait') {
       cast.wait -= dt;
+      // Nibbles: small dips and ripples that tease the player before the real bite.
+      if (cast.wait > 0.35) {
+        cast.nibbleT -= dt;
+        if (cast.nibbleT <= 0) {
+          cast.nibble = NIBBLE_DIP_TIME;
+          cast.nibbleT = 0.7 + Math.random() * 1.0;
+          this.audio.sfx('fishNibble');
+          this.fx.ring(cast.x, cast.y + 0.05, '#9fe4ff', 0.55, 0.3, 0.38);
+        }
+      }
       if (cast.wait <= 0) {
         this.fishPhase = 'bite';
-        cast.window = 1.6;
+        cast.window = this.anglerTimer > 0 ? HOOK_WINDOW_CHOWDER : HOOK_WINDOW;
+        cast.nibble = 0;
         this.player.playRodCast();
-        this.audio.sfx('pickup');
-        this.fx.ring(cast.x, cast.y + 0.05, '#ffd36b', 1.3, 0.4, 0.5);
+        this.audio.sfx('fishBite');
+        this.fx.ring(cast.x, cast.y + 0.05, '#ffd36b', 1.5, 0.45, 0.6);
+        this.fx.burst(cast.x, cast.y + 0.1, { count: 12, colors: ['#bfeaff', '#ffffff', '#8fd8ff'], speed: 3.2, life: 0.45, size: 0.16, gravity: 6 });
         this.ui.toast('A fish is biting! Press LMB or Space to hook it!', 'gold', 1600);
         this.ui.setFishingHint('Bite! Press LMB or Space to hook the fish');
       }
@@ -5685,7 +5870,7 @@ export class Game {
         return;
       }
       if (cast.window <= 0) {
-        this.audio.sfx('click');
+        this.audio.sfx('fishFail');
         this.ui.toast('The fish got away. Cast again and hook it quickly!', 'info', 2200);
         this.cancelFishing(true);
       }
@@ -5695,14 +5880,16 @@ export class Game {
   // Hooks the fish: rolls it from the pool, checks pack room, and starts the reel minigame.
   private hookFish(cast: FishCastState): void {
     const pool = poolForCell(cast.col, cast.row);
-    const fishId = pickFish(cast.rod, pool);
+    const fishId = pickFish(cast.rod, pool, Math.random, baitDefFor(cast.bait).rarityBoost);
     if (!this.inventoryFits([[fishId, 1]])) {
       this.audio.sfx('upgradeFail');
       this.ui.toast('Your pack is full — the fish slips away. Free a slot before fishing.', 'danger', 2600);
       this.cancelFishing(true);
       return;
     }
-    const diff = FISH_DIFFICULTY[FISH_DEFS[fishId].rarity];
+    const def = FISH_DEFS[fishId];
+    const diff = FISH_DIFFICULTY[def.rarity];
+    const pat = FISH_PATTERNS[def.rarity];
     const zoneSize = cast.rod.zone;
     const mini: FishMiniState = {
       fish: fishId,
@@ -5716,14 +5903,23 @@ export class Game {
       progress: 0.35,
       speed: diff.speed,
       inZone: false,
+      sizeBoost: baitDefFor(cast.bait).sizeBoost,
+      dashT: 0,
+      dashCooldown: pat.dashEvery ? pat.dashEvery * (0.6 + Math.random() * 0.5) : 0,
+      inZoneTime: 0,
+      tiredT: 0,
+      tiredCooldown: 0,
+      reelTick: 0,
     };
     this.fishPhase = 'game';
     this.fishMini = mini;
     if (this.fishBobber) this.fishBobber.visible = false;
+    if (this.fishShadow) this.fishShadow.visible = false;
+    if (this.fishLine) this.fishLine.visible = false;
     this.mode = 'fishing';
-    this.audio.sfx('open');
+    this.audio.sfx('fishHook');
     this.ui.setFishingHint(null);
-    this.ui.openFishingMini(cast.rod.name);
+    this.ui.openFishingMini(cast.rod.name, FISH_RARITY_LABEL[def.rarity], FISH_RARITY_COLOR[def.rarity]);
     this.ui.updateFishingMini(mini.fishPos, mini.zoneBottom, mini.zoneSize, mini.progress, false);
     this.input.reset();
   }
@@ -5736,18 +5932,65 @@ export class Game {
     this.world.update(this.time);
     this.fx.update(dt);
     const inp = this.input;
+    const def = FISH_DEFS[m.fish];
+    const pat = FISH_PATTERNS[def.rarity];
     const holding = inp.mouse.left || inp.isDown('Space') || inp.isDown('KeyW') || inp.isDown('ArrowUp');
-    m.zoneBottom = clamp(m.zoneBottom + (holding ? m.zoneSpeed : -m.zoneSpeed * 0.85) * dt, 0, 1 - m.zoneSize);
-    m.retarget -= dt;
-    if (m.retarget <= 0) {
-      m.fishTarget = 0.06 + Math.random() * 0.88;
-      m.retarget = m.retargetBase * (0.7 + Math.random() * 0.7);
+    // Legendary fish tire after staying in the zone for a while; a tired fish slows down and holds still.
+    if (pat.tiredAfter) {
+      if (m.tiredT > 0) {
+        m.tiredT = Math.max(0, m.tiredT - dt);
+        if (m.tiredT === 0) { m.tiredCooldown = 2.6; m.inZoneTime = 0; }
+      } else {
+        if (m.tiredCooldown > 0) m.tiredCooldown = Math.max(0, m.tiredCooldown - dt);
+        m.inZoneTime = m.inZone ? m.inZoneTime + dt : Math.max(0, m.inZoneTime - dt * 1.5);
+        if (m.tiredCooldown === 0 && m.inZoneTime >= pat.tiredAfter) {
+          m.tiredT = pat.tiredDur ?? 1.5;
+          m.inZoneTime = 0;
+          m.dashT = 0;
+        }
+      }
+    }
+    const tired = m.tiredT > 0;
+    // Dash move: rare and legendary fish burst to the far side of the track now and then.
+    let dash = false;
+    if (pat.dashEvery) {
+      if (m.dashT > 0) {
+        m.dashT = Math.max(0, m.dashT - dt);
+        dash = m.dashT > 0;
+        if (m.dashT === 0) m.dashCooldown = pat.dashEvery * (0.75 + Math.random() * 0.5);
+      } else {
+        m.dashCooldown = Math.max(0, m.dashCooldown - dt);
+        if (!tired && m.dashCooldown === 0) {
+          m.dashT = pat.dashDur ?? 0.35;
+          dash = true;
+          m.fishTarget = m.fishPos < 0.5 ? 0.72 + Math.random() * 0.22 : 0.06 + Math.random() * 0.22;
+          m.retarget = m.dashT + 0.2;
+        }
+      }
+    }
+    // The zone control feels heavier while the fish is tired, so landing it takes less frantic tapping.
+    m.zoneBottom = clamp(m.zoneBottom + (holding ? m.zoneSpeed : -m.zoneSpeed * 0.85) * dt * (tired ? 0.78 : 1), 0, 1 - m.zoneSize);
+    if (!tired) {
+      m.retarget -= dt;
+      if (m.retarget <= 0) {
+        m.fishTarget = 0.06 + Math.random() * 0.88;
+        m.retarget = m.retargetBase * (0.7 + Math.random() * 0.7);
+      }
     }
     const delta = m.fishTarget - m.fishPos;
-    m.fishPos = clamp(m.fishPos + Math.sign(delta) * Math.min(Math.abs(delta), m.speed * dt), 0.04, 0.96);
+    const speed = m.speed * (tired ? 0.4 : dash ? (pat.dashMult ?? 1) : 1);
+    m.fishPos = clamp(m.fishPos + Math.sign(delta) * Math.min(Math.abs(delta), speed * dt), 0.04, 0.96);
     m.inZone = m.fishPos >= m.zoneBottom && m.fishPos <= m.zoneBottom + m.zoneSize;
-    m.progress = clamp(m.progress + (m.inZone ? 0.46 : -0.25) * dt, 0, 1);
-    this.ui.updateFishingMini(m.fishPos, m.zoneBottom, m.zoneSize, m.progress, m.inZone);
+    m.progress = clamp(m.progress + (m.inZone ? 0.46 : tired ? -0.14 : -0.25) * dt, 0, 1);
+    // Reel clicks while the fish is in the zone.
+    if (m.inZone) {
+      m.reelTick -= dt;
+      if (m.reelTick <= 0) { this.audio.sfx('fishReel'); m.reelTick = 0.24; }
+    } else {
+      m.reelTick = 0;
+    }
+    const status = tired ? 'Tired! Reel now!' : dash ? "It's darting!" : m.inZone ? 'Keep it in the zone!' : 'The fish is pulling away!';
+    this.ui.updateFishingMini(m.fishPos, m.zoneBottom, m.zoneSize, m.progress, m.inZone, status, tired);
     if (m.progress >= 1) this.finishFishingMini(true, false);
     else if (m.progress <= 0) this.finishFishingMini(false, false);
   }
@@ -5762,9 +6005,11 @@ export class Game {
     this.ui.closeFishingMini();
     this.ui.setFishingHint(null);
     if (this.fishBobber) this.fishBobber.visible = false;
+    if (this.fishShadow) this.fishShadow.visible = false;
+    if (this.fishLine) this.fishLine.visible = false;
     this.input.reset();
     if (!caught || !m) {
-      this.audio.sfx('upgradeFail');
+      this.audio.sfx('fishFail');
       this.ui.toast(escaped ? 'You let the fish go.' : 'The fish slipped off the hook. Try again!', 'info', 2200);
       return;
     }
@@ -5775,6 +6020,14 @@ export class Game {
       return;
     }
     const f = state.fishing;
+    // Size roll and catch log: count every catch and keep the heaviest fish of each species.
+    const weight = rollFishWeight(def, Math.random, m.sizeBoost);
+    const big = isBigCatch(def, weight);
+    const prev = f.log[def.id];
+    const isNew = !prev || prev.caught <= 0;
+    const prevBest = prev?.best ?? 0;
+    const newBest = weight > prevBest;
+    f.log[def.id] = { caught: (prev?.caught ?? 0) + 1, best: Math.max(prevBest, weight) };
     let trialNote = '';
     if (f.quest < FISHING_QUESTS.length) {
       const q = FISHING_QUESTS[f.quest];
@@ -5788,22 +6041,47 @@ export class Game {
     }
     f.totalCaught += 1;
     const rarity = FISH_RARITY_LABEL[def.rarity];
-    const tone = def.rarity === 'rare' || def.rarity === 'legendary' ? 'gold' : 'good';
-    this.audio.sfx('upgradeSuccess');
+    const rareCall = def.rarity === 'rare' || def.rarity === 'legendary' || big;
+    const tone = rareCall ? 'gold' : 'good';
+    const tags = [
+      isNew ? 'New species!' : newBest ? 'New record!' : '',
+      big ? 'BIG CATCH!' : '',
+    ].filter(Boolean).join(' ');
+    this.audio.sfx(rareCall ? 'fishRare' : 'fishCatch');
+    this.ui.flashFishingCatch(FISH_RARITY_COLOR[def.rarity]);
     this.fx.ring(this.player.x, this.player.y + 0.8, FISH_RARITY_COLOR[def.rarity], 1.4, 0.4, 0.7);
-    this.fx.number(this.player.x, this.player.y + 1.5, `${def.name} · ${rarity}`, def.color, 0.46);
-    this.ui.toast(`Caught a ${def.name}! ${rarity}, worth ${formatNumber(def.value)} gold.${trialNote}`, tone, 3200);
+    if (big) this.fx.ring(this.player.x, this.player.y + 0.8, '#ffd36b', 2.2, 0.55, 0.8);
+    this.fx.number(this.player.x, this.player.y + 1.5, `${big ? 'BIG ' : ''}${def.name} · ${formatWeight(weight)}`, def.color, 0.42);
+    this.ui.toast(`Caught a ${def.name} (${formatWeight(weight)})! ${rarity}${tags ? ` · ${tags}` : ''} · Worth ${formatNumber(def.value)} gold.${trialNote}`, tone, 3400);
     this.saveGame(false);
   }
 
-  // Puts the rod away: clears the cast, the reel game, the bobber and the fishing hint.
+  // Puts the rod away: clears the cast, the reel game, the bobber, the line and the fishing hint.
   private cancelFishing(closeOverlay: boolean): void {
     this.fishPhase = 'idle';
     this.fishCast = null;
     this.fishMini = null;
     if (this.fishBobber) this.fishBobber.visible = false;
+    if (this.fishShadow) this.fishShadow.visible = false;
+    if (this.fishLine) this.fishLine.visible = false;
     this.ui.setFishingHint(null);
     if (closeOverlay) this.ui.closeFishingMini();
+  }
+
+  // Old Brine's post: picks the bait for the next casts. Bait is only spent when a cast goes out.
+  setFishingBait(id: string): WorkshopResult {
+    const def = baitDefFor(id);
+    if (def.id !== id) return { tone: 'info', text: 'Unknown bait.' };
+    const state = this.state;
+    if (def.item && state.resources[def.item] <= 0) {
+      this.audio.sfx('upgradeFail');
+      return { tone: 'fail', text: `You have no ${ITEM_DEFS[def.item].name}. Gather some first, or pick No Bait.` };
+    }
+    state.fishing.bait = def.id;
+    this.audio.sfx('click');
+    this.saveGame(false);
+    if (!def.item) return { tone: 'info', text: 'Bait set to <b>No Bait</b>. Casts use normal bite times and fish odds.' };
+    return { tone: 'success', text: `Bait set to <b>${def.name}</b>. Each cast uses 1 ${ITEM_DEFS[def.item].name} from your pack. ${def.desc}` };
   }
 
   // Old Brine: claims the current angling trial when every target is met.

@@ -341,6 +341,8 @@ export interface Resources {
   stew: number;
   flask: number;
   elixir: number;
+  fishSkewer: number;
+  fishChowder: number;
   copperOre: number;
   ironOre: number;
   astralOre: number;
@@ -443,10 +445,21 @@ export const CROP_GROW_SECONDS: Record<CropKind, number> = { glowherb: 60, ember
 export const CROP_YIELD: Record<CropKind, number> = { glowherb: 2, embercap: 2 };
 
 // Fishing: Old Brine's trials are done in order. `progress` holds one count per target of the current trial.
+// `log` keeps the catch count and best weight for every fish species; `bait` is the bait put on the next cast.
+export type FishKey =
+  | 'riverMinnow' | 'verdantPerch' | 'glowKoi' | 'silverfin'
+  | 'mireEel' | 'caveCatfish' | 'astralRay' | 'moonfin';
+export type BaitKey = 'none' | 'glowherb' | 'embercap' | 'aetherDust';
+export interface FishLogEntry {
+  caught: number;
+  best: number;
+}
 export interface FishingSave {
   quest: number;
   progress: number[];
   totalCaught: number;
+  log: Partial<Record<FishKey, FishLogEntry>>;
+  bait: BaitKey;
 }
 
 export interface SaveData {

@@ -192,6 +192,9 @@ export class UI {
   private fishZoneEl: HTMLElement | null = null;
   private fishMarkerEl: HTMLElement | null = null;
   private fishFillEl: HTMLElement | null = null;
+  private fishTrackEl: HTMLElement | null = null;
+  private fishStatusEl: HTMLElement | null = null;
+  private fishPanelEl: HTMLElement | null = null;
   private minimapCtx!: CanvasRenderingContext2D;
   private minimapZoom = 1;
   private mapRenderer = new MapRenderer();
@@ -794,6 +797,8 @@ export class UI {
         stew: 'LMB: +30 max HP and +1.5 HP/s for 120s',
         flask: 'LMB: absorbs the next hit (recharges 30s, lasts 120s)',
         elixir: 'LMB: melee hits chain lightning for 60s',
+        fishSkewer: 'LMB: +20 max HP and +1 HP/s for 90s',
+        fishChowder: 'LMB: faster bites and longer hook window for 120s',
         driftwoodRod: 'Select, aim at water, LMB to cast',
         copperRod: 'Select, aim at water, LMB to cast',
         astralRod: 'Select, aim at water, LMB to cast',
@@ -1402,30 +1407,34 @@ export class UI {
     el.classList.remove('hidden');
   }
 
-  openFishingMini(rodName: string): void {
+  openFishingMini(rodName: string, rarityLabel = '', rarityColor = '#cfe9e6'): void {
     const el = this.els['fishing'];
     if (!el) return;
     el.innerHTML = `
       <div class="fishing-panel">
         <div class="fishing-kicker">FISH ON THE LINE</div>
         <div class="fishing-panel-title">Reel it in!</div>
-        <div class="fishing-panel-sub">${rodName} · keep the fish inside the gold zone</div>
+        <div class="fishing-panel-sub">${rodName}${rarityLabel ? ` · <span class="fish-rarity" style="color:${rarityColor}">${rarityLabel} bite</span>` : ''}</div>
         <div class="fishing-game">
           <div class="fish-track">
             <div class="fish-zone"></div>
-            <div class="fish-marker">${ICONS.fish}</div>
+            <div class="fish-marker" style="--rarity:${rarityColor}">${ICONS.fish}</div>
           </div>
           <div class="fish-progress"><div class="fish-progress-fill"></div></div>
         </div>
+        <div class="fish-status">Keep the fish in the gold zone</div>
         <div class="fishing-instruction">Hold <span class="key">LMB</span> or <span class="key">Space</span> to lift the zone.<br>Fill the bar to land the fish. <span class="key">Esc</span> lets it go.</div>
       </div>`;
     this.fishZoneEl = el.querySelector<HTMLElement>('.fish-zone');
     this.fishMarkerEl = el.querySelector<HTMLElement>('.fish-marker');
     this.fishFillEl = el.querySelector<HTMLElement>('.fish-progress-fill');
+    this.fishTrackEl = el.querySelector<HTMLElement>('.fish-track');
+    this.fishStatusEl = el.querySelector<HTMLElement>('.fish-status');
+    this.fishPanelEl = el.querySelector<HTMLElement>('.fishing-panel');
     el.classList.remove('hidden');
   }
 
-  updateFishingMini(fishPos: number, zoneBottom: number, zoneSize: number, progress: number, inZone: boolean): void {
+  updateFishingMini(fishPos: number, zoneBottom: number, zoneSize: number, progress: number, inZone: boolean, status = '', tired = false): void {
     if (this.fishZoneEl) {
       this.fishZoneEl.style.bottom = `${(zoneBottom * 100).toFixed(2)}%`;
       this.fishZoneEl.style.height = `${(zoneSize * 100).toFixed(2)}%`;
@@ -1435,7 +1444,22 @@ export class UI {
       this.fishMarkerEl.style.bottom = `${(fishPos * 100).toFixed(2)}%`;
       this.fishMarkerEl.classList.toggle('on', inZone);
     }
-    if (this.fishFillEl) this.fishFillEl.style.height = `${(clamp(progress, 0, 1) * 100).toFixed(1)}%`;
+    if (this.fishFillEl) {
+      this.fishFillEl.style.height = `${(clamp(progress, 0, 1) * 100).toFixed(1)}%`;
+      this.fishFillEl.classList.toggle('drain', !inZone);
+    }
+    if (this.fishTrackEl) this.fishTrackEl.classList.toggle('off', !inZone);
+    if (this.fishPanelEl) this.fishPanelEl.classList.toggle('tired', tired);
+    if (this.fishStatusEl && status && this.fishStatusEl.textContent !== status) this.fishStatusEl.textContent = status;
+  }
+
+  // A short full-screen flash when a fish is landed, in the fish's rarity colour.
+  flashFishingCatch(color: string): void {
+    const el = document.createElement('div');
+    el.className = 'fishing-flash';
+    el.style.setProperty('--flash', color);
+    document.body.appendChild(el);
+    window.setTimeout(() => { el.remove(); }, 640);
   }
 
   closeFishingMini(): void {
@@ -1443,6 +1467,9 @@ export class UI {
     this.fishZoneEl = null;
     this.fishMarkerEl = null;
     this.fishFillEl = null;
+    this.fishTrackEl = null;
+    this.fishStatusEl = null;
+    this.fishPanelEl = null;
     if (!el) return;
     el.classList.add('hidden');
     el.innerHTML = '';
@@ -1598,6 +1625,12 @@ export class UI {
       }
       case 'angler-sell': {
         const res = g.sellFish();
+        if (res) this.view.result = res;
+        this.renderWorkshop();
+        break;
+      }
+      case 'angler-bait': {
+        const res = g.setFishingBait(data.bait ?? 'none');
         if (res) this.view.result = res;
         this.renderWorkshop();
         break;
