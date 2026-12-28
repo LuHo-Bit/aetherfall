@@ -1750,21 +1750,26 @@ export class Game {
     this.syncHeldVisual();
   }
 
-  // The held slot decides the held model: a pickaxe tier, or the weapon in hand. Holding a weapon
-  // slot equips that weapon, so every forged weapon stays usable from its own hotbar slot.
+  // The held slot decides the held model: a pickaxe tier, a fishing rod, or the weapon in hand.
+  // Holding a weapon slot equips that weapon, so every forged weapon stays usable from its own hotbar slot.
   private syncHeldVisual(): void {
     const key = this.heldSlot?.key ?? null;
     const isPick = key !== null && isPickaxeKey(key);
     const isWeapon = key !== null && isWeaponId(key);
+    const rod = key !== null ? rodDefFor(key) : null;
     if (isWeapon && this.state.sword !== this.weaponItem(key)) {
       this.state.sword = this.weaponItem(key);
       this.applyWeaponStats();
     }
-    this.player.setHeldKind(isPick ? 'pickaxe' : 'weapon');
+    this.player.setHeldKind(isPick ? 'pickaxe' : rod ? 'rod' : 'weapon');
     if (isPick) {
       this.lastPickaxeKey = key;
       const stats = this.pickaxeStats(key);
       this.player.setPickaxeTier(this.pickaxeItem(key).upgradeLevel, stats.isAwakened, PICKAXE_DEFS[key].color);
+      return;
+    }
+    if (rod) {
+      this.player.setRodModel(rod.id, rod.color);
       return;
     }
     const wid = isWeapon ? key : (this.state.sword.id as WeaponId);
@@ -5635,6 +5640,7 @@ export class Game {
     const wait = rod.biteMin + Math.random() * (rod.biteMax - rod.biteMin);
     this.fishPhase = 'wait';
     this.fishCast = { col, row, x: tx, y: ty, fromX: p.x, rod, wait, window: 0 };
+    this.player.playRodCast();
     if (this.fishBobber) {
       this.fishBobber.position.set(tx, ty, 1.05);
       this.fishBobber.visible = true;
@@ -5664,6 +5670,7 @@ export class Game {
       if (cast.wait <= 0) {
         this.fishPhase = 'bite';
         cast.window = 1.6;
+        this.player.playRodCast();
         this.audio.sfx('pickup');
         this.fx.ring(cast.x, cast.y + 0.05, '#ffd36b', 1.3, 0.4, 0.5);
         this.ui.toast('A fish is biting! Press LMB or Space to hook it!', 'gold', 1600);

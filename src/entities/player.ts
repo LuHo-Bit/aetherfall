@@ -12,7 +12,7 @@ import {
   getCapeTexture, getShadowTexture, getGlowTexture,
 } from '../world/textures';
 
-export type HeldKind = 'pickaxe' | 'weapon';
+export type HeldKind = 'pickaxe' | 'weapon' | 'rod';
 
 const RUN_SPEED = 6.4;
 const GRAVITY = 34;
@@ -44,6 +44,8 @@ const SWING_END = 0.115;
 const SWING_HIT = 0.045;
 const HURT_INVULN = 0.85;
 const SWORD_REST = -2.25;
+// Rest angle of a fishing rod: held up and forward like a rod at the water's edge.
+const ROD_REST = -0.9;
 // Rest angle of the weapon in hand, per weapon type.
 const WEAPON_REST: Record<string, number> = {
   sword: SWORD_REST, spear: SWORD_REST, axe: SWORD_REST, dagger: SWORD_REST, wrench: SWORD_REST,
@@ -130,6 +132,11 @@ export class Player {
   private weaponTintMats = new Map<string, THREE.MeshStandardMaterial[]>();
   private weaponGlows = new Map<string, THREE.Sprite>();
   private weaponTips = new Map<string, THREE.Object3D>();
+  // Every fishing rod has its own hand model, with accent parts in the rod's item colour.
+  private rodGroups = new Map<string, THREE.Group>();
+  private rodAccentMats = new Map<string, THREE.MeshStandardMaterial[]>();
+  private activeRod: string | null = null;
+  private rodCastT = 1;
   private activeWeapon: WeaponId = 'sword';
   private tintColor = '#8ff7ff';
   private pickAwakened = false;
@@ -433,6 +440,7 @@ export class Player {
     this.weaponGlows.set('sword', this.bladeGlow);
     this.weaponTips.set('sword', this.swordTip);
     this.buildExtraWeaponModels();
+    this.buildRodModels();
 
     scene.add(this.group);
   }
@@ -660,6 +668,143 @@ export class Player {
     });
   }
 
+  // Builds one hand model per fishing rod so the rod on the hotbar is the rod in hand.
+  private buildRodModels(): void {
+    interface RodParts {
+      shaft: THREE.MeshStandardMaterial; accent: THREE.MeshStandardMaterial;
+      metal: THREE.MeshStandardMaterial; grip: THREE.MeshStandardMaterial;
+      glow: (parent: THREE.Object3D, x: number, y: number, sx: number, sy: number, opacity: number) => THREE.Sprite;
+    }
+    const make = (id: string, shaftColor: string, build: (g: THREE.Group, m: RodParts, top: THREE.Group) => void): void => {
+      const g = new THREE.Group();
+      g.position.copy(this.swordGroup.position);
+      g.rotation.z = ROD_REST;
+      g.visible = false;
+      const accent = new THREE.MeshStandardMaterial({
+        color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.9, roughness: 0.3, metalness: 0.55,
+      });
+      const shaft = new THREE.MeshStandardMaterial({ color: shaftColor, roughness: 0.5, metalness: 0.35 });
+      const metal = new THREE.MeshStandardMaterial({ color: '#c7d2e0', roughness: 0.35, metalness: 0.75 });
+      const grip = new THREE.MeshStandardMaterial({ color: '#332720', roughness: 0.85 });
+      const glow = (parent: THREE.Object3D, x: number, y: number, sx: number, sy: number, opacity: number): THREE.Sprite => {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: getGlowTexture(), color: '#ffffff', transparent: true, opacity,
+          blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+        }));
+        sp.position.set(x, y, 0.06);
+        sp.scale.set(sx, sy, 1);
+        parent.add(sp);
+        return sp;
+      };
+      // Lower half shared by every rod: grip, butt cap, blank and a curved top section.
+      const gripMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.042, 0.24, 8), grip);
+      gripMesh.position.y = 0.1; g.add(gripMesh);
+      const butt = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), accent);
+      butt.position.y = -0.04; g.add(butt);
+      const blank = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.026, 0.78, 8), shaft);
+      blank.position.y = 0.56; g.add(blank);
+      const top = new THREE.Group();
+      top.position.y = 0.95;
+      top.rotation.z = -0.18;
+      g.add(top);
+      build(g, { shaft, accent, metal, grip, glow }, top);
+      this.upper.add(g);
+      this.rodGroups.set(id, g);
+      this.rodAccentMats.set(id, [accent]);
+    };
+    // A spinning reel on the side of the blank with a small crank.
+    const addReel = (g: THREE.Group, m: RodParts, y: number, r: number, color: THREE.Material): void => {
+      const reel = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.07, 12), color);
+      reel.rotation.x = Math.PI / 2;
+      reel.position.set(-0.085, y, 0.03); g.add(reel);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.45, r * 0.45, 0.08, 10), m.accent);
+      hub.rotation.x = Math.PI / 2;
+      hub.position.copy(reel.position); g.add(hub);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.1, 0.03), m.metal);
+      arm.position.set(-0.085 + r * 0.78, y + 0.05, 0.075); g.add(arm);
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), m.grip);
+      knob.position.set(-0.085 + r * 0.78, y + 0.1, 0.085); g.add(knob);
+    };
+    // A line guide ring that wraps the blank.
+    const addGuide = (parent: THREE.Object3D, m: RodParts, y: number, x: number, r: number): void => {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.014, 5, 10), m.metal);
+      ring.rotation.x = Math.PI / 2;
+      ring.rotation.z = 0.2;
+      ring.position.set(x, y, 0);
+      parent.add(ring);
+    };
+    const addUpper = (m: RodParts, top: THREE.Group, len: number, r0: number, r1: number): void => {
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, len, 8), m.shaft);
+      upper.position.y = len / 2;
+      top.add(upper);
+    };
+
+    // ----- Driftwood Rod: plain weathered wood, twine wraps and a wood reel -----
+    make('driftwoodRod', '#a8835a', (g, m, top) => {
+      addUpper(m, top, 0.86, 0.016, 0.026);
+      addReel(g, m, 0.32, 0.062, new THREE.MeshStandardMaterial({ color: '#7a5a3a', roughness: 0.8 }));
+      for (const y of [0.2, 0.92]) {
+        const twine = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.047, 0.035, 8), m.grip);
+        twine.position.y = y; g.add(twine);
+      }
+      addGuide(top, m, 0.32, 0.035, 0.04);
+      addGuide(top, m, 0.62, 0.02, 0.032);
+      const bead = new THREE.Mesh(new THREE.OctahedronGeometry(0.045, 0), m.accent);
+      bead.position.set(0, 0.88, 0); top.add(bead);
+    });
+
+    // ----- Copper Rod: copper bands, a brass reel and a warm tip -----
+    make('copperRod', '#b97845', (g, m, top) => {
+      addUpper(m, top, 0.94, 0.017, 0.027);
+      addReel(g, m, 0.33, 0.078, new THREE.MeshStandardMaterial({ color: '#d9864c', roughness: 0.3, metalness: 0.8 }));
+      for (const y of [0.21, 0.3]) {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.035, 10), m.accent);
+        band.position.y = y; g.add(band);
+      }
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.06, 8), m.accent);
+      collar.position.y = 0.95; g.add(collar);
+      addGuide(top, m, 0.3, 0.04, 0.045);
+      addGuide(top, m, 0.6, 0.025, 0.036);
+      const point = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.12, 6), m.accent);
+      point.position.y = 0.98; top.add(point);
+      m.glow(top, 0, 0.96, 0.7, 0.7, 0.3);
+    });
+
+    // ----- Astral Rod: dark steel blank with crystal shards and a glowing tip -----
+    make('astralRod', '#2e4d66', (g, m, top) => {
+      addUpper(m, top, 0.98, 0.017, 0.027);
+      addReel(g, m, 0.33, 0.07, m.metal);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.05, 8), m.accent);
+      collar.position.y = 0.95; g.add(collar);
+      for (const y of [0.26, 0.58]) {
+        const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.062, 0), m.accent);
+        shard.position.set(y === 0.26 ? 0.06 : 0.045, y, 0); shard.scale.y = 1.5; top.add(shard);
+      }
+      addGuide(top, m, 0.42, -0.035, 0.038);
+      const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), m.accent);
+      tip.position.y = 1.02; tip.scale.y = 1.6; top.add(tip);
+      m.glow(top, 0, 1.02, 1.0, 1.1, 0.42);
+    });
+
+    // ----- Abyssal Rod: dark violet blank, twin prongs that cradle a floating orb -----
+    make('abyssalRod', '#3d2f63', (g, m, top) => {
+      addUpper(m, top, 1.0, 0.018, 0.028);
+      addReel(g, m, 0.33, 0.082, new THREE.MeshStandardMaterial({ color: '#55467a', roughness: 0.35, metalness: 0.7 }));
+      for (const y of [0.2, 0.31]) {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 10), m.accent);
+        band.position.y = y; g.add(band);
+      }
+      addGuide(top, m, 0.36, 0.04, 0.04);
+      for (const sx of [-1, 1]) {
+        const prong = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.28, 6), m.accent);
+        prong.position.set(sx * 0.075, 1.08, 0); prong.rotation.z = sx * -0.42; top.add(prong);
+      }
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), m.accent);
+      orb.position.y = 1.04; orb.scale.y = 1.3; top.add(orb);
+      m.glow(top, 0, 1.04, 1.1, 1.15, 0.44);
+    });
+  }
+
   // ---------- Public API ----------
 
   reset(x: number, y: number, hp: number): void {
@@ -674,6 +819,7 @@ export class Player {
     this.liquidKind = null; this.liquidSurfaceY = null; this.liquidFxTimer = 0;
     this.attackTimer = 0; this.attackCooldown = 0; this.attackBuffer = 0; this.swingHitDone = true; this.swingReady = false;
     this.toolSwingT = 1;
+    this.rodCastT = 1;
     this.grounded = false; this.onPlatform = false;
     this.visual.visible = true;
     this.facing = 1;
@@ -697,9 +843,25 @@ export class Player {
 
   setHeldKind(kind: HeldKind): void {
     this.heldKind = kind;
-    const showPick = kind === 'pickaxe';
-    this.pickGroup.visible = showPick;
-    for (const [wid, g] of this.weaponGroups) g.visible = !showPick && wid === this.activeWeapon;
+    this.pickGroup.visible = kind === 'pickaxe';
+    for (const [wid, g] of this.weaponGroups) g.visible = kind === 'weapon' && wid === this.activeWeapon;
+    for (const [rid, g] of this.rodGroups) g.visible = kind === 'rod' && rid === this.activeRod;
+  }
+
+  // Shows the hand model for the selected rod, with the accent parts in the rod's item colour.
+  setRodModel(id: string, tint: string): void {
+    this.activeRod = id;
+    for (const [rid, g] of this.rodGroups) g.visible = this.heldKind === 'rod' && rid === id;
+    const mats = this.rodAccentMats.get(id) ?? [];
+    for (const m of mats) {
+      m.color.set(tint);
+      m.emissive.set(tint);
+    }
+  }
+
+  // A short back-and-forward swing of the rod when the line goes out.
+  playRodCast(): void {
+    if (this.rodCastT >= 0.55) this.rodCastT = 0;
   }
 
   getActiveWeapon(): WeaponId { return this.activeWeapon; }
@@ -724,7 +886,7 @@ export class Player {
     this.swordLevel = level;
     this.swordAwakened = awakened;
     this.tintColor = tint;
-    for (const [wid, g] of this.weaponGroups) g.visible = this.heldKind !== 'pickaxe' && wid === id;
+    for (const [wid, g] of this.weaponGroups) g.visible = this.heldKind === 'weapon' && wid === id;
     const mats = this.weaponTintMats.get(id) ?? [];
     for (const m of mats) {
       if (awakened) {
@@ -1201,6 +1363,7 @@ export class Player {
 
   private updateVisual(dt: number): void {
     const t = this.visualTime;
+    if (this.rodCastT < 1) this.rodCastT = Math.min(1, this.rodCastT + dt / 0.36);
     const speedNorm = clamp(Math.abs(this.vx) / RUN_SPEED, 0, 1.4);
     const moving = this.grounded && speedNorm > 0.08;
     const dashing = this.dashTimer > 0;
@@ -1319,6 +1482,23 @@ export class Player {
       wGroup.position.x = lerp(wGroup.position.x, 0.27, 1 - Math.exp(-dt * 18));
       this.slashMesh.visible = false;
       this.slashMesh2.visible = false;
+    }
+
+    // Fishing rod pose: a gentle sway, plus a back-and-forward cast swing when the line goes out.
+    const rod = this.activeRod ? this.rodGroups.get(this.activeRod) : null;
+    if (rod) {
+      let rodAngle = ROD_REST + Math.sin(t * 1.9) * 0.035 + (dashing ? 0.3 : 0);
+      if (this.rodCastT < 1) {
+        const p = this.rodCastT;
+        const swing = p < 0.32
+          ? lerp(0, -0.55, easeOutCubic(p / 0.32))
+          : p < 0.56
+            ? lerp(-0.55, 0.62, easeOutCubic((p - 0.32) / 0.24))
+            : lerp(0.62, 0, easeInOutQuad((p - 0.56) / 0.44));
+        rodAngle += swing;
+      }
+      rod.rotation.z = lerp(rod.rotation.z, rodAngle, 1 - Math.exp(-dt * 26));
+      rod.position.x = lerp(rod.position.x, 0.27, 1 - Math.exp(-dt * 18));
     }
 
     // Pickaxe pose
