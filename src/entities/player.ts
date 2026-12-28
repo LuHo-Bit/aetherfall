@@ -46,6 +46,10 @@ const HURT_INVULN = 0.85;
 const SWORD_REST = -2.25;
 // Rest angle of a fishing rod: held up and forward like a rod at the water's edge.
 const ROD_REST = -0.9;
+// Run stride: the lifted boot rises by RUN_LEG_LIFT tiles and swings forward by RUN_LEG_SWING radians.
+// The planted boot stays straight and on the floor, and the body root never moves.
+const RUN_LEG_LIFT = 0.11;
+const RUN_LEG_SWING = 0.34;
 // Rest angle of the weapon in hand, per weapon type.
 const WEAPON_REST: Record<string, number> = {
   sword: SWORD_REST, spear: SWORD_REST, axe: SWORD_REST, dagger: SWORD_REST, wrench: SWORD_REST,
@@ -1383,15 +1387,9 @@ export class Player {
     const moving = this.grounded && speedNorm > 0.08;
     const dashing = this.dashTimer > 0;
 
-    // Run cycle angle, shared by the legs and the hip dip so the two stay in step.
-    const swing = moving ? Math.sin(this.runPhase) * 0.8 * clamp(speedNorm, 0, 1) : 0;
-    // Root position, facing turn, slight dash lean. The root stays at the feet: idle breathing and
-    // the run bounce live in the upper body, so the boots never hover off the ground. While running,
-    // the hips dip by the height the swinging legs raise their boots, which keeps the lower boot on
-    // the floor at every point of the stride.
-    const swingAbs = Math.abs(swing);
-    const legLift = Math.max(0, 0.5 - 0.1375 * Math.sin(swingAbs) - 0.5 * Math.cos(swingAbs));
-    this.visual.position.set(this.x, this.y - legLift, 1.05);
+    // Root position, facing turn, slight dash lean. The root stays exactly at the feet and never
+    // bobs: the run cycle lives in the legs, so the body holds steady and nothing shakes.
+    this.visual.position.set(this.x, this.y, 1.05);
     this.targetYaw = this.facing === 1 ? -0.26 : Math.PI + 0.26;
     this.yaw = lerpAngle(this.yaw, this.targetYaw, 1 - Math.exp(-dt * 20));
     this.visual.rotation.y = this.yaw;
@@ -1404,7 +1402,12 @@ export class Player {
       this.visual.visible = true;
     }
 
-    // Legs
+    // Legs: one boot stays straight on the floor while the other lifts and swings forward, so the
+    // stride reads as steps. Neither leg moves the body root, so there is no run bounce or shake.
+    const stride = moving ? Math.sin(this.runPhase) * clamp(speedNorm, 0, 1) : 0;
+    const legLiftK = 1 - Math.exp(-dt * 28);
+    this.legA.position.y = lerp(this.legA.position.y, 0.5 + (dashing || !this.grounded ? 0 : Math.max(0, stride) * RUN_LEG_LIFT), legLiftK);
+    this.legB.position.y = lerp(this.legB.position.y, 0.5 + (dashing || !this.grounded ? 0 : Math.max(0, -stride) * RUN_LEG_LIFT), legLiftK);
     if (dashing) {
       this.legA.rotation.z = lerp(this.legA.rotation.z, 0.75, 1 - Math.exp(-dt * 25));
       this.legB.rotation.z = lerp(this.legB.rotation.z, -0.55, 1 - Math.exp(-dt * 25));
@@ -1413,8 +1416,9 @@ export class Player {
       this.legA.rotation.z = lerp(this.legA.rotation.z, rising ? 0.55 : 0.25, 1 - Math.exp(-dt * 14));
       this.legB.rotation.z = lerp(this.legB.rotation.z, rising ? -0.35 : -0.45, 1 - Math.exp(-dt * 14));
     } else if (moving) {
-      this.legA.rotation.z = swing;
-      this.legB.rotation.z = -swing;
+      // Only the lifted leg swings. The planted leg stays at zero, so its boot sits flat on the ground.
+      this.legA.rotation.z = Math.max(0, stride) * RUN_LEG_SWING;
+      this.legB.rotation.z = Math.min(0, stride) * RUN_LEG_SWING;
     } else {
       this.legA.rotation.z = lerp(this.legA.rotation.z, 0.04, 1 - Math.exp(-dt * 10));
       this.legB.rotation.z = lerp(this.legB.rotation.z, -0.04, 1 - Math.exp(-dt * 10));
@@ -1426,8 +1430,8 @@ export class Player {
       : 0;
     const targetLean = (dashing ? 0.24 : moving ? -0.07 * Math.min(1, speedNorm) : 0) + swingTwist;
     this.upper.rotation.z = lerp(this.upper.rotation.z, targetLean, 1 - Math.exp(-dt * 16));
-    this.upper.position.y = 0.5 + (moving ? Math.abs(Math.sin(this.runPhase + 0.6)) * 0.025 : Math.sin(t * 2.2 + 0.5) * 0.012);
-    this.headGroup.rotation.z = lerp(this.headGroup.rotation.z, moving ? Math.sin(this.runPhase * 2) * 0.02 : Math.sin(t * 1.3) * 0.035, 1 - Math.exp(-dt * 8));
+    this.upper.position.y = 0.5 + (moving ? Math.abs(Math.sin(this.runPhase + 0.6)) * 0.01 : Math.sin(t * 2.2 + 0.5) * 0.012);
+    this.headGroup.rotation.z = lerp(this.headGroup.rotation.z, moving ? Math.sin(this.runPhase * 2) * 0.01 : Math.sin(t * 1.3) * 0.035, 1 - Math.exp(-dt * 8));
 
     // Cape and scarf motion
     const capeTarget = dashing ? 1.15 : !this.grounded ? clamp(0.35 + (-this.vy) * 0.025, 0.15, 0.95) : 0.14 + speedNorm * 0.52 + Math.sin(t * 2.6) * 0.06;
